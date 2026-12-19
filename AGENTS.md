@@ -43,8 +43,8 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 - **GPU:** 4,080 MiB VRAM (`4,056 MiB` usable on Linux `/dev/kfd` vs. `~3,523 MiB` on Windows WDDM), 12 CUs (all 12 available on `/dev/kfd`; 4 reserved on WDDM), PCIe 3.0 ×4 (~3.2 GB/s real DMA).
 - **CPU:** Intel i7-4790 (4C/8T Haswell; CPUs `0–3` = physical cores, `4–7` = HT siblings; ~7.1 GB/s CPU expert pool). `strata` pins host thread to CPU 0 and 3 pool workers to CPUs `1,2,3` automatically — **do NOT restrict the systemd unit with `CPUAffinity=0-3`** (let aux/IO/vision threads use `4–7`).
-- **Prefill roofline:** At `--prefill 512`, 4k prompts stream ~8.8 GiB of uncached experts 8× over 3.2 GB/s PCIe → capped at `~175 tok/s`. Switching to `--prefill auto` activates `strata::small_card_prompt_path`, lifting 4k prefill to **`228.5 tok/s`**.
-- **Decode roofline:** Bounded by dual-channel DDR3 bandwidth for the ~42% of routed experts missing the 0.73 GiB GPU cache (`788 slots`, `58.1%` hit rate) → **`22.4–22.6 tok/s`**.
+- **Prefill roofline:** Chunk-major `--prefill auto` (1024-tok chunks) with deduplicated rocBLAS reaches `247–313 tok/s` at 4k (`285 tok/s` at 8k). Layer-major prefill (`--prefill-mode auto` / `STRATA_LM_BORROW=1`, 1 super-chunk pass at `>=3072` tokens) is **99.4% compute-bound** (`wait copy` `0.6–1.2%`), reaching **`304–326 tok/s`** at 4k, **`344 tok/s`** at 8k, and **`339 tok/s`** at 16k (balanced across 31% routed experts, 25% QSA, 24% GDN, 17% HC; see `docs/experiments/gfx1034-round2-2026-12-19.md`).
+- **Decode roofline:** Achievable i7-4790 DDR3 read ceiling is `23.3 GB/s` (3T), so the ~7.3 GB/s CPU expert pool is **compute/Port-5 shuffle bound** (not DDR-bound), while `59.5%` of 4-core cycles spin waiting on GPU/PCIe. With `--pcie-frac 0.25` and `777–786` cache slots, decode reaches **`22.4 tok/s`** median on 20-prompt mixed chat and **`26.5–30.4 tok/s`** on R0/R1/R2 4k.
 
 ---
 
@@ -53,7 +53,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | Knob | Linux `/dev/kfd` | Windows WDDM | Impact & Reason |
 |---|---|---|---|
 | `--expert-cache auto` | **ON** | **ON** | Lets prefill borrow expert cache slots instead of allocating separate ~292 MiB buffers. |
-| `--vram-reserve-mib` | **`160`** (788 slots, 92 MiB free) | **`256`** | `160` adds +112 GPU expert slots (+12–15% long TG) safely on `/dev/kfd`. |
+| `--vram-reserve-mib` | **`160`** (777–788 slots, 69–92 MiB free) | **`256`** | `160` is the safe sweet spot; **`<=128` triggers `auto_slots.late_priced` (+256 MiB cliff, dropping to 539 slots!)**. |
 | `--prefill` | **`auto`** | `512` | `auto` unlocks small-card prompt path (**+30% PP**: `175.6 -> 228.5 tok/s`). |
 | `--pcie-frac` | **`0.25`** *(was `0.35`)* | auto | Beats `0.35` by +4.2% (mixed-20) to +15.8% (R2_4k) TG on PCIe 3.0 ×4 + i7-4790; avoids PCIe straggler. |
 | `STRATA_LM_BORROW` | **`1`** *(opt-in)* | — | With `STRATA_PREFILL_LAYER_MAJOR=1 STRATA_LM_HIP=1 STRATA_PREFILL_LM_R=host STRATA_PREFILL_LM_TOKENS=8192`: borrows idle cache slots for `>=3072`-tok prompts (1 super-chunk pass; 4k PP `304–326 tok/s`, 8k PP `343.8 tok/s`, 0 extra VRAM). |
@@ -69,6 +69,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 - **RDNA3 DPP `row_xmask` (`0x160..0x16f`):** RDNA3+ (`gfx11+`) only; produces NaN/non-finite logits on RDNA2 `gfx1034`. Always use RDNA2 `quad_perm`/`row_bcast`/`permlanex16` + `__shfl_xor_sync`.
 - **`--kv-resident > 20480` on 4 GB VRAM:** Fits up to `49152` without OOM, but trades down expert cache slots (`213 -> 41`), dropping decode by `-13%`.
 - **Larger Qwen4 quants (`IQ3_M` / `Q3_K_M` / `Q4_K_M`) on 16 GB RAM:** Exceed 15.5 GiB usable RAM and spill to SATA SSD (`<80 PP / 4–8 TG`). `IQ2_S` is the sweet spot.
+- *(Full raw data for all ruled-out items below: `docs/experiments/gfx1034-uplift-2026-12-19.md` and `docs/experiments/gfx1034-round2-2026-12-19.md`.)*
 - **`HSA_ENABLE_SDMA=0` on `gfx1034`:** Standalone H2D is flat (`3.211` vs `3.192 GB/s`), but end-to-end regresses heavily (`-8.9%` short PP, `-13.3%` 4k PP, `-7.7%` TG) because compute blit shaders contend with the 12 CUs. Keep SDMA enabled (default).
 - **`--adapt-swaps 0` (static offline profile):** Collapses mixed-chat hit rate from `52.6%` to `13.5%` (`-9.5%` TG). Keep online adaptation (`--adapt-swaps 96`) on top of `--expert-profile`.
 - **`STRATA_IQ_MT_MIN=1` / `STRATA_IQ256_GATHER=1` on Haswell (i7-4790):** Regresses decode `-1.5%` to `-1.9%`; Haswell `vpgatherqq` is slower than scalar loads.
