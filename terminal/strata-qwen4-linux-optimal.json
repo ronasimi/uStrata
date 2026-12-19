@@ -31,7 +31,9 @@
   "proj",
   "--vision",
   "--pcie-frac",
-  "0.25"
+  "0.25",
+  "--prefill-mode",
+  "auto"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4/tokenizer",
@@ -67,11 +69,6 @@
   "STRATA_TSUM": "1",
   "STRATA_MEGAKERNEL": "1",
   "STRATA_ADAPT_OVERLAP": "1",
-  "STRATA_PREFILL_COPY_EVENT_EVERY": "1",
-  "STRATA_PREFILL_LAYER_MAJOR": "1",
-  "STRATA_LM_HIP": "1",
-  "STRATA_LM_BORROW": "1",
-  "STRATA_PREFILL_LM_R": "host",
-  "STRATA_PREFILL_LM_TOKENS": "8192"
+  "STRATA_PREFILL_COPY_EVENT_EVERY": "1"
  }
 }
