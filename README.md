@@ -92,9 +92,9 @@ Controlled A/B suite on Arch Linux (`7.3.9-arch1-1`, ROCm `10.2.0` / rocBLAS `5.
 ```mermaid
 xychart-beta
     title "Qwen4-35B-A3B Prefill Throughput (tok/s)"
-    x-axis ["llama.cpp", "Linux Base", "VRAM Cache", "Full Pin", "Optimal p512", "Optimal Final"]
-    y-axis "Prefill (tok/s)" 0 --> 250
-    bar [58.4, 168.6, 169.1, 175.1, 175.6, 228.5]
+    x-axis ["llama.cpp", "Linux Base", "Optimal p512", "v0.7 Auto", "v0.8 4k LM", "v0.8 8k LM"]
+    y-axis "Prefill (tok/s)" 0 --> 360
+    bar [58.4, 168.6, 175.6, 228.5, 311.8, 343.8]
 ```
 
 ```mermaid
