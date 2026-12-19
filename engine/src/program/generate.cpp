@@ -966,6 +966,7 @@ struct Options {
     /// (a smaller one only the experts it routes to), so a bigger chunk streams fewer bytes per token (the "ubatch"
     /// effect).
     bool prefill_auto = false;
+    std::string prefill_mode = "auto";   ///< auto | layer-major | chunked (v0.9: auto enables HIP layer-major borrow >=3072)
     /// #282, opt-in: the largest chunk `--prefill auto` may take - 8192 by default; `--prefill auto:16384` or
     /// `auto:32768` (or STRATA_PREFILL_AUTO_MAX) lets it go further, never past the context
     int64_t prefill_auto_max = 8192;
@@ -3925,6 +3926,13 @@ int main(int argc, char** argv) {
         else if (a == "--vram-reserve-mib") { o.vram_reserve_mib = std::atoi(next("--vram-reserve-mib")); o.vram_reserve_given = true; }
         else if (a == "--vram-reserve-later-mib")
             o.vram_reserve_later_mib = std::atoi(next("--vram-reserve-later-mib"));
+        else if (a == "--prefill-mode") {
+            o.prefill_mode = next("--prefill-mode");
+            if (o.prefill_mode != "auto" && o.prefill_mode != "layer-major" && o.prefill_mode != "chunked") {
+                std::fprintf(stderr, "strata: --prefill-mode must be auto, layer-major, or chunked (got %s)\n", o.prefill_mode.c_str());
+                return 2;
+            }
+        }
         else if (a == "--prefill") {
             const std::string v = next("--prefill");
             o.prefill_auto = v == "auto" || v.rfind("auto:", 0) == 0;
@@ -4853,6 +4861,29 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: %s\n", why.c_str());
                 return 1;
             }
+        }
+    }
+#endif
+#if defined(STRATA_USE_HIP)
+    {
+        auto set_if_unset = [](const char* k, const char* v) {
+            if (std::getenv(k) == nullptr) {
+#if defined(_WIN32)
+                _putenv_s(k, v);
+#else
+                setenv(k, v, 0);
+#endif
+            }
+        };
+        if (o.prefill_mode == "chunked") {
+            set_if_unset("STRATA_PREFILL_LAYER_MAJOR", "0");
+            set_if_unset("STRATA_LM_BORROW", "0");
+        } else if (o.prefill_mode == "auto" || o.prefill_mode == "layer-major") {
+            set_if_unset("STRATA_PREFILL_LAYER_MAJOR", "1");
+            set_if_unset("STRATA_LM_HIP", "1");
+            set_if_unset("STRATA_LM_BORROW", "1");
+            set_if_unset("STRATA_PREFILL_LM_R", "host");
+            set_if_unset("STRATA_PREFILL_LM_TOKENS", "8192");
         }
     }
 #endif
