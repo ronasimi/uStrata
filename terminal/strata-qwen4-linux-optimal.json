@@ -24,7 +24,7 @@
   "--expert-cache",
   "auto",
   "--vram-reserve-mib",
-  "160",
+  "128",
   "--mtp",
   "/home/ron/.models/packs/qwen4/mtp",
   "--mtp-q4",
