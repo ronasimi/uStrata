@@ -54,9 +54,9 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 |---|---|---|---|
 | `--expert-cache auto` | **ON** | **ON** | Lets prefill borrow expert cache slots instead of allocating separate ~292 MiB buffers. |
 | `--vram-reserve-mib` | **`160`** (777–788 slots, 69–92 MiB free) | **`256`** | `160` is the safe sweet spot; **`<=128` triggers `auto_slots.late_priced` (+256 MiB cliff, dropping to 539 slots!)**. |
-| `--prefill` | **`auto`** | `512` | `auto` unlocks small-card prompt path (**+30% PP**: `175.6 -> 228.5 tok/s`). |
+| `--prefill` / `--prefill-mode` | **`auto` / `auto`** | `512` / `chunked` | Chunk-major `--prefill auto` reaches `247–313 tok/s` (4k) with deduped rocBLAS; `--prefill-mode auto` (default in `v0.9`, zero LM env vars required) enables HIP layer-major borrow at `>=3072` tokens (`304–326` 4k, `344` 8k, `339` 16k). |
 | `--pcie-frac` | **`0.25`** *(was `0.35`)* | auto | Beats `0.35` by +4.2% (mixed-20) to +15.8% (R2_4k) TG on PCIe 3.0 ×4 + i7-4790; avoids PCIe straggler. |
-| `STRATA_LM_BORROW` | **`1`** *(opt-in)* | — | With `STRATA_PREFILL_LAYER_MAJOR=1 STRATA_LM_HIP=1 STRATA_PREFILL_LM_R=host STRATA_PREFILL_LM_TOKENS=8192`: borrows idle cache slots for `>=3072`-tok prompts (1 super-chunk pass; 4k PP `304–326 tok/s`, 8k PP `343.8 tok/s`, 0 extra VRAM). |
+| `STRATA_LM_BORROW` | **auto via `--prefill-mode auto`** | — | Automatic in `v0.9` (override with `--prefill-mode chunked` or `STRATA_LM_BORROW=0`). See `docs/experiments/gfx1034-round3-2026-12-19.md`. |
 | `STRATA_ARENA_PIN_GIB` | **UNSET** (100% pin, 9.39 GiB) | `5` (WDDM cap) | Requires Linux `ulimit -l unlimited`, `amdgpu.gttsize=12288`, `ttm.pages_limit=3145728`. Note: Qwen4's resident arena reads `STRATA_ARENA_PIN_GIB`, while `FileExpertSource` reads `STRATA_PARTIAL_PIN_GIB`. |
 | `STRATA_MEGAKERNEL` | **`1`** | **`0`** | +2–4% decode on all 12 CUs (`/dev/kfd`); regresses -4–6% under WDDM. |
 | `STRATA_ADAPT_OVERLAP` | **`1`** | **`0`** | +6% long decode on `/dev/kfd`; refused/faults under Windows HIP WDDM. |
