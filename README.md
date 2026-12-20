@@ -32,6 +32,17 @@ Start serving:
 ministrata qwen4                            # OpenAI API on http://0.0.0.0:8080/v1
 ```
 
+### Arch Linux (`PKGBUILD`)
+
+An Arch Linux package definition is provided in [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) (with `.SRCINFO`). It builds `ustrata`, `ustrata-poly`, `ustrata-tune-rocblas`, and `ustrata-vision` against system ROCm (`hip-runtime-amd`, `rocblas`, `cmake`, `ninja`, `stb`):
+
+```bash
+cd packaging/arch
+makepkg -si                                 # set GPU_ARCH=gfx1034 (default) or override for another target
+```
+
+This installs binaries to `/usr/bin/ustrata*` (including the `ustrata-serve` launcher), the Python server under `/usr/lib/ustrata/serve/`, rocBLAS tuning tables and example configs under `/usr/share/ustrata/`, and a localhost-bound systemd user unit template at `/usr/lib/systemd/user/ustrata.service` (`LimitMEMLOCK=infinity`, `--host 127.0.0.1`).
+
 ### Windows (10/11 — AMD ROCm / HIP SDK)
 
 **Prerequisites:** Windows 10/11, AMD ROCm / HIP SDK (`ROCM_PATH` or `HIP_PATH` set), Python 3.10+, `curl.exe`.

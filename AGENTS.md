@@ -22,6 +22,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
   - `terminal/tools/vision/` — Standalone CPU/GPU `strata-vision` Qwen vision tower (zero llama.cpp/ggml deps; needs `stb_image.h`).
   - `terminal/bench_deterministic.py` — Routing-entropy-controlled benchmark (R0/R1/R2).
 - `build.sh`, `install.sh`, `install.ps1` — Linux and Windows build/install automation (with automatic rocBLAS tuning).
+- `packaging/arch/PKGBUILD`, `packaging/arch/.SRCINFO` — Arch Linux package definition (builds `ustrata`, `ustrata-poly`, `ustrata-tune-rocblas`, `ustrata-vision`, installs `ustrata-serve`, rocBLAS tables, configs, and localhost-bound `ustrata.service` user unit).
 - `models.manifest.json` — Model download manifest (SHA-256 + byte sizes).
 
 ---
@@ -34,6 +35,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | Mellum / MiniCPM5 engine | `./build.sh poly` | `terminal/build-tune/strata-poly` |
 | CPU on-demand vision encoder | `./build.sh vision` | `terminal/build-vision/bin/strata-vision` |
 | Windows Qwen4 + tuner | `.\install.ps1 -Models none` | `terminal\build-q4lite\strata.exe`, `tune_rocblas.exe` |
+| Arch Linux package | `cd packaging/arch && makepkg -si` | `/usr/bin/ustrata{,-poly,-tune-rocblas,-vision,-serve}`, `/usr/share/ustrata/`, `/usr/lib/systemd/user/ustrata.service` |
 
 **Note for `strata-vision`:** `terminal/tools/vision/own/CMakeLists.txt` expects `stb_image.h`; on Arch/Debian install `stb` / `libstb-dev` and pass `-DCMAKE_CXX_FLAGS="-I/usr/include/stb"` (handled automatically by `./build.sh vision`).
 
