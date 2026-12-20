@@ -1,0 +1,105 @@
+# Maintainer: ronasimi <https://github.com/ronasimi/uStrata>
+pkgname=ustrata
+pkgver=0.10
+pkgrel=1
+pkgdesc="PolyStrata fork tuned for 4 GB RDNA2 gfx1034 GPUs (RX 6400 / 6500 XT / 6500M) on ROCm"
+arch=("x86_64")
+url="https://github.com/ronasimi/uStrata"
+license=("custom")
+depends=(
+  "hip-runtime-amd"
+  "rocblas"
+  "python"
+  "python-numpy"
+  "python-jinja"
+  "python-regex"
+  "python-yaml"
+  "python-tqdm"
+  "python-requests"
+  "python-pillow"
+  "python-psutil"
+)
+makedepends=(
+  "cmake"
+  "ninja"
+  "stb"
+)
+optdepends=(
+  "amdsmi: GPU monitoring and clock/power diagnostics"
+  "rocm-smi-lib: legacy ROCm SMI diagnostics"
+  "python-textual: optional terminal monitor UI"
+)
+options=("!lto")
+# Run `updpkgsums` after publishing the GitHub tag tarball to pin the sha256sum.
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=("SKIP")
+
+build() {
+  cd "${srcdir}/uStrata-${pkgver}"
+
+  local _jobs
+  _jobs="${JOBS:-$(nproc)}"
+  local _arch="${GPU_ARCH:-gfx1034}"
+
+  GPU_ARCH="${_arch}" JOBS="${_jobs}" ./build.sh all
+  GPU_ARCH="${_arch}" JOBS="${_jobs}" ./build.sh vision
+}
+
+package() {
+  cd "${srcdir}/uStrata-${pkgver}"
+
+  # Engine binaries
+  install -Dm755 terminal/build-q4lite/strata "${pkgdir}/usr/bin/ustrata"
+  install -Dm755 terminal/build-q4lite/tune_rocblas "${pkgdir}/usr/bin/ustrata-tune-rocblas"
+  install -Dm755 terminal/build-tune/strata-poly "${pkgdir}/usr/bin/ustrata-poly"
+  install -Dm755 terminal/build-vision/bin/strata-vision "${pkgdir}/usr/bin/ustrata-vision"
+
+  # rocBLAS / hipBLASLt tuning tables and tuning helper
+  install -dm755 "${pkgdir}/usr/share/ustrata/hip"
+  install -Dm644 terminal/tools/hip/*.txt "${pkgdir}/usr/share/ustrata/hip/"
+  install -Dm755 terminal/tools/hip/auto_tune_rocblas.py "${pkgdir}/usr/share/ustrata/hip/auto_tune_rocblas.py"
+
+  # Example server configs
+  install -dm755 "${pkgdir}/usr/share/ustrata/configs"
+  install -Dm644 terminal/strata-*.json "${pkgdir}/usr/share/ustrata/configs/"
+
+  # Python OpenAI-compatible server (excluding test suite and __pycache__)
+  install -dm755 "${pkgdir}/usr/lib/ustrata/serve"
+  cp -a terminal/serve/. "${pkgdir}/usr/lib/ustrata/serve/"
+  find "${pkgdir}/usr/lib/ustrata/serve" -name "test_*" -delete
+  find "${pkgdir}/usr/lib/ustrata/serve" -type d -name "__pycache__" -exec rm -rf {} +
+
+  # Convenience server launcher
+  install -dm755 "${pkgdir}/usr/bin"
+  cat << 'WRAPPER' > "${pkgdir}/usr/bin/ustrata-serve"
+#!/usr/bin/env bash
+set -euo pipefail
+export LD_LIBRARY_PATH="/opt/rocm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec python /usr/lib/ustrata/serve/server.py "$@"
+WRAPPER
+  chmod 755 "${pkgdir}/usr/bin/ustrata-serve"
+
+  # Systemd user unit template (localhost-only by default; edit config path before enabling)
+  install -dm755 "${pkgdir}/usr/lib/systemd/user"
+  cat << 'UNIT' > "${pkgdir}/usr/lib/systemd/user/ustrata.service"
+[Unit]
+Description=uStrata OpenAI-Compatible Inference Server (gfx1034 ROCm)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=LD_LIBRARY_PATH=/opt/rocm/lib
+ExecStart=/usr/bin/ustrata-serve --engine /usr/bin/ustrata --config %h/.config/ustrata/config.json --port 8080 --host 127.0.0.1
+LimitMEMLOCK=infinity
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
+UNIT
+
+  # Documentation
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/ustrata/README.md"
+  install -Dm644 AGENTS.md "${pkgdir}/usr/share/doc/ustrata/AGENTS.md"
+}
