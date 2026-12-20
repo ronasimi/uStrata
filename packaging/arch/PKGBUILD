@@ -69,12 +69,49 @@ package() {
   find "${pkgdir}/usr/lib/ustrata/serve" -name "test_*" -delete
   find "${pkgdir}/usr/lib/ustrata/serve" -type d -name "__pycache__" -exec rm -rf {} +
 
-  # Convenience server launcher
+  # Convenience server launcher (auto-tunes rocBLAS on first run / ROCm upgrade)
   install -dm755 "${pkgdir}/usr/bin"
   cat << 'WRAPPER' > "${pkgdir}/usr/bin/ustrata-serve"
 #!/usr/bin/env bash
 set -euo pipefail
 export LD_LIBRARY_PATH="/opt/rocm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+_skip_tune="${USTRATA_SKIP_TUNE:-0}"
+for _arg in "$@"; do
+  case "$_arg" in -h|--help) _skip_tune=1 ;; esac
+done
+
+if [ "$_skip_tune" != "1" ] && [ -z "${STRATA_ROCBLAS_TUNING:-}" ]    && [ -x /usr/bin/ustrata-tune-rocblas ]    && [ -f /usr/share/ustrata/hip/auto_tune_rocblas.py ]; then
+  _cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/ustrata/hip"
+  _table="$(python - "$_cache_dir" << 'PY' 2>/dev/null || true
+import os, sys
+from pathlib import Path
+sys.path.insert(0, "/usr/share/ustrata/hip")
+import auto_tune_rocblas as at
+
+cache_dir = Path(sys.argv[1])
+tune_bin = Path("/usr/bin/ustrata-tune-rocblas")
+arch, rb_ver = at.probe_header(tune_bin, os.environ.copy())
+fname = f"{arch}-rocblas-{rb_ver.rstrip(".")}.txt"
+for d in (Path("/usr/share/ustrata/hip"), cache_dir):
+    cand = d / fname
+    if at.has_qwen4_rows(cand):
+        print(cand)
+        sys.exit(0)
+print(f"NEED_TUNE:{cache_dir / fname}")
+PY
+)"
+  if [[ "$_table" == NEED_TUNE:* ]]; then
+    _target="${_table#NEED_TUNE:}"
+    echo "ustrata-serve: no matching rocBLAS tuning table found; auto-tuning into $_cache_dir (set USTRATA_SKIP_TUNE=1 to skip)..." >&2
+    if python /usr/share/ustrata/hip/auto_tune_rocblas.py          --tune-bin /usr/bin/ustrata-tune-rocblas          --out-dir "$_cache_dir"          --rocm-lib /opt/rocm/lib >&2 && [ -f "$_target" ]; then
+      export STRATA_ROCBLAS_TUNING="$_target"
+    fi
+  elif [ -n "$_table" ] && [ -f "$_table" ]; then
+    export STRATA_ROCBLAS_TUNING="$_table"
+  fi
+fi
+
 exec python /usr/lib/ustrata/serve/server.py "$@"
 WRAPPER
   chmod 755 "${pkgdir}/usr/bin/ustrata-serve"

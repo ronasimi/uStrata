@@ -41,7 +41,7 @@ cd packaging/arch
 makepkg -si                                 # set GPU_ARCH=gfx1034 (default) or override for another target
 ```
 
-This installs binaries to `/usr/bin/ustrata*` (including the `ustrata-serve` launcher), the Python server under `/usr/lib/ustrata/serve/`, rocBLAS tuning tables and example configs under `/usr/share/ustrata/`, and a localhost-bound systemd user unit template at `/usr/lib/systemd/user/ustrata.service` (`LimitMEMLOCK=infinity`, `--host 127.0.0.1`).
+This installs binaries to `/usr/bin/ustrata*` (including the `ustrata-serve` launcher), the Python server under `/usr/lib/ustrata/serve/`, rocBLAS tuning tables and example configs under `/usr/share/ustrata/`, and a localhost-bound systemd user unit template at `/usr/lib/systemd/user/ustrata.service` (`LimitMEMLOCK=infinity`, `--host 127.0.0.1`). On first run (or after a `rocblas` upgrade), `ustrata-serve` automatically checks for a matching `<arch>-rocblas-<ver>.txt` table in `/usr/share/ustrata/hip/` or `~/.cache/ustrata/hip/`, runs `auto_tune_rocblas.py` into `~/.cache/ustrata/hip/` if needed, and exports `STRATA_ROCBLAS_TUNING` (set `USTRATA_SKIP_TUNE=1` to opt out).
 
 ### Windows (10/11 — AMD ROCm / HIP SDK)
 

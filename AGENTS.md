@@ -22,7 +22,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
   - `terminal/tools/vision/` — Standalone CPU/GPU `strata-vision` Qwen vision tower (zero llama.cpp/ggml deps; needs `stb_image.h`).
   - `terminal/bench_deterministic.py` — Routing-entropy-controlled benchmark (R0/R1/R2).
 - `build.sh`, `install.sh`, `install.ps1` — Linux and Windows build/install automation (with automatic rocBLAS tuning).
-- `packaging/arch/PKGBUILD`, `packaging/arch/.SRCINFO` — Arch Linux package definition (builds `ustrata`, `ustrata-poly`, `ustrata-tune-rocblas`, `ustrata-vision`, installs `ustrata-serve`, rocBLAS tables, configs, and localhost-bound `ustrata.service` user unit).
+- `packaging/arch/PKGBUILD`, `packaging/arch/.SRCINFO` — Arch Linux package definition (builds `ustrata`, `ustrata-poly`, `ustrata-tune-rocblas`, `ustrata-vision`, installs `ustrata-serve` with automatic first-run/post-upgrade rocBLAS tuning into `~/.cache/ustrata/hip/` [`USTRATA_SKIP_TUNE=1` to skip], bundled rocBLAS tables, configs, and localhost-bound `ustrata.service` user unit).
 - `models.manifest.json` — Model download manifest (SHA-256 + byte sizes).
 
 ---
