@@ -1,14 +1,15 @@
 # Maintainer: ronasimi <https://github.com/ronasimi/uStrata>
 pkgname=ustrata
 pkgver=0.10.1
-pkgrel=1
+pkgrel=2
 pkgdesc="PolyStrata fork tuned for 4 GB RDNA2 gfx1034 GPUs (RX 6400 / 6500 XT / 6500M) on ROCm"
 arch=("x86_64")
 url="https://github.com/ronasimi/uStrata"
-license=("custom")
+license=("GPL-2.0-only")
 depends=(
   "hip-runtime-amd"
   "rocblas"
+  "hipblas"
   "python"
   "python-numpy"
   "python-jinja"
@@ -54,6 +55,12 @@ package() {
   install -Dm755 terminal/build-tune/strata-poly "${pkgdir}/usr/bin/ustrata-poly"
   install -Dm755 terminal/build-vision/bin/strata-vision "${pkgdir}/usr/bin/ustrata-vision"
 
+  # Host-tuning verification script (read-only)
+  install -Dm755 packaging/arch/check-host-tuning.sh "${pkgdir}/usr/bin/ustrata-check-host"
+
+  # Pacman hook warning on rocblas upgrades (version-pinned tuning tables)
+  install -Dm644 packaging/arch/ustrata-rocblas.hook "${pkgdir}/usr/share/libalpm/hooks/ustrata-rocblas.hook"
+
   # rocBLAS / hipBLASLt tuning tables and tuning helper
   install -dm755 "${pkgdir}/usr/share/ustrata/hip"
   install -Dm644 terminal/tools/hip/*.txt "${pkgdir}/usr/share/ustrata/hip/"
@@ -69,7 +76,7 @@ package() {
   find "${pkgdir}/usr/lib/ustrata/serve" -name "test_*" -delete
   find "${pkgdir}/usr/lib/ustrata/serve" -type d -name "__pycache__" -exec rm -rf {} +
 
-  # Convenience server launcher (auto-tunes rocBLAS on first run / ROCm upgrade)
+  # Convenience server launcher (auto-tunes rocBLAS on first run / ROCm upgrade and verifies 0 duplicate keys)
   install -dm755 "${pkgdir}/usr/bin"
   cat << 'WRAPPER' > "${pkgdir}/usr/bin/ustrata-serve"
 #!/usr/bin/env bash
@@ -81,7 +88,17 @@ for _arg in "$@"; do
   case "$_arg" in -h|--help) _skip_tune=1 ;; esac
 done
 
-if [ "$_skip_tune" != "1" ] && [ -z "${STRATA_ROCBLAS_TUNING:-}" ]    && [ -x /usr/bin/ustrata-tune-rocblas ]    && [ -f /usr/share/ustrata/hip/auto_tune_rocblas.py ]; then
+_check_no_dups() {
+  local f="$1"
+  [ -f "$f" ] || return 1
+  local dups
+  dups=$(awk '!/^#/ && NF>=8 {k=$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8; c[k]++} END {d=0; for(k in c) if(c[k]>1) d+=c[k]-1; print d}' "$f")
+  [ "$dups" = "0" ]
+}
+
+if [ "$_skip_tune" != "1" ] && [ -z "${STRATA_ROCBLAS_TUNING:-}" ] \
+   && [ -x /usr/bin/ustrata-tune-rocblas ] \
+   && [ -f /usr/share/ustrata/hip/auto_tune_rocblas.py ]; then
   _cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/ustrata/hip"
   _table="$(python - "$_cache_dir" << 'PY' 2>/dev/null || true
 import os, sys
@@ -92,7 +109,7 @@ import auto_tune_rocblas as at
 cache_dir = Path(sys.argv[1])
 tune_bin = Path("/usr/bin/ustrata-tune-rocblas")
 arch, rb_ver = at.probe_header(tune_bin, os.environ.copy())
-fname = f"{arch}-rocblas-{rb_ver.rstrip(".")}.txt"
+fname = f"{arch}-rocblas-{rb_ver.rstrip('.')}.txt"
 for d in (Path("/usr/share/ustrata/hip"), cache_dir):
     cand = d / fname
     if at.has_qwen4_rows(cand):
@@ -103,12 +120,26 @@ PY
 )"
   if [[ "$_table" == NEED_TUNE:* ]]; then
     _target="${_table#NEED_TUNE:}"
-    echo "ustrata-serve: no matching rocBLAS tuning table found; auto-tuning into $_cache_dir (set USTRATA_SKIP_TUNE=1 to skip)..." >&2
-    if python /usr/share/ustrata/hip/auto_tune_rocblas.py          --tune-bin /usr/bin/ustrata-tune-rocblas          --out-dir "$_cache_dir"          --rocm-lib /opt/rocm/lib >&2 && [ -f "$_target" ]; then
+    echo "ustrata-serve: WARNING: no matching rocBLAS tuning table found; auto-tuning into $_cache_dir (set USTRATA_SKIP_TUNE=1 to skip)..." >&2
+    if python /usr/share/ustrata/hip/auto_tune_rocblas.py \
+         --tune-bin /usr/bin/ustrata-tune-rocblas \
+         --out-dir "$_cache_dir" \
+         --rocm-lib /opt/rocm/lib >&2 && _check_no_dups "$_target"; then
       export STRATA_ROCBLAS_TUNING="$_target"
+    else
+      echo "ustrata-serve: WARNING: rocBLAS auto-tuning failed or produced duplicate keys; running without tuned GEMM table (-16..19% prefill)." >&2
     fi
-  elif [ -n "$_table" ] && [ -f "$_table" ]; then
+  elif [ -n "$_table" ] && _check_no_dups "$_table"; then
     export STRATA_ROCBLAS_TUNING="$_table"
+  elif [ -n "$_table" ]; then
+    echo "ustrata-serve: WARNING: rocBLAS table $_table has duplicate keys (would be silently rejected); regenerating..." >&2
+    if python /usr/share/ustrata/hip/auto_tune_rocblas.py \
+         --tune-bin /usr/bin/ustrata-tune-rocblas \
+         --out-dir "$_cache_dir" \
+         --rocm-lib /opt/rocm/lib --force >&2; then
+      _regen="$_cache_dir/$(basename "$_table")"
+      _check_no_dups "$_regen" && export STRATA_ROCBLAS_TUNING="$_regen"
+    fi
   fi
 fi
 
@@ -116,7 +147,14 @@ exec python /usr/lib/ustrata/serve/server.py "$@"
 WRAPPER
   chmod 755 "${pkgdir}/usr/bin/ustrata-serve"
 
-  # Systemd user unit template (localhost-only by default; edit config path before enabling)
+  # Systemd user unit template:
+  # - Localhost-only (--host 127.0.0.1) by default.
+  # - Optional API key: put STRATA_API_KEY=<secret> in ~/.config/ustrata/env (chmod 600).
+  # - LimitMEMLOCK=infinity in a user unit is capped by the system/PAM limit:
+  #   configure /etc/security/limits.d/99-inference-memlock.conf (* soft/hard memlock unlimited)
+  #   and DefaultLimitMEMLOCK=infinity in /etc/systemd/user.conf.d/99-memlock.conf.
+  # - Do NOT set CPUAffinity= (strata pins host+workers automatically; aux/vision need HT cores).
+  # - Preserves /dev/kfd and /dev/dri access (no PrivateDevices=yes, no MemoryDenyWriteExecute=yes).
   install -dm755 "${pkgdir}/usr/lib/systemd/user"
   cat << 'UNIT' > "${pkgdir}/usr/lib/systemd/user/ustrata.service"
 [Unit]
@@ -126,11 +164,23 @@ After=network-online.target
 [Service]
 Type=simple
 Environment=LD_LIBRARY_PATH=/opt/rocm/lib
+EnvironmentFile=-%h/.config/ustrata/env
 ExecStart=/usr/bin/ustrata-serve --engine /usr/bin/ustrata --config %h/.config/ustrata/config.json --port 8080 --host 127.0.0.1
 LimitMEMLOCK=infinity
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30
+
+# Hardening options compatible with /dev/kfd, /dev/dri, and ROCm HIP JIT
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=%h/.cache/ustrata %h/.config/ustrata
 
 [Install]
 WantedBy=default.target

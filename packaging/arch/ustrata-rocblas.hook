@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = rocblas
+
+[Action]
+Description = Checking uStrata rocBLAS tuning tables after rocblas upgrade...
+When = PostTransaction
+Exec = /bin/sh -c 'echo "[ustrata] WARNING: rocblas was updated. rocBLAS tuning tables are version-pinned; ustrata-serve will auto-regenerate ~/.cache/ustrata/hip/ on next launch, or run: python /usr/share/ustrata/hip/auto_tune_rocblas.py --tune-bin /usr/bin/ustrata-tune-rocblas --out-dir ~/.cache/ustrata/hip --rocm-lib /opt/rocm/lib --force"'
