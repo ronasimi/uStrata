@@ -1,8 +1,8 @@
 {
-  "exe": "/home/ron/Projects/ministrata1034/terminal/build-q4lite/strata",
+  "exe": "/home/ron/Projects/ustrata/terminal/build-q4lite/strata",
   "args": [
     "--pack",
-    "/home/ron/Projects/ministrata1034/models/packs/qwen4-iq2xxs",
+    "/home/ron/Projects/ustrata/models/packs/qwen4-iq2xxs",
     "--native",
     "/home/ron/.models/qwen4/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
     "--ple-gguf",
@@ -28,22 +28,22 @@
     "--conversation-cache-mib",
     "512",
     "--expert-profile",
-    "/home/ron/Projects/ministrata1034/models/packs/qwen4-iq2xxs/expert-profile.bin",
+    "/home/ron/Projects/ustrata/models/packs/qwen4-iq2xxs/expert-profile.bin",
     "--mtp",
-    "/home/ron/Projects/ministrata1034/models/packs/qwen4-iq2xxs/mtp",
+    "/home/ron/Projects/ustrata/models/packs/qwen4-iq2xxs/mtp",
     "--mtp-q4",
     "proj",
     "--prefill-mode",
     "auto"
   ],
-  "cwd": "/home/ron/Projects/ministrata1034/terminal",
-  "tokenizer": "/home/ron/Projects/ministrata1034/models/packs/qwen4-iq2xxs/tokenizer",
+  "cwd": "/home/ron/Projects/ustrata/terminal",
+  "tokenizer": "/home/ron/Projects/ustrata/models/packs/qwen4-iq2xxs/tokenizer",
   "model_name": "qwen4",
   "arch": "qwen4exp",
   "display_name": "Qwen4 35B-A3B UD-IQ2_XXS (gfx90c Vega UMA, 64k, MTP2)",
-  "log": "/home/ron/Projects/ministrata1034/terminal/strata-qwen4-gfx90c.log",
+  "log": "/home/ron/Projects/ustrata/terminal/strata-qwen4-gfx90c.log",
   "lib_dirs": [
-    "/home/ron/Projects/ministrata1034/terminal/.venv/lib/python3.14/site-packages/_rocm_sdk_devel/lib"
+    "/home/ron/Projects/ustrata/terminal/.venv/lib/python3.14/site-packages/_rocm_sdk_devel/lib"
   ],
   "port": 8080,
   "gpu": 0,
@@ -57,7 +57,7 @@
   },
   "env": {
     "HSA_OVERRIDE_GFX_VERSION": "9.0.0",
-    "STRATA_ROCBLAS_TUNING": "/home/ron/Projects/ministrata1034/terminal/tools/hip",
+    "STRATA_ROCBLAS_TUNING": "/home/ron/Projects/ustrata/terminal/tools/hip",
     "STRATA_HIP_PROMPT_F16": "1",
     "STRATA_ARENA_PIN_GIB": "none",
     "STRATA_UMA_HEADROOM_GIB": "3",
