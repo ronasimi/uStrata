@@ -5,8 +5,8 @@ Fast, local Mixture-of-Experts (MoE) LLM serving tuned for **4 GB RDNA2 GPUs** (
 Built on [PolyStrata / Strata](docs/POLYSTRATA-README.md) with `gfx1034`-specific HIP kernels, automatic `rocBLAS` GEMM tuning, 100% pinned PCIe DMA expert streaming, on-demand multi-model switching, and zero-VRAM CPU vision.
 
 - **OpenAI & Anthropic API compatible** (`/v1/chat/completions`, `/v1/messages`, tool calls, streaming, thinking budgets, images)
-- **Up to `228.5 tok/s` prefill & `22.6 tok/s` decode** on **Qwen4-35B-A3B** (128k context, `IQ2_S`) on a **4 GB RX 6400** over PCIe 3.0 ×4
-- **~3.9× faster prefill and ~2.5× faster decode** than local `llama.cpp` baselines
+- **Up to `344 tok/s` prefill (8k LM) & `23.0 tok/s` mixed-chat decode** (`26.7–30.5 tok/s` best-case R0/R1/R2 4k) on **Qwen4-35B-A3B** (128k context, `IQ2_S`, `--kv int8`) on a **4 GB RX 6400** over PCIe 3.0 ×4
+- **Up to ~5.9× faster prefill and ~2.6× faster decode** than historical local `llama.cpp` baselines *(caveats below: different quant, no MTP, unspecified flags)*
 - **Linux (`/dev/kfd`) & Windows (`WDDM`) installers** with automatic `rocBLAS` tuning during install
 
 ---
@@ -67,7 +67,7 @@ One model is resident on the 4 GB GPU at a time. With `"switch_on_request": true
 
 | Profile | Model | Quant | Context | Vision | Prefill (tok/s) | Decode (tok/s) |
 |:--|:--|:--:|--:|:--:|--:|--:|
-| `qwen4` *(RX 6400 Linux Optimal, v0.9)* | Qwen4 35B-A3B · Thinking · MTP2 | IQ2_S | 128k | On-demand CPU | **304–344** *(4k–8k LM)* | **22.5** *(mixed-20; 25.3–30.5 R0–R2)* |
+| `qwen4` *(RX 6400 Linux Optimal, v0.10)* | Qwen4 35B-A3B · Thinking · MTP2 · INT8 KV | IQ2_S | 128k | On-demand CPU | **305–345** *(4k–8k LM)* | **23.0** *(mixed-20 med; 26.7–30.5 R0–R2)* |
 | `qwen4-swift` | Swift-Qwen4 35B-A3B · MTP2 | IQ2_S | 128k | On-demand CPU | **195.0** *(HTTP)* | **20.4** *(HTTP)* |
 | `qwen4-abliterated` | Qwen4 35B-A3B Abliterated · MTP2 | IQ2_S | 128k | On-demand CPU | **195.5** *(HTTP)* | **20.5** *(HTTP)* |
 | `qwen4` *(RX 6500M laptop)* | Qwen4 35B-A3B · Thinking · MTP | IQ2_S | 32k | Optional | ~240 | 32–40 |
@@ -126,6 +126,22 @@ Measured on Arch Linux (`7.3.9-arch1-1`, ROCm `5.7.0.416eae89` with `HSA_OVERRID
 |---|---:|---:|---:|---:|---:|
 | **Short (`128 -> 128`, 3 runs)** | `20.7 PP / 4.9 TG` | **`27.0 PP / 7.6 TG`** (`4.86 s` TTFT) | `27.9 PP / 9.3 TG` | **+30.4% PP / +55.1% TG** | `60.1%` |
 | **Long (`4096 -> 128`, 2 runs)** | `59.8 PP / 6.8 TG` | **`80.2 PP / 12.0 TG`** (`51.25 s` TTFT) | `81.1 PP / 12.4 TG` | **+34.1% PP / +76.5% TG** | `58.0%` |
+
+## Quality Verification (`terminal/eval/`)
+
+An offline, deterministic quality regression harness (`terminal/eval/run_eval.py`) verifies that Round 1–3 speed optimizations did not degrade model quality (run against pre-optimization commit `5c1bae1`):
+
+- **Teacher-forced NLL & top-1 parity (matched flags):** `0.0000%` NLL delta and `100.0%` top-1 agreement across English, Python/C++ code, and Multilingual (`0` non-finite logits, `0 dmesg` faults).
+- **Layer-major (`--prefill-mode auto`) vs `chunked`:** Bit-identical short NLL (`2.027139`), `100%` top-1 on 3.2k LM prefill, `100%` needle-in-haystack retrieval (`4k / 8k / 16k / 32k`), `70%` vs `65%` tool-call validity, and `PASS` on `--vision` (`0.0 MiB` VRAM delta).
+- **8-bit KV cache (`--kv int8`) at 128k:** Fits cleanly in 4 GB VRAM + 16 GB RAM (`693` expert cache slots, `42 MiB` free VRAM, `1.29 GiB` pinned RAM), `100%` NIAH `4k–32k`, `22.95 tok/s` mixed-20 TG (`80.3%` MTP acceptance vs `75.3%` on `q4_0`).
+
+```bash
+terminal/.venv/bin/python terminal/eval/run_eval.py \
+  --bin terminal/build-q4lite/strata \
+  --vision-bin terminal/build-vision/bin/strata-vision \
+  --prefill-mode auto --kv int8 --mtp on --cache-state warm \
+  --out /tmp/eval-report.json
+```
 
 ## Linux `/dev/kfd` Host Tuning (Dedicated Inference Box)
 

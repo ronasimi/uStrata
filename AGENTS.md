@@ -44,9 +44,9 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 ## 3. Hardware Rooflines (`gfx1034` RX 6400 + 16 GB RAM)
 
 - **GPU:** 4,080 MiB VRAM (`4,056 MiB` usable on Linux `/dev/kfd` vs. `~3,523 MiB` on Windows WDDM), 12 CUs (all 12 available on `/dev/kfd`; 4 reserved on WDDM), PCIe 3.0 ×4 (~3.2 GB/s real DMA).
-- **CPU:** Intel i7-4790 (4C/8T Haswell; CPUs `0–3` = physical cores, `4–7` = HT siblings; ~7.1 GB/s CPU expert pool). `strata` pins host thread to CPU 0 and 3 pool workers to CPUs `1,2,3` automatically — **do NOT restrict the systemd unit with `CPUAffinity=0-3`** (let aux/IO/vision threads use `4–7`).
+- **CPU:** Intel i7-4790 (4C/8T Haswell; CPUs `0–3` = physical cores, `4–7` = HT siblings; ~7.3 GB/s pre-Port-5 / ~8.1 GB/s post-Port-5 CPU expert pool). `strata` pins host thread to CPU 0 and 3 pool workers to CPUs `1,2,3` automatically — **do NOT restrict the systemd unit with `CPUAffinity=0-3`** (let aux/IO/vision threads use `4–7`).
 - **Prefill roofline:** Chunk-major `--prefill auto` (1024-tok chunks) with deduplicated rocBLAS reaches `247–313 tok/s` at 4k (`285 tok/s` at 8k). Layer-major prefill (`--prefill-mode auto` / `STRATA_LM_BORROW=1`, 1 super-chunk pass at `>=3072` tokens) is **99.4% compute-bound** (`wait copy` `0.6–1.2%`), reaching **`304–326 tok/s`** at 4k, **`344 tok/s`** at 8k, and **`339 tok/s`** at 16k (balanced across 31% routed experts, 25% QSA, 24% GDN, 17% HC; see `docs/experiments/gfx1034-round2-2026-12-19.md`).
-- **Decode roofline:** Achievable i7-4790 DDR3 read ceiling is `23.3 GB/s` (3T), so the ~7.3 GB/s CPU expert pool is **compute/Port-5 shuffle bound** (not DDR-bound), while `59.5%` of 4-core cycles spin waiting on GPU/PCIe. With `--pcie-frac 0.25` and `777–786` cache slots, decode reaches **`22.4 tok/s`** median on 20-prompt mixed chat and **`26.5–30.4 tok/s`** on R0/R1/R2 4k.
+- **Decode roofline:** Achievable i7-4790 DDR3 read ceiling is `23.3 GB/s` (3T), so the ~8.1 GB/s CPU expert pool (after Round 3 Haswell Port-5 rebalancing `4116b49`, +10.6% IPC) is **compute/Port-5 shuffle bound** and is the straggler in 66.9% of layers (`HOST_STRAGGLER`: 1.075 ms CPU vs 0.758 ms GPU wait; see `docs/experiments/gfx1034-round3-2026-12-19.md` and `tools/headroom_model.py`). With `--pcie-frac 0.25` and `--vram-reserve-mib 128` (`811` slots at `q4_0` / `693` slots at `--kv int8`), decode reaches **`23.05 tok/s`** (`q4_0`) / **`22.95 tok/s`** (`int8`, `80.3%` MTP) median on 20-prompt mixed chat and **`26.7–30.5 tok/s`** on R0/R1/R2 4k.
 
 ---
 
@@ -55,8 +55,9 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | Knob | Linux `/dev/kfd` | Windows WDDM | Impact & Reason |
 |---|---|---|---|
 | `--expert-cache auto` | **ON** | **ON** | Lets prefill borrow expert cache slots instead of allocating separate ~292 MiB buffers. |
-| `--vram-reserve-mib` | **`160`** (777–788 slots, 69–92 MiB free) | **`256`** | `160` is the safe sweet spot; **`<=128` triggers `auto_slots.late_priced` (+256 MiB cliff, dropping to 539 slots!)**. |
-| `--prefill` / `--prefill-mode` | **`auto` / `auto`** | `512` / `chunked` | Chunk-major `--prefill auto` reaches `247–313 tok/s` (4k) with deduped rocBLAS; `--prefill-mode auto` (default in `v0.9`, zero LM env vars required) enables HIP layer-major borrow at `>=3072` tokens (`304–326` 4k, `344` 8k, `339` 16k). |
+| `--kv` | **`int8`** *(128k fits: 1.29 GiB pinned RAM, 693 slots, 42 MiB free)* | `q4_0` | 8-bit KV at 128k matches `q4_0` TG (`22.95` vs `23.05` mixed-20), raises MTP accept (`80.3%` vs `75.3%`), 100% NIAH 4k–32k, 0 faults. |
+| `--vram-reserve-mib` | **`128`** (811 slots `q4_0` / 693 slots `int8`, 38–42 MiB free) | **`256`** | Round 3 (`3e2e03b`) removed the Linux HIP `+256 MiB` `late_priced` cliff for explicit reserves; `128` recovers +34 slots safely (0 faults). |
+| `--prefill` / `--prefill-mode` | **`auto` / `auto`** | `512` / `chunked` *(pass explicitly; `auto` is default on HIP)* | Chunk-major `--prefill auto` reaches `247–313 tok/s` (4k) with deduped rocBLAS; `--prefill-mode auto` (default in `v0.9`, zero LM env vars required) enables HIP layer-major borrow at `>=3072` tokens (`304–326` 4k, `344` 8k, `339` 16k). |
 | `--pcie-frac` | **`0.25`** *(was `0.35`)* | auto | Beats `0.35` by +4.2% (mixed-20) to +15.8% (R2_4k) TG on PCIe 3.0 ×4 + i7-4790; avoids PCIe straggler. |
 | `STRATA_LM_BORROW` | **auto via `--prefill-mode auto`** | — | Automatic in `v0.9` (override with `--prefill-mode chunked` or `STRATA_LM_BORROW=0`). See `docs/experiments/gfx1034-round3-2026-12-19.md`. |
 | `STRATA_ARENA_PIN_GIB` | **UNSET** (100% pin, 9.39 GiB) | `5` (WDDM cap) | Requires Linux `ulimit -l unlimited`, `amdgpu.gttsize=12288`, `ttm.pages_limit=3145728`. Note: Qwen4's resident arena reads `STRATA_ARENA_PIN_GIB`, while `FileExpertSource` reads `STRATA_PARTIAL_PIN_GIB`. |
@@ -71,12 +72,15 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 - **RDNA3 DPP `row_xmask` (`0x160..0x16f`):** RDNA3+ (`gfx11+`) only; produces NaN/non-finite logits on RDNA2 `gfx1034`. Always use RDNA2 `quad_perm`/`row_bcast`/`permlanex16` + `__shfl_xor_sync`.
 - **`--kv-resident > 20480` on 4 GB VRAM:** Fits up to `49152` without OOM, but trades down expert cache slots (`213 -> 41`), dropping decode by `-13%`.
 - **Larger Qwen4 quants (`IQ3_M` / `Q3_K_M` / `Q4_K_M`) on 16 GB RAM:** Exceed 15.5 GiB usable RAM and spill to SATA SSD (`<80 PP / 4–8 TG`). `IQ2_S` is the sweet spot.
-- *(Full raw data for all ruled-out items below: `docs/experiments/gfx1034-uplift-2026-12-19.md` and `docs/experiments/gfx1034-round2-2026-12-19.md`.)*
+- *(Full raw data for all ruled-out items below: `docs/experiments/gfx1034-uplift-2026-12-19.md`, `docs/experiments/gfx1034-round2-2026-12-19.md`, `docs/experiments/gfx1034-round3-2026-12-19.md`, and `docs/experiments/gfx1034-round4-2026-12-20.md`.)*
 - **`HSA_ENABLE_SDMA=0` on `gfx1034`:** Standalone H2D is flat (`3.211` vs `3.192 GB/s`), but end-to-end regresses heavily (`-8.9%` short PP, `-13.3%` 4k PP, `-7.7%` TG) because compute blit shaders contend with the 12 CUs. Keep SDMA enabled (default).
 - **`--adapt-swaps 0` (static offline profile):** Collapses mixed-chat hit rate from `52.6%` to `13.5%` (`-9.5%` TG). Keep online adaptation (`--adapt-swaps 96`) on top of `--expert-profile`.
 - **`STRATA_IQ_MT_MIN=1` / `STRATA_IQ256_GATHER=1` on Haswell (i7-4790):** Regresses decode `-1.5%` to `-1.9%`; Haswell `vpgatherqq` is slower than scalar loads.
 - **`--spec 3 --spec-min-p <P>` dynamic depth:** Removes fixed `--spec 3` regression (`-4.4%`) but peaks at only `+1.4%` median (`p=0.50`, below 3% bar). Keep `--spec 2` default.
 - **`--pool-workers > 3` (HT siblings on i7-4790):** Only `+1.0–1.5%` end-to-end TG (`59.5%` of 4-core cycles are spinning on GPU/PCIe). Keep default 3 physical workers (cores 1–3).
+- **`STRATA_PCIE_BALANCE=1` on HIP:** Uses CUDA `globaltimer` stamps (no-op on HIP; mixed-20 flat at `22.35 tok/s`; see Round 3).
+- **Router lookahead prefetch (`l -> l+1`):** Measured precision/recall is only `48.6–51.9%` across R0/R1/R2 (`exp/r4-router-lookahead`), which doubles PCIe 3.0 x4 traffic on a 66.9% CPU-straggler-bound loop.
+- **Per-expert mixed precision requantization:** Shard 1 (`GSQ-RCO-IQ2_S`) is already mixed-precision across layers (`IQ1_S`–`Q4_K`); up-quantizing hot experts shrinks the VRAM cache while down-quantizing cold experts in pinned RAM saves 0 VRAM slots and `<2.4%` decode time.
 
 ---
 
@@ -100,6 +104,14 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 - Use `--prompt-cache 0` for clean A/B measurements (0 reused tokens), 1 warmup + >=3 timed runs, reporting medians.
 - Always check `dmesg -T | grep -iE 'amdgpu|kfd|fault|hang|reset|oom|evict'` after kernel/flag changes.
 - Verify rocBLAS table activation in stderr: `prefill gemm: rocBLAS tuning enabled (N rows, M with a solution, gfx1034, rocBLAS X.Y.Z)`.
+- Run the offline quality regression harness (`terminal/eval/run_eval.py`) to verify teacher-forced NLL, 30-prompt greedy parity, 20-schema tool-call JSON validity, 4k–32k NIAH, and `--vision`:
+  ```bash
+  terminal/.venv/bin/python terminal/eval/run_eval.py \
+    --bin terminal/build-q4lite/strata \
+    --vision-bin terminal/build-vision/bin/strata-vision \
+    --prefill-mode auto --kv int8 --mtp on --cache-state warm \
+    --out /tmp/eval-main.json
+  ```
 - To regenerate rocBLAS tuning after a ROCm upgrade:
   ```bash
   terminal/.venv/bin/python terminal/tools/hip/auto_tune_rocblas.py \
