@@ -5,7 +5,7 @@ Fast, local Mixture-of-Experts (MoE) LLM serving tuned for **4 GB RDNA2 GPUs** (
 Built on [PolyStrata / Strata](docs/POLYSTRATA-README.md) with `gfx1034`-specific HIP kernels, automatic `rocBLAS` GEMM tuning, 100% pinned PCIe DMA expert streaming, on-demand multi-model switching, and zero-VRAM CPU vision.
 
 - **OpenAI & Anthropic API compatible** (`/v1/chat/completions`, `/v1/messages`, tool calls, streaming, thinking budgets, images)
-- **Up to `344 tok/s` prefill (8k LM) & `22.8–23.0 tok/s` mixed-chat decode (`--kv int8` default / `q4_0`)** (`26.7–30.5 tok/s` best-case R0/R1/R2 4k) on **Qwen4-35B-A3B** (128k context, `IQ2_S`, `--kv int8`) on a **4 GB RX 6400** over PCIe 3.0 ×4
+- **Up to `346.5 tok/s` prefill (8k LM) & `22.70–22.95 tok/s` (`--kv int8` default; 7-run noise floor `±1.47%` stdev / `3.74%` spread) / `23.05 tok/s` (`--kv q4_0`) mixed-chat decode** (`23.2–29.7 tok/s` `int8` / `26.7–30.5 tok/s` `q4_0` on R0/R1/R2 4k) on **Qwen4-35B-A3B** (128k context, `IQ2_S`) on a **4 GB RX 6400** over PCIe 3.0 ×4
 - **Up to ~5.9× faster prefill and ~2.6× faster decode** than historical local `llama.cpp` baselines *(caveats below: different quant, no MTP, unspecified flags)*
 - **Linux (`/dev/kfd`) & Windows (`WDDM`) installers** with automatic `rocBLAS` tuning during install
 
@@ -67,7 +67,7 @@ One model is resident on the 4 GB GPU at a time. With `"switch_on_request": true
 
 | Profile | Model | Quant | Context | Vision | Prefill (tok/s) | Decode (tok/s) |
 |:--|:--|:--:|--:|:--:|--:|--:|
-| `qwen4` *(RX 6400 Linux Optimal, v0.10)* | Qwen4 35B-A3B · Thinking · MTP2 · INT8 KV | IQ2_S | 128k | On-demand CPU | **305–345** *(4k–8k LM)* | **22.8–23.0** *(mixed-20 med: `22.8` `--kv int8` default / `23.0` `q4_0`; 26.7–30.5 R0–R2)* |
+| `qwen4` *(RX 6400 Linux Optimal, v0.11)* | Qwen4 35B-A3B · Thinking · MTP2 · INT8 KV | IQ2_S | 128k | On-demand CPU | **313–347** *(4k–8k LM)* | **22.70–22.95** (`--kv int8`, ±1.47% σ) / **23.05** (`q4_0`) *(mixed-20 med; 23.2–30.5 R0–R2)* |
 | `qwen4-swift` | Swift-Qwen4 35B-A3B · MTP2 | IQ2_S | 128k | On-demand CPU | **195.0** *(HTTP)* | **20.4** *(HTTP)* |
 | `qwen4-abliterated` | Qwen4 35B-A3B Abliterated · MTP2 | IQ2_S | 128k | On-demand CPU | **195.5** *(HTTP)* | **20.5** *(HTTP)* |
 | `qwen4` *(RX 6500M laptop)* | Qwen4 35B-A3B · Thinking · MTP | IQ2_S | 32k | Optional | ~240 | 32–40 |
@@ -95,7 +95,8 @@ Controlled A/B suite on Arch Linux (`7.3.9-arch1-1`, ROCm `10.2.0` / rocBLAS `5.
 | **Exp 4A:** `STRATA_ADAPT_OVERLAP=1` | 1692.8 | 168.2 | 18.8 / 19.1 | 3877 MiB (203) | 100% stable on `/dev/kfd` (faulted on WDDM) |
 | **Exp 5:** Combined Optimal (`--prefill 512`, 5-run median) | 1658.2 | 175.6 | **22.7 / 22.2** | 3912 MiB (168) | +17.6% / +23.3% decode, 0 `dmesg` faults |
 | **Exp 6:** + `--prefill auto` (small-card prompt path) | 1645.5 | 228.3 | 21.8 / 20.1 | 3914 MiB (166) | **+35.4% PP vs. Linux Baseline** (+30.0% vs. Exp 5; 4k TTFT `23.4 s -> 18.0 s`) |
-| **Exp 7 (Final):** + `--vram-reserve-mib 160` + Qwen4 rocBLAS (221 rows) + `--pcie-frac 0.35` | 1664.3 | **228.5** | **22.4 / 22.6** | 3988 MiB (92) | **788 slots (0.73 GiB)**, 58.1% hit, 0 `dmesg` faults |
+| **Exp 7 (v0.7):** + `--vram-reserve-mib 160` + Qwen4 rocBLAS (221 rows) + `--pcie-frac 0.35` | 1664.3 | 228.5 | 22.4 / 22.6 | 3988 MiB (92) | Historical v0.7 (`q4_0`); superseded by `--pcie-frac 0.25` & LM prefill |
+| **Current (`v0.11`):** `--prefill-mode auto` + `--vram-reserve-mib 128` + `--kv int8` + `--pcie-frac 0.25` + Port-5 AVX2 | **1181.4** | **313–347** *(4k–8k LM)* | **22.70–22.95** *(mixed-20)* / **23.2–29.7** *(R0–R2)* | 4043 MiB (37) | **693 slots (`int8`) / 811 (`q4_0`)**, 7-run noise floor `±1.47%` σ, 0 `dmesg` faults |
 | **Live HTTP + On-Demand CPU Vision (`--vision`)** | — | 196.2 | — / 20.7 | 3988 MiB (92) | 4,259-tok HTTP prompt; 64×64 PNG answered in `5.58 s` (0 MiB VRAM) |
 
 ### RX 6400 Progression: Baseline to Optimized
@@ -103,17 +104,17 @@ Controlled A/B suite on Arch Linux (`7.3.9-arch1-1`, ROCm `10.2.0` / rocBLAS `5.
 ```mermaid
 xychart-beta
     title "Qwen4-35B-A3B Prefill Throughput (tok/s)"
-    x-axis ["llama.cpp", "Linux Base", "Optimal p512", "v0.7 Auto", "v0.8 4k LM", "v0.8 8k LM"]
+    x-axis ["llama.cpp", "Linux Base", "Optimal p512", "v0.7 Auto", "v0.11 4k LM", "v0.11 8k LM"]
     y-axis "Prefill (tok/s)" 0 --> 360
-    bar [58.4, 168.6, 175.6, 228.5, 311.8, 343.8]
+    bar [58.4, 168.6, 175.6, 228.5, 320.1, 346.5]
 ```
 
 ```mermaid
 xychart-beta
     title "Qwen4-35B-A3B Decode Throughput (tok/s)"
-    x-axis ["llama.cpp", "Base Long", "Base Short", "Full Pin", "VRAM Cache", "Final Short", "Final Long"]
-    y-axis "Decode (tok/s)" 0 --> 26
-    bar [9.0, 18.0, 19.3, 19.1, 21.2, 22.4, 22.6]
+    x-axis ["llama.cpp", "Base Long", "Base Short", "v0.7 Final", "v0.11 m20 int8", "v0.11 m20 q4", "v0.11 R0 4k"]
+    y-axis "Decode (tok/s)" 0 --> 32
+    bar [9.0, 18.0, 19.3, 22.6, 22.7, 23.1, 29.7]
 ```
 
 ---
@@ -145,7 +146,7 @@ terminal/.venv/bin/python terminal/eval/run_eval.py \
 
 ## Linux `/dev/kfd` Host Tuning (Dedicated Inference Box)
 
-> **Startup self-check (`serve/host_selfcheck.py`):** On Linux, `server.py` automatically checks `RLIMIT_MEMLOCK`, `ttm.pages_limit` headroom (`~1,227 MiB` free above the `~11.06 GiB` 128k `--kv int8` pinned footprint), and pre-load VRAM usage (`STRATA_STRICT_SELFCHECK=1` refuses launch if hard margins are unmet).
+> **Startup self-check (`serve/host_selfcheck.py`):** On Linux, `server.py` automatically checks `RLIMIT_MEMLOCK`, `ttm.pages_limit` headroom (`1,227 MiB` (`1.20 GiB`) free above the `11,061 MiB` (`10.80 GiB`) 128k `--kv int8` pinned footprint), and pre-load VRAM usage (`STRATA_STRICT_SELFCHECK=1` refuses launch if hard margins are unmet).
 
 
 To unlock 100% expert DMA pinning (9.39 GiB) and maximum throughput on a 16 GB RAM Linux host:
@@ -177,4 +178,4 @@ For LLM / coding-agent technical details, architecture maps, and exact optimizat
 
 ## Credits
 
-Engine: [PolyStrata](https://github.com/simplexai-labs/PolyStrata) / [Strata](https://github.com/Niko1221/Strata) (original README in `docs/POLYSTRATA-README.md`). Models keep their upstream licenses (Apache-2.0 for Qwen4, Mellum, MiniCPM5).
+Engine: [PolyStrata](https://github.com/simplexai-labs/PolyStrata) / [Strata](https://github.com/Niko1221/Strata) (original README in `docs/POLYSTRATA-README.md`). Models keep their upstream licenses (Apache-2.0 for Qwen4, Mellum, MiniCPM5). See [`docs/LICENSING.md`](docs/LICENSING.md) for the full licensing & attribution audit (`GPL-2.0-only` for original `uStrata` code) and [`docs/repro/`](docs/repro/README.md) for the headline benchmark reproducibility bundle.
