@@ -60,11 +60,26 @@ def read_vram_mib():
         return 0.0, 4080.0
 
 
-def build_base_env(rocblas_dir: str, extra_env: list[str]):
+def build_base_env(rocblas_dir: str, extra_env: list[str], config_path: str = ""):
     env = os.environ.copy()
     for k in list(env.keys()):
         if k.startswith("STRATA_LM") or k.startswith("STRATA_PREFILL_LAYER_MAJOR"):
             env.pop(k, None)
+    if config_path:
+        cfg = json.loads(Path(config_path).read_text())
+        for k, v in (cfg.get("env") or {}).items():
+            env[str(k)] = str(v)
+        if cfg.get("lib_dirs"):
+            ld = ":".join(str(d) for d in cfg["lib_dirs"])
+            env["LD_LIBRARY_PATH"] = ld + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        for kv in extra_env:
+            if "=" in kv:
+                k, v = kv.split("=", 1)
+                if v == "__UNSET__":
+                    env.pop(k, None)
+                else:
+                    env[k] = v
+        return env
     env.update({
         "LD_LIBRARY_PATH": "/opt/rocm/lib",
         "STRATA_ROCBLAS_TUNING": rocblas_dir,
@@ -91,31 +106,38 @@ def build_base_env(rocblas_dir: str, extra_env: list[str]):
 
 
 def common_engine_args(args, *, use_mtp: bool, adapt_swaps: int | None):
-    cmd = [
-        args.bin, "--serve",
-        "--pack", args.pack,
-        "--native", args.shard1,
-        "--ple-gguf", args.shard2,
-        "--max-context", "131072",
-        "--kv", args.kv,
-        "--spec", "2",
-        "--prefill", "auto",
-        "--kv-resident", "20480",
-        "--ple-io", "direct",
-        "--expert-profile", f"{args.pack}/expert-profile.bin",
-        "--expert-cache", "auto",
-        "--vram-reserve-mib", str(args.vram_reserve_mib),
-        "--pcie-frac", str(args.pcie_frac),
-    ]
-    if args.vision_enable:
-        cmd.append("--vision")
-    if args.prefill_mode != "omit":
-        cmd.extend(["--prefill-mode", args.prefill_mode])
-    if use_mtp:
-        cmd.extend(["--mtp", f"{args.pack}/mtp", "--mtp-q4", "proj"])
-    if adapt_swaps is not None:
-        cmd.extend(["--adapt-swaps", str(adapt_swaps)])
-    cmd.extend(args.extra_arg)
+    if getattr(args, "config", ""):
+        cfg = json.loads(Path(args.config).read_text())
+        cmd = [args.bin, "--serve"] + [str(a) for a in cfg.get("args", [])]
+        if args.prefill_mode != "omit":
+            cmd.extend(["--prefill-mode", args.prefill_mode])
+        cmd.extend(args.extra_arg)
+    else:
+        cmd = [
+            args.bin, "--serve",
+            "--pack", args.pack,
+            "--native", args.shard1,
+            "--ple-gguf", args.shard2,
+            "--max-context", "131072",
+            "--kv", args.kv,
+            "--spec", "2",
+            "--prefill", "auto",
+            "--kv-resident", "20480",
+            "--ple-io", "direct",
+            "--expert-profile", f"{args.pack}/expert-profile.bin",
+            "--expert-cache", "auto",
+            "--vram-reserve-mib", str(args.vram_reserve_mib),
+            "--pcie-frac", str(args.pcie_frac),
+        ]
+        if args.vision_enable:
+            cmd.append("--vision")
+        if args.prefill_mode != "omit":
+            cmd.extend(["--prefill-mode", args.prefill_mode])
+        if use_mtp:
+            cmd.extend(["--mtp", f"{args.pack}/mtp", "--mtp-q4", "proj"])
+        if adapt_swaps is not None:
+            cmd.extend(["--adapt-swaps", str(adapt_swaps)])
+        cmd.extend(args.extra_arg)
     return cmd
 
 
@@ -639,6 +661,7 @@ def main():
     ap.add_argument("--vision-enable", action="store_true", default=True)
     ap.add_argument("--sections", default="nll,greedy,tools,niah,vision")
     ap.add_argument("--env", action="append", default=[])
+    ap.add_argument("--config", default="", help="Optional strata-*.json config (preserves UMA/desktop guards)")
     ap.add_argument("--extra-arg", action="append", default=[])
     ap.add_argument("--out", required=True)
     ap.add_argument("--compare", default="")
@@ -646,7 +669,7 @@ def main():
 
     sections = {s.strip() for s in args.sections.split(",") if s.strip()}
     tok = Tokenizer.from_dir(Path(args.pack) / "tokenizer")
-    env = build_base_env(args.rocblas_dir, args.env)
+    env = build_base_env(args.rocblas_dir, args.env, getattr(args, 'config', ''))
 
     report = {
         "bin": args.bin,
