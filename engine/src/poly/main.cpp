@@ -10,6 +10,10 @@
 #include "guesses.hpp"
 #include "strata/core/conversation_file.hpp"
 #include "strata/core/conversation_memory.hpp"
+#include "strata/core/vega_admission.hpp"
+#if defined(__linux__) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+#include <cuda_runtime.h>
+#endif
 #include "strata/spec/draft_policy.hpp"
 #include "strata/spec/suffix_drafter.hpp"
 
@@ -1780,7 +1784,7 @@ void on_terminate() {
 int main(int argc, char** argv) {
     std::set_terminate(on_terminate);
     no_power_throttling();
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
+#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
     // The cached experts' warp kernel and 32 of them a launch (native_mmvq_slots_wide()), the HIP build's default,
     // here too unless STRATA_SLOTS_WARP says otherwise: the same bits, and on lab-pro6000 (RTX PRO 6000) Qwen3.6
     // UD-Q3_K_M wrote 380-391 tokens/s where 353-360 with every expert in VRAM, 267-269 where 232-238 held to 12 GB.
@@ -1950,6 +1954,39 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+#if defined(__linux__) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+    {
+        namespace va = strata::core::vega;
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, 0) == cudaSuccess && va::applies(prop.gcnArchName, prop.integrated != 0)) {
+            char bus[64]{};
+            size_t raw = 0, total = 0;
+            uint64_t gtt = 0;
+            auto host_opt = strata::core::available_host_bytes();
+            if (hipDeviceGetPCIBusId(bus, sizeof bus, 0) != hipSuccess || hipMemGetInfo(&raw, &total) != hipSuccess || !host_opt) {
+                std::fprintf(stderr, "strata-poly: Vega UMA: refusing model load: cannot verify HIP/host headroom\n");
+                return 1;
+            }
+            for (char& ch : bus) if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+            const std::string pci = std::string("/sys/bus/pci/devices/") + bus;
+            if (!va::gtt_free(pci, gtt)) {
+                std::fprintf(stderr, "strata-poly: Vega UMA: refusing model load: cannot read %s GTT\n", pci.c_str());
+                return 1;
+            }
+            const uint64_t eff_reserve = (uint64_t) std::max<int64_t>(o.vram_reserve_mib, 0) * va::MiB;
+            const auto b = va::budget({gtt, raw, *host_opt}, eff_reserve, va::late);
+            std::fprintf(stderr, "strata-poly: Vega UMA: %smodel load: free GTT/HIP/host %llu/%llu/%llu MiB; reserve %lld MiB, cache cap %llu MiB\n",
+                         b.fits ? "" : "refusing ", (unsigned long long) (gtt >> 20), (unsigned long long) (raw >> 20),
+                         (unsigned long long) (*host_opt >> 20), (long long) o.vram_reserve_mib, (unsigned long long) (b.cap >> 20));
+            if (!b.fits) return 1;
+            // Wave64 Vega HIP graph replay stalls the KFD queue (~10x slower decode); default to direct launch.
+            if (o.graphs) {
+                o.graphs = false;
+                std::fprintf(stderr, "strata-poly: Vega UMA: disabling HIP graphs for Wave64 queue throughput\n");
+            }
+        }
+    }
+#endif
     std::unique_ptr<Engine> loaded;
     try {
         const Clock::time_point t0 = Clock::now();

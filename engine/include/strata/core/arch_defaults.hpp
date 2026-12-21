@@ -84,7 +84,11 @@ bool igpu_fused_prompt_default(const char* gcn_arch, bool integrated, bool windo
 /// STRATA_HIP_PROMPT_F16=0 keeps the old route.  Inline: src/prefill/gemm.cu uses it without linking arch_defaults.cpp.
 inline bool prompt_f16_resolve(const char* env, const char* gcn_arch, bool integrated, bool windows) {
     if (env != nullptr) return env[0] == '1';
-    if (integrated) return !windows && strata::kernels::gfx_arch_is(gcn_arch, "gfx1103");
+    // Integrated Linux APUs with tuned FP16 rocBLAS kernels: Radeon 780M (gfx1103) and Vega Renoir/Barcelo/Cezanne (gfx90c,
+    // or gfx900 when using HSA_OVERRIDE_GFX_VERSION=9.0.0 for Vega 10 Tensile assembly kernels).
+    if (integrated) return !windows && (strata::kernels::gfx_arch_is(gcn_arch, "gfx1103") ||
+                                        strata::kernels::gfx_arch_is(gcn_arch, "gfx90c") ||
+                                        strata::kernels::gfx_arch_is(gcn_arch, "gfx900"));
     // gfx1034 (RX 6400 / 6500 XT / 6500M, discrete Navi 24): same rocBLAS FP16 situation.  Local measurement (RX 6500M, Qwen4-35B-A3B
     // IQ2_S, 5,071-token prompt): 136 -> 179 tok/s prefill; answers coherent (diverge at a near-tie, as on gfx1031).
     return strata::kernels::gfx_arch_is(gcn_arch, "gfx1030") || strata::kernels::gfx_arch_is(gcn_arch, "gfx1031") ||

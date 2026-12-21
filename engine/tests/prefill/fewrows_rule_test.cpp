@@ -25,15 +25,24 @@ int main() {
     CHECK(fewrows_switch("on", false));
 
     // the constant and the plan record: 12 rows, 24 bytes of header + one int32 destination per row
-    CHECK(kFewRows == 12);
-    CHECK(kFewRowsRecBytes == 24 + 4 * 12);
+    CHECK(kFewRows == 24);
+    using namespace strata::prefill;
+    CHECK(fewrows_batch(nullptr) == 1 && fewrows_batch("4") == 4 && fewrows_batch("8") == 8);
+    CHECK(fewrows_batch("88") == 1 && fewrows_batch("0") == 1);
+    FewBatch batch{};
+    CHECK(!batch.add(nullptr, 25, 0, 0));
+    CHECK(!batch.add(nullptr, 0, 0, 0));
+    CHECK(!batch.add(nullptr, 1, 2, 0));
+    for (int i = 0; i < kFewBatch; ++i) CHECK(batch.add(nullptr, 24, 7 + i * 24, 7));
+    CHECK(batch.start[8] == 192 && !batch.add(nullptr, 1, 199, 7));
+    CHECK(kFewRowsRecBytes == 24 + 4 * kFewRows);
     CHECK(kFewRowsRecBytes % 8 == 0);       // the u64 blob pointer at the start of the next record stays aligned
 
     // the rule: switch on, FP16 path, native pack, no APR, 1..kFewRows rows
     CHECK(fewrows_takes(true, true, true, false, 1));
     CHECK(fewrows_takes(true, true, true, false, kFewRows));
     CHECK(!fewrows_takes(true, true, true, false, 0));              // an expert with no rows is skipped elsewhere
-    CHECK(!fewrows_takes(true, true, true, false, kFewRows + 1));   // 13 rows and up: dequantize + GEMMs
+    CHECK(!fewrows_takes(true, true, true, false, kFewRows + 1));   // 25 rows and up: dequantize + GEMMs
     CHECK(!fewrows_takes(true, true, true, false, 600));
     CHECK(!fewrows_takes(false, true, true, false, 6));             // switch off
     CHECK(!fewrows_takes(true, false, true, false, 6));             // MMQ or the fused kernels take the layer

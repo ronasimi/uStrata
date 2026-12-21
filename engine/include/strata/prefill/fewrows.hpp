@@ -17,6 +17,27 @@ namespace strata::prefill {
 
 /// An expert with 1..kFewRows rows takes the quantized kernels.  Screened at 6, 12, 16, 24 and 32 on the P100: 12 was best.
 constexpr int kFewRows = 24;
+constexpr int kFewBatch = 8;
+inline int fewrows_batch(const char* s) {
+    return s && s[0] && !s[1] && (s[0] == '4' || s[0] == '8') ? s[0] - '0' : 1;
+}
+// Contiguous entries in m.src_dev / Dm. Passed by value, so no host lifetime fence.
+struct FewBatch {
+    unsigned long long ptr[kFewBatch]{};
+    int32_t start[kFewBatch + 1]{};
+    int32_t count = 0;
+    bool add(const void* blob, int rows, int offset, int base) {
+        if (count == kFewBatch || rows < 1 || rows > kFewRows || offset != base + start[count]) return false;
+        ptr[count] = (unsigned long long) (uintptr_t) blob;
+        start[count + 1] = start[count] + rows;
+        ++count;
+        return true;
+    }
+};
+struct FewPlan {
+    FewBatch batch;
+    int32_t dst[kFewBatch * kFewRows];
+};
 /// One-expert plan record (the grouped kernels' arguments, written by a one-block kernel so no host buffer is involved):
 /// {u64 blob, i32 start[2] = {0, ne}, i32 n_groups = 1, i32 pad, i32 dst[ne] = o0 + i}.
 constexpr size_t kFewRowsRecBytes = 24 + 4 * (size_t) kFewRows;

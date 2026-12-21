@@ -692,6 +692,10 @@ private:
             throw std::runtime_error("GGUF: " + shards_[0]->path() + " has no general.architecture; the first shard "
                                      "of a split model carries the metadata");
         const MetaValue* total = shards_[0]->get("split.tensors.count");
+        if (n == 2 && shards_[1]->file_tensor_count() == 1 &&
+            shards_[1]->tensors()[0].name == "per_layer_token_embd.weight") {
+            return;   // Unsloth standalone engram/PLE table shard (matches ngram.cpp ple_gguf_table_only)
+        }
         uint64_t tensors = 0;
         for (size_t i = 0; i < n; ++i) {
             const GgufFile& g = *shards_[i];

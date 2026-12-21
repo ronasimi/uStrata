@@ -4,8 +4,8 @@
 #include "strata/core/pin_budget.hpp"
 #include "strata/core/arch_defaults.hpp"   // arena_skip_thp_request
 #include "strata/core/page_cache_drop.hpp"   // drop_range (the drop behind the arena read, Linux)
-#if defined(STRATA_USE_HIP) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
-#include "strata/core/kfd_quiet.hpp"   // NOREG: the arena's mode and its lock (the Radeon 780M class, Linux HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
+#include "strata/core/kfd_quiet.hpp"   // NOREG: the arena's mode and its lock (the Radeon 780M / gfx90c class, Linux HIP)
 #endif
 #include <cstddef>
 
@@ -584,7 +584,7 @@ void set_held_address_space(std::vector<uint64_t> bases) {
 }
 
 bool arena_no_register() {
-#if defined(STRATA_USE_HIP) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
     // an explicit setting wins over the engine's flag (kfd_quiet.hpp arena_unregistered: the same rule as before, testable)
     return strata::core::kfd_quiet::arena_unregistered(std::getenv("STRATA_ARENA_PIN_GIB"),
                                                        arena_uma_no_register_flag().load(std::memory_order_relaxed));
@@ -646,7 +646,7 @@ std::vector<uint64_t> uniform_bounds(uint64_t bytes, uint64_t slice) {
     return b;
 }
 
-#if defined(_WIN32) && defined(STRATA_USE_HIP)
+#if defined(_WIN32) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
 // #3431.  On Windows the HIP runtime gives every cudaHostRegister'ed range a second address for the GPU (its alias), and it
 // takes any host pointer inside that alias for the registered memory.  Unlike the addresses of cudaMalloc, the alias is not
 // reserved in the process's own address space, so a thread stack, a heap block or a mapping can be placed there.  In about one
@@ -748,7 +748,7 @@ cudaError_t register_range(PinnedArena& arena, void* p, uint64_t n) {
         g_reg_starts.push_back(p);
     }
 #endif
-#if defined(_WIN32) && defined(STRATA_USE_HIP)
+#if defined(_WIN32) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
     std::string why;
     if (e == cudaSuccess && !claim_alias(p, n, arena.alias_claims, why)) {
         (void) pin_unregister(p);
@@ -801,7 +801,7 @@ PinnedArena::PinnedArena(uint64_t bytes, const std::vector<uint64_t>& bounds,
         // 153-igpu (UMA mode): nothing is registered; the whole arena stays resident through the working-set lock instead
         slice_bytes = 1;   // "sliced" with no slice registered: the destructor unlocks from offset registered_bytes (0)
         const char* env = std::getenv("STRATA_ARENA_LOCK");
-#if defined(STRATA_USE_HIP) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
         // (kfd_quiet.hpp NOREG, the Radeon 780M class under Linux: when the engine chose this mode, no mlock is tried and nothing is said
         // about it; a STRATA_ARENA_LOCK the user set decides as before)
         const bool noreg = strata::core::kfd_quiet::noreg_flag().load(std::memory_order_relaxed);
@@ -999,7 +999,7 @@ PinnedArena::PinnedArena(uint64_t bytes, ByNeed, const std::vector<std::pair<uin
     } else if (env != nullptr && std::string(env) == "0") {
         note = "arena lock disabled (STRATA_ARENA_LOCK=0); " + note;
         locked_ranges.clear();
-#if defined(STRATA_USE_HIP) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
     } else if (none && !strata::core::kfd_quiet::arena_lock_wanted(strata::core::kfd_quiet::noreg_flag().load(std::memory_order_relaxed), env)) {
         locked_ranges.clear();   // kfd_quiet.hpp NOREG chose the unregistered arena: no mlock tried, nothing said (as in the constructor above)
 #endif

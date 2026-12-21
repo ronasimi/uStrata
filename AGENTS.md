@@ -86,11 +86,16 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 ---
 
-### Vega iGPU (`gfx90c`, Ryzen 5 PRO 4650U, 16 GB UMA) Notes *(last verified v0.6/v0.7, 2026-12-17; not re-tested in Rounds 4–5)*
-- **Verified config:** `HSA_OVERRIDE_GFX_VERSION=9.0.0`, `--kv q4_0 --kv-grow --spec 3 --prefill 2048 --mmap-experts --ram-keep-gib 4`, `STRATA_UMA_HEADROOM_GIB=3`, `STRATA_HIP_SWIGLU_FUSED=1`, `STRATA_TSUM=1`, `STRATA_HIP_PROMPT_F16=1`, 376-row / 238-Qwen4-row `gfx900-rocblas-5.7.0.416eae89.txt`.
-- **Desktop safety guard (Hyprland/Wayland):** Always keep `--vram-reserve-mib 2048 --expert-cache 960` (1,125 slots / 0.96 GiB) and `kNoLendMinKeepMib = 1024` (`kfd_quiet.hpp`); smaller reserves (e.g. `1024 MiB` with 4.3 GiB cache) caused AMDGPU CS OOM crashes on desktop compositors.
-- **Verified throughput (`Qwen4-35B-A3B UD-IQ2_XXS`, `--prompt-cache 0`):** Short (`128->128`) **`27.0 PP / 7.6 TG`** (peak `27.9 / 9.3`); Long (`4096->128`) **`80.2 PP / 12.0 TG`** (peak `81.1 / 12.4`).
-- **Ruled out on `gfx90c`:** `STRATA_EXP_MODE=8` regresses warm decode (`7.2 -> 6.4 tok/s`) due to Wave64 LDS/VGPR occupancy (keep OFF on Vega; ON on RDNA2 `gfx1034`).
+### Vega iGPU (`gfx90c`, Ryzen 5 PRO 4650U, 16 GB UMA) Notes *(re-verified 2026-12-21 on `exp/vega-bringup-main`, Hyprland active, AC `performance`)*
+- **Verified config (`terminal/strata-qwen4-gfx90c.json`):** `HSA_OVERRIDE_GFX_VERSION=9.0.0`, `--kv q4_0 --kv-grow --spec 2 --prefill 2048 --prefill-mode auto --mmap-experts --ram-keep-gib 4`, `STRATA_UMA_HEADROOM_GIB=3`, `STRATA_HIP_SWIGLU_FUSED=1`, `STRATA_TSUM=1`, `STRATA_HIP_PROMPT_F16=1`, 376-row (`364` tuned, `0` dups) `gfx900-rocblas-5.7.0.416eae89.txt`. Build with `-DCMAKE_HIP_ARCHITECTURES=gfx900 -DSTRATA_HIP_GFX906=ON -DSTRATA_ENABLE_HIP=OFF`.
+- **Desktop safety guard (Hyprland/Wayland):** Always keep `--vram-reserve-mib 2048 --expert-cache 960` (`1,125` slots / `0.96 GiB`, `3,433 MiB` free GTT, peak `~4,308 MiB` GTT) and `kNoLendMinKeepMib = 1024` (`kfd_quiet.hpp`). `serve/host_selfcheck.py` auto-detects UMA (`512 MiB` carve-out + GTT), `--mmap-experts`, `HSA_OVERRIDE_GFX_VERSION`, and `cfg["lib_dirs"]`.
+- **Verified throughput (`Qwen4-35B-A3B UD-IQ2_XXS`, `--prompt-cache 0`, 60s cooldown, 22 W sustained PPT, see `docs/experiments/gfx90c-2026-12-21.md`):**
+  - Short (`128->128`, 5 runs): **`27.3 PP` (±16.4%) / `7.64 TG` (±18.2%)** (`4.79 s` TTFT)
+  - Long (`4096->128`, `--spec 2`): **`81.7 PP` (±5.1%) / `14.03 TG` (±8.8%)** (`+23.2%` TG vs `v0.6` `11.39`, `93.2%` MTP, `67.5%` hit)
+  - `mixed-20` (`--spec 2`): **`9.94 TG` (±34.4%)** (`+13.1%` vs `--spec 3` `8.79`, `71.4%` MTP)
+  - Prefill `2k / 3k / 4k / 8k` (`--prefill-mode auto`): `81.0 / 78.1 (+7.8% vs chunked) / 80.6 / 80.1 PP` (6-CU compute-bound)
+- **Measured UMA roofline (`uma_bw`):** CPU solo (6T) `39.77 GB/s`, GPU solo `47.36 GB/s`, GPU zero-copy (`hipHostMallocMapped`) `47.74 GB/s`, concurrent CPU+GPU `49.48 GB/s` (`22.39 + 27.09`). Decode (`9.9–14.0 tok/s`) is 6-CU Wave64 ALU-bound (SDWA 6-inst `dp4a`, no hardware `sdot4`) + Zen 2 AVX2 CPU pool (`11.2 GB/s`, `+5.7%` from `4116b49`) + NVMe page-cache misses.
+- **Ruled out on `gfx90c`:** `STRATA_EXP_MODE=8` (`7.2 -> 6.4 TG`), `STRATA_MEGAKERNEL` (Wave32-only, compiled out on `STRATA_HIP_GFX906`), `STRATA_ADAPT_OVERLAP=1` (`-0.5%` to `-2.1%`), `--spec 3/4` (`12.94 / 12.06` vs `--spec 2` `14.03`), `--pool-workers 6/8` (`-4.1% / -6.8%` on 22 W shared TDP), `STRATA_IQ256_GATHER=1` (`-21.0%`, `97°C`), `STRATA_IQ_MT_MIN=1` (`-4.6%`).
 
 ## 5. Multi-Model Switching & On-Demand Vision
 

@@ -22,6 +22,19 @@ inline constexpr int64_t kFusedOnlyFloor = 64;   // the streamed walk is faster 
 
 inline constexpr int64_t kTrellisCudaFloor = 64;   // sweep on an RTX A6000 (sm_86, Gyro-S, floors 64 / 128 / 256 / 512 / 1,024 at 128 to 1,000 tokens, two rounds, par/RESULTS-MMQ-TAIL.md): 64 is the fastest at every size (a prompt of N tokens streams from a floor of N - 1 down, so 128 / 256 / 512 token prompts need 64 / 128 / 256 or lower)
 
+/// Constrained-VRAM/UMA MoE floor (e.g. 256-expert top-8 Qwen4 on 16 GiB UMA gfx90c or 4 GB VRAM gfx1034):
+/// at T >= 256, coupon-collector routing already touches >99.9% of experts, so switching to the streamed walk
+/// unlocks cross-layer ring prefetching for T=256..512 chunks without penalizing short prompts.
+inline constexpr int64_t kConstrainedMoEFloor = 256;
+
+/// True when a MoE layer set under constrained VRAM/UMA (<60% experts resident) saturates nearly every expert
+/// at T >= kConstrainedMoEFloor and therefore benefits from cross-layer streamed prefetching.
+constexpr bool constrained_moe_prefers_stream(int64_t n_experts, int64_t top_k, int64_t resident_experts, int64_t total_experts) {
+    if (n_experts < 128 || top_k < 4 || total_experts <= 0 || resident_experts < 0) return false;
+    // resident < ceil(3 * total / 5), without overflowing for large totals.
+    return resident_experts < (total_experts / 5) * 3 + (3 * (total_experts % 5) + 4) / 5;
+}
+
 /// `class_measured`: the device class this default was measured on (Windows gfx1151).  `all_layers_fused_only`: the layer set has no MMQ tile and the fused kernels take every layer.
 /// `staged_entry`: the staged walk takes such layers on its fused group entry (staged_fo_rule.hpp), so the old FP16 path below the floor is gone and the floor needs no lowering.
 ///
@@ -42,11 +55,14 @@ inline constexpr int64_t kTrellisCudaFloor = 64;   // sweep on an RTX A6000 (sm_
 /// trellis_g1151_all_fused(): on gfx1151 layers_all_fused_only() holds for such a set only when STRATA_PF_TQ_G1151 lets the fused kernels take the trellis pair, fused_tq_hip.hpp device_on).  The staged
 /// fused entry does not take Gyro-S's Hadamard-folded layers, so with the 1,024 floor every chunk below it ran on the FP16 path (Strix Halo, Gyro-S, 256 tokens 1,914 ms against 726 ms in 0.2.13);
 /// the floor is kFusedOnlyFloor there whatever the staged entry says.  Linux gfx1151, the other gfx11 chips, a build with MMQ and CUDA pass false.
+///
+/// `constrained_moe`: constrained-VRAM/UMA 256-expert MoE (constrained_moe_prefers_stream()) where chunks >= kConstrainedMoEFloor saturate nearly all experts.
 constexpr int64_t stream_floor_default(bool class_measured, bool all_layers_fused_only, bool staged_entry, bool plain_pack_fused = false, bool trellis_gfx12_fused = false,
-                                       bool trellis_cuda_fused = false, bool trellis_g1151_fused = false) {
+                                       bool trellis_cuda_fused = false, bool trellis_g1151_fused = false, bool constrained_moe = false) {
     return (class_measured && all_layers_fused_only && !staged_entry) || plain_pack_fused || trellis_gfx12_fused || trellis_g1151_fused ? kFusedOnlyFloor
            : trellis_cuda_fused                                                                              ? kTrellisCudaFloor
-                                                                                                              : kStreamFloorDefault;
+           : constrained_moe                                                                                 ? kConstrainedMoEFloor
+                                                                                                             : kStreamFloorDefault;
 }
 
 }  // namespace strata::prefill

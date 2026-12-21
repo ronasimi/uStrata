@@ -323,20 +323,32 @@ class ToolMarkupHold:
                     out.append(self._send(Event("content", text[:p])))
                 ev, text = Event("content", text[p:]), text[p:]
             self.held.append(ev)
-            self.text += text
+            chunks = getattr(self, "_chunks", None)
+            if chunks is None:
+                chunks = self._chunks = ([self.text] if self.text else [])
+            chunks.append(text)
             if not self.closed:                         # (until a closer arrives the block is open: held, no scan)
-                near = self.text[-(len(text) + len(CALL_END)):]
-                self.closed = CALL_END in near or FUNC_END in near
-            if self.closed and text.strip() and dead_markup_tail(self.text) is None:
-                out += self.release()                   # text after the block: the reply goes on
+                tail = (chunks[-2][-len(CALL_END):] if len(chunks) >= 2 else "") + text
+                self.closed = CALL_END in tail or FUNC_END in tail
+            if self.closed and text.strip():
+                self.text = "".join(chunks)
+                chunks[:] = [self.text]
+                if dead_markup_tail(self.text) is None:
+                    out += self.release()               # text after the block: the reply goes on
         return out
 
     def release(self) -> list:
         evs, self.held, self.text, self.closed = self.held, [], "", False
+        if hasattr(self, "_chunks"):
+            self._chunks = []
         return [self._send(ev) for ev in evs]
 
     def drop(self) -> str:
-        text, self.held, self.text, self.closed = self.text, [], "", False
+        chunks = getattr(self, "_chunks", None)
+        text = "".join(chunks) if chunks else self.text
+        self.held, self.text, self.closed = [], "", False
+        if hasattr(self, "_chunks"):
+            self._chunks = []
         return text
 
     def reply_text(self) -> str:
@@ -404,7 +416,9 @@ def request_timings(prompt_tokens: int, generated: int, last: dict) -> dict | No
         cache_n = max(cache_n, max(0, prompt_tokens - int(last["prompt_read"])))
     prompt_n, prompt_ms, decode_ms = max(0, prompt_tokens - cache_n), float(last["prompt_ms"]), last.get("decode_ms")
     decoded = last.get("generated")          # explicit zero and missing native work are not the API's output count
-    return {"cache_n": cache_n, "prompt_n": prompt_n, "prompt_ms": round(prompt_ms, 1),
+    return {**{k: last[k] for k in ("experts_streamed", "experts_host_us", "target_rows", "draft_rows", "bad_logits", "storage_read_bytes", "file_blobs")
+               if last.get(k) is not None and last[k] >= 0},
+            "cache_n": cache_n, "prompt_n": prompt_n, "prompt_ms": round(prompt_ms, 1),
             "prompt_per_token_ms": round(prompt_ms / prompt_n, 3) if prompt_n else None,
             "prompt_per_second": round(prompt_n / (prompt_ms / 1000), 1) if prompt_n and prompt_ms > 0 else None,
             "predicted_n": generated, "predicted_ms": round(decode_ms, 1) if decode_ms is not None else None,
@@ -426,7 +440,11 @@ def request_stats(segments: list[dict]) -> dict:
         else:
             result.pop(key, None)
     for key in ("prompt_ms", "decode_ms", "generated", "drafts_offered", "drafts_accepted",
-                "hits", "lookups", "offloaded", "ram_blobs", "file_blobs", "file_mb", "experts_streamed"):
+                "hits", "lookups", "offloaded", "ram_blobs", "file_blobs", "file_mb", "experts_streamed", "experts_host_us", "target_rows", "draft_rows", "bad_logits", "storage_read_bytes"):
+        if key in ("target_rows", "draft_rows", "bad_logits", "storage_read_bytes") and any(
+                s.get(key) is None or s[key] < 0 for s in segments):
+            result.pop(key, None)
+            continue
         if key in ("decode_ms", "generated") and any(segment.get(key) is None for segment in segments):
             result[key] = None
         elif any(segment.get(key) is not None for segment in segments):

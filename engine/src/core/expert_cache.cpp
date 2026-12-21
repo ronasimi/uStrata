@@ -112,7 +112,7 @@ size_t device_free_bytes() {
                                  "counts it as none free, so it may start with no GPU slots. If this repeats, restart "
                                  "the computer.\n", cudaGetErrorString(e), (int) e);
     }
-#if defined(__linux__) && !defined(STRATA_HIP_GFX906)   // (the gfx906 compat layer has no cudaDevAttrIntegrated; that GPU is discrete)
+#if defined(__linux__)   // UMA detection (integrated GPUs: gfx1103 / gfx115x / gfx90c; discrete gfx906 returns 0)
     // per device: a box can mix an integrated GPU (an APU) with a discrete one, and the answer is the CURRENT device's
     static std::atomic<int> uma_cache[64];   // 0 unknown, 1 integrated (unified memory), 2 discrete
     bool unified_memory = false;

@@ -1296,7 +1296,7 @@ class StrataEngine:
             self.last.update(offloaded=int(f[15]))
         for tok in f[16:]:                                # key=value fields after the positional ones (the prompt's
             key, eq, value = tok.partition("=")           # first chunk and its streamed expert blobs)
-            if eq and key in ("chunk", "experts_streamed"):
+            if eq and key in ("chunk", "experts_streamed", "experts_host_us", "target_rows", "draft_rows", "bad_logits", "storage_read_bytes"):
                 try:
                     self.last[key] = int(value)
                 except ValueError:
@@ -6741,6 +6741,11 @@ class Service:
                                 fresh = getattr(self.engine, "last", None)
                                 if fresh is not None and fresh is not before:      # the engine's clock for THIS request
                                     timings = request_timings(seen, n, last)
+                                    if timings and raw_ids and (
+                                        timings.get("target_rows") is not None
+                                        or os.environ.get("STRATA_TOKEN_HASH") == "1"
+                                    ):
+                                        timings["token_sha256"] = hashlib.sha256(json.dumps(raw_ids).encode()).hexdigest()
                                     self.last_timings = dict(timings, at=int(time.time())) if timings else None
                             self.last_request_at = time.time()
                             now = time.time()

@@ -145,14 +145,18 @@ bool igpu_uma_arena_default(const char* gcn_arch, bool integrated, bool windows,
     // 0 after; BIOS carve-out 64 GB + 32 GB shared): the expert cache got 0 slots and the engine exited ("the embedding buffer
     // failed"), 3 of 3 starts (notes-022-strix.md).  Unregistered, the arena is held by the working-set lock and the cache gets
     // 24,576 slots.  Independent of `on` (that is the 780M's opt-in).  STRATA_ARENA_PIN_GIB=N / 0 still registers it.
-    if (windows) return strata::kernels::gfx_arch_is(gcn_arch, "gfx1151");
+    if (windows)
+        return strata::kernels::gfx_arch_is(gcn_arch, "gfx1151") ||
+               strata::kernels::gfx_arch_is(gcn_arch, "gfx90c") ||
+               strata::kernels::gfx_arch_is(gcn_arch, "gfx900");
     return on && strata::kernels::gfx_arch_is(gcn_arch, "gfx1103");
 }
 
 bool igpu_arena_no_thp_default(const char* gcn_arch, bool integrated, bool windows) {
     if (!integrated || windows) return false;
     return strata::kernels::gfx_arch_is(gcn_arch, "gfx1103") || strata::kernels::gfx_arch_is(gcn_arch, "gfx1150") ||
-           strata::kernels::gfx_arch_is(gcn_arch, "gfx1151");
+           strata::kernels::gfx_arch_is(gcn_arch, "gfx1151") || strata::kernels::gfx_arch_is(gcn_arch, "gfx90c") ||
+           strata::kernels::gfx_arch_is(gcn_arch, "gfx900");
 }
 
 bool igpu_kfd_settle_default(const char* gcn_arch, bool integrated, bool windows) {

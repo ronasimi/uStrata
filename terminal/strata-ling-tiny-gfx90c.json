@@ -1,0 +1,42 @@
+{
+  "exe": "/home/ron/Projects/ministrata1034/terminal/build-tune/strata-poly",
+  "args": [
+    "--model",
+    "/home/ron/.models/ling-tiny/Ling-3.0-tiny-Q4_K_M.gguf",
+    "--max-context",
+    "65536",
+    "--expert-swaps",
+    "64",
+    "--vram-pool",
+    "--prompt-batch",
+    "2048",
+    "--vram-reserve-mib",
+    "1536",
+    "--threads",
+    "10",
+    "--no-graphs"
+  ],
+  "cwd": "/home/ron/Projects/ministrata1034/terminal",
+  "tokenizer": "/home/ron/Projects/ministrata1034/models/packs/ling-tiny/tokenizer",
+  "model_name": "ling-tiny",
+  "display_name": "Ling-3.0-tiny Q4_K_M (gfx90c Vega UMA, 100% GPU, 3x64k=192k)",
+  "log": "/home/ron/Projects/ministrata1034/terminal/strata-ling-tiny-gfx90c.log",
+  "lib_dirs": [
+    "/home/ron/Projects/ministrata1034/terminal/.venv/lib/python3.14/site-packages/_rocm_sdk_devel/lib"
+  ],
+  "port": 8080,
+  "gpu": 0,
+  "gpus_asked": true,
+  "backend": "hip",
+  "parallel": 3,
+  "env": {
+    "HSA_OVERRIDE_GFX_VERSION": "9.0.0",
+    "STRATA_POLY_BLAS_H16": "8",
+    "STRATA_POLY_FEWROWS": "16",
+    "STRATA_HIP_SPLIT_ATTEND": "0",
+    "STRATA_HIP_FA_PREFILL": "1",
+    "STRATA_HIP_FA_DECODE": "1",
+    "STRATA_ROCBLAS_TUNING": "/home/ron/Projects/ministrata1034/terminal/tools/hip"
+  },
+  "thinking": false
+}

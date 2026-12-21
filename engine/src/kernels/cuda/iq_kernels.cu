@@ -62,7 +62,7 @@ __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
     return s * 0x01010101;
 }
 __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_t* table) {
-#if defined(STRATA_HIP_GFX906)
+#if defined(__HIP_PLATFORM_AMD__)
     // AMD: llama.cpp's HIP lookup (vecdotq.cuh) - v_perm_b32 takes 3-bit byte indices, so the low and high halves
     // of the table are looked up and the index MSB picks between them: 4 perms per 8 values.
     const uint32_t* v32 = reinterpret_cast<const uint32_t*>(table);
@@ -6257,7 +6257,7 @@ __global__ void __launch_bounds__(256) native_down_lds_kernel(const unsigned lon
     const int nrow = (int) L.n_embd;
     const block_q8_1* sh = (const block_q8_1*) sh_raw;
     constexpr bool kDownSplit = kSplit<TD> || (TD == 7);
-    const bool use_sub8 = kDownSplit && (n_items == 40 || n_items == 20);
+    const bool use_sub8 = kDownSplit && (n_items == 40 || n_items == 20 || n_items == 16);
     for (int c0 = e0; c0 < e1; c0 += LDS_NT) {
         const int cn = min(LDS_NT, e1 - c0);
         __syncthreads();
@@ -6538,7 +6538,8 @@ bool gfx1151_exp8(int dev) {
         if (cudaGetDeviceProperties(&p, dev) == cudaSuccess) {
             if (strata::kernels::gfx_arch_is_gfx1151(p.gcnArchName)) {
                 yes = !(v != nullptr && v[0] == '0') && !(v11 != nullptr && v11[0] == '0');
-            } else if (strata::kernels::gfx_arch_is_discrete_rdna3(p.gcnArchName)) {
+            } else if (strata::kernels::gfx_arch_is_discrete_rdna3(p.gcnArchName) ||
+                       strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1034")) {
                 yes = !(v != nullptr && v[0] == '0') && !(v11 != nullptr && v11[0] == '0') && !(off11 != nullptr && off11[0] == '0');
             }
         }
@@ -6716,7 +6717,8 @@ bool native_expert_i8_floor_gated() noexcept {
     cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev);
     return major == 6 && minor == 0;
 #else
-    return false;
+    const std::string& gcn = i8_device_gcn();
+    return gfx_arch_is(gcn.c_str(), "gfx900") || gfx_arch_is(gcn.c_str(), "gfx902") || gfx_arch_is(gcn.c_str(), "gfx90c");
 #endif
 }
 

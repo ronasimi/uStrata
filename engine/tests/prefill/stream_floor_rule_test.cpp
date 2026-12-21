@@ -13,6 +13,11 @@ static int failed = 0;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failed; } } while (0)
 
 int main() {
+    using strata::prefill::constrained_moe_prefers_stream;
+    CHECK(constrained_moe_prefers_stream(256, 8, 59, 100));
+    CHECK(!constrained_moe_prefers_stream(256, 8, 60, 100));
+    CHECK(!constrained_moe_prefers_stream(256, 8, -1, 100));
+    CHECK(!constrained_moe_prefers_stream(256, 8, INT64_MAX, INT64_MAX));
     static_assert(kStreamFloorDefault == 1024, "the default floor is the discrete cards' measured 1,024");
     static_assert(kFusedOnlyFloor >= 1 && kFusedOnlyFloor < kStreamFloorDefault, "the fused-only floor is below the default");
     // the staged fused entry off (STRATA_PF_STAGED_FO=0, or its prerequisites missing): step one's rule

@@ -1,5 +1,5 @@
 // i8_expert_rule (include/strata/kernels/i8_expert_rule.hpp): when a prompt layer's expert groups take our own int8 kernels (native_expert_i8).
-// Nothing set: the HIP cards gfx1030 / gfx1031 / gfx1032 take them (groups averaging 256 entries or more, the layout and the device allowing it); every
+// Nothing set: the HIP cards gfx1030 / gfx1031 / gfx1032 / gfx1034 take them (groups averaging 256 entries or more, the layout and the device allowing it); every
 // other card keeps MMQ.  STRATA_EXPERT_I8=1 asks for them on any card, =0 goes back to the old kernels on the class.  No GPU, no model.
 #include <cstdio>
 #include <initializer_list>
@@ -24,7 +24,9 @@ int main() {
     CHECK(gfx_arch_is_gfx103x_i8("gfx1031"));
     CHECK(gfx_arch_is_gfx103x_i8("gfx1032"));
     CHECK(gfx_arch_is_gfx103x_i8("gfx1031:sramecc-:xnack-"));
-    CHECK(!gfx_arch_is_gfx103x_i8("gfx1034"));
+    CHECK(gfx_arch_is_gfx103x_i8("gfx1034"));
+    CHECK(gfx_arch_is_gfx103x_i8("gfx1034:xnack-"));
+    CHECK(!gfx_arch_is_gfx103x_i8("gfx10340"));
     CHECK(!gfx_arch_is_gfx103x_i8("gfx1035"));
     CHECK(!gfx_arch_is_gfx103x_i8("gfx1036"));
     CHECK(!gfx_arch_is_gfx103x_i8("gfx1100"));
@@ -43,7 +45,8 @@ int main() {
     CHECK(!i8_expert_takes(-1, "gfx1031", 4096, false));   // a format or a size the kernel does not cover, or a card whose shared memory is too small
     CHECK(!i8_expert_takes(-1, "gfx1201", 4096, true));    // RDNA4: MMQ / the fused kernels
     CHECK(!i8_expert_takes(-1, "gfx1100", 4096, true));
-    CHECK(!i8_expert_takes(-1, "gfx1034", 4096, true));
+    CHECK(i8_expert_takes(-1, "gfx1034", 4096, true));
+    CHECK(!i8_expert_takes(0, "gfx1034", 4096, true));
     CHECK(!i8_expert_takes(-1, nullptr, 4096, true));      // CUDA
     CHECK(!i8_expert_takes(-1, "", 4096, true));
     // =0: the way back, on the class and everywhere

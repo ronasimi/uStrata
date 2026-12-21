@@ -21,6 +21,11 @@
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/quant/types.hpp"
 #include "strata/prefill/fewrows.hpp"
+#include "strata/prefill/return_cost.hpp"
+#include "strata/prefill/stage_policy.hpp"
+#if defined(__linux__) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+#include "strata/core/vega_admission.hpp"
+#endif
 #include "strata/prefill/gp100_prompt_default.hpp"
 #if defined(STRATA_HAVE_DFLASH2)
 #include "strata/kernels/dflash2.hpp"
@@ -1127,6 +1132,9 @@ struct Stager {
     // D-5: the pinned ring's depth (STRATA_STAGER_RING, default 16) - how far the host copies can run ahead of the
     // DMAs of the unpinned experts' blobs
     int kRing = 16;
+    int active_depth = 0;
+    bool adaptive = false, small = false;
+    std::condition_variable overflow_cv;
     // pp-opt: the jobs a thread claims at once (STRATA_STAGER_BATCH; set by init's caller, at most kMaxBatch and kRing)
     static constexpr int kMaxBatch = 32;
     int batch = 1;
@@ -1171,14 +1179,14 @@ struct Stager {
         }
         cudaGetDevice(&device);
         for (int t = 0; t < nthreads; ++t)
-            threads.emplace_back([this] {
+            threads.emplace_back([this, t] {
                 // --aux-cpus: the copy threads go to the spare CPUs with the other helpers; STRATA_AUX_STAGER=0 leaves them where
                 // they were created (a small spare set would then hold all of them: it limits the copy rate of a long read)
                 strata::platform::name_this_thread("strata-stage");
                 static const bool keep = [] { const char* v = std::getenv("STRATA_AUX_STAGER"); return v != nullptr && std::atoi(v) == 0; }();
                 if (keep) strata::aux_cpus::note_owned_thread();
                 else strata::aux_cpus::pin_current_thread();
-                work();
+                work(t);
             });
         return true;
     }
@@ -1186,49 +1194,55 @@ struct Stager {
         finish();
         { std::lock_guard<std::mutex> lk(mu); quit = true; }
         cv.notify_all();
+        overflow_cv.notify_all();
         for (auto& t : threads) t.join();
         for (int i = 0; i < kRing; ++i) {
             if (dma_done[i]) cudaEventDestroy(dma_done[i]);
             if (buf[i] && pinned[i]) cudaFreeHost(buf[i]);
         }
     }
-    void work() {
+    void work(int id) {
         cudaSetDevice(device);
         uint32_t seen = 0;
         for (;;) {
+            int depth, run_batch;
             {
                 std::unique_lock<std::mutex> lk(mu);
-                cv.wait(lk, [&] { return quit || gen != seen; });
+                const bool extra = id >= stage_policy::workers;
+                (extra ? overflow_cv : cv).wait(lk, [&] { return quit || (gen != seen && (!extra || !small)); });
                 if (quit) return;
                 seen = gen;
+                // Snapshot under the publication lock. claim() rejects stale generations.
+                depth = active_depth;
+                run_batch = small ? 1 : batch;
             }
             for (;;) {
                 active.fetch_add(1, std::memory_order_acq_rel);
-                // pp-opt: a run of up to `batch` consecutive jobs (batch <= kRing, so the earliest unfinished run
+                // pp-opt: a run of up to `batch` consecutive jobs (batch <= depth, so the earliest unfinished run
                 // never waits for a buffer of its own)
                 int k = 1;
-                const int j = claim(seen, batch, k);
+                const int j = claim(seen, run_batch, k);
                 if (j < 0) { active.fetch_sub(1, std::memory_order_acq_rel); break; }
                 for (int i = j; i < j + k; ++i) {
                     // The copies run ahead of the DMAs, so most of these threads spend most of a prompt waiting here: sleep
                     // (atomic wait, and a blocking-sync event below), not a yield spin - 32 spinners took every core
                     // (Linux; see stager_sleep for Windows).
-                    if (i >= kRing) {   // job i - kRing's DMA from this buffer is queued
+                    if (i >= depth) {   // job i - depth's DMA from this buffer is queued
 #if defined(STRATA_ATOMIC_WAIT)
                         if (stager_sleep())
-                            for (int x; (x = issued.load(std::memory_order_acquire)) <= i - kRing;) issued.wait(x);
+                            for (int x; (x = issued.load(std::memory_order_acquire)) <= i - depth;) issued.wait(x);
                         else
 #endif
-                            while (issued.load(std::memory_order_acquire) <= i - kRing) std::this_thread::yield();
+                            while (issued.load(std::memory_order_acquire) <= i - depth) std::this_thread::yield();
                         // ...and its own copy into the buffer is done: `issued` is a watermark, so a job nobody waits for
                         // (the layer-major prefetch reads experts the routing may skip) can be passed while its thread still
                         // writes the buffer this job is about to fill
-                        while (!ready[(size_t) (i - kRing)].load(std::memory_order_acquire)) std::this_thread::yield();
+                        while (!ready[(size_t) (i - depth)].load(std::memory_order_acquire)) std::this_thread::yield();
                     }
-                    // and done - for a generation's first kRing jobs that is the previous generation's last DMA from
+                    // and done - for a generation's first depth jobs that is the previous generation's last DMA from
                     // the buffer, which nothing else waits for when a chunk ends without a sync (no MTP) or the DMA
                     // was a ring entry the routing skipped (an event never recorded returns at once)
-                    cudaEventSynchronize(dma_done[i % kRing]);
+                    cudaEventSynchronize(dma_done[i % depth]);
                 }
                 int32_t rl[kMaxBatch], re[kMaxBatch];
                 uint8_t* rd[kMaxBatch];
@@ -1237,9 +1251,9 @@ struct Stager {
                 for (int i = j; i < j + k; ++i) {
                     if (skipped[(size_t) i].load(std::memory_order_acquire)) continue;   // nothing will read it: no copy
                     const Job& jb = jobs[(size_t) i];
-                    if (jb.from == nullptr) { std::memcpy(buf[i % kRing], jb.src, jb.bytes); continue; }
+                    if (jb.from == nullptr) { std::memcpy(buf[i % depth], jb.src, jb.bytes); continue; }
                     from = jb.from;
-                    rl[nr] = jb.l; re[nr] = jb.e; rd[nr] = buf[i % kRing]; ++nr;
+                    rl[nr] = jb.l; re[nr] = jb.e; rd[nr] = buf[i % depth]; ++nr;
                 }
                 if (nr > 0 && !from->copy_blobs(rl, re, rd, nr)) {
                     std::fprintf(stderr, "prefill: the expert source could not copy experts %d.. of layer %d\n", re[0], rl[0]);
@@ -1262,9 +1276,11 @@ struct Stager {
         }
     }
     /// A layer's jobs; the previous layer's are finished (finish()).
-    void start(std::vector<Job>&& js) {
+    void start(std::vector<Job>&& js, bool medium = false) {
         if (js.empty()) return;
         std::lock_guard<std::mutex> lk(mu);
+        small = medium;
+        active_depth = small ? stage_policy::depth : kRing;
         jobs = std::move(js);
         if (ready_cap < jobs.size()) {
             ready_cap = jobs.size() * 2;
@@ -1279,6 +1295,7 @@ struct Stager {
         ++gen;
         head.store((uint64_t) gen << 32 | (uint64_t) jobs.size() << 16, std::memory_order_release);
         cv.notify_all();
+        if (!small) overflow_cv.notify_all();
     }
     /// Layer-major prefill: job j's bytes are not needed after all (the routing skipped the expert) - a thread that has not
     /// started it yet marks it ready without reading.  Never waited for, so its buffer's content does not matter.
@@ -1297,11 +1314,11 @@ struct Stager {
     /// Job j's bytes, in a pinned buffer (waits for the copy).
     const uint8_t* wait(int j) {
         while (!ready[(size_t) j].load(std::memory_order_acquire)) std::this_thread::yield();
-        return buf[j % kRing];
+        return buf[j % active_depth];
     }
     /// The launching thread queued job j's DMA on `copy`: its buffer is free once that is done.
     void issued_one(int j, cudaStream_t copy) {
-        cudaEventRecord(dma_done[j % kRing], copy);
+        cudaEventRecord(dma_done[j % active_depth], copy);
         issued.store(j + 1, std::memory_order_release);
 #if defined(STRATA_ATOMIC_WAIT)
         issued.notify_all();
@@ -1621,7 +1638,12 @@ struct Prefill::Impl {
     // the measured share: running means of the CPU's ms per expert and the GPU's per streamed expert, and the share
     // they balance at (cpu_share_env)
     double cpu_c_ms = 0, cpu_g_ms = 0, cpu_share_now = 0.5;
-    cudaEvent_t cpu_ev[2] = {};   // the GPU's expert work of the last CPU-sharing layer, read once the stream is done
+    std::unique_ptr<HandWorker> cpu_worker;
+    std::vector<char> cpu_need;
+    std::vector<int32_t> cpu_need_toks;
+    double cpu_unit_ms = 0, return_row_ms = 0, pend_work = 0;
+    int64_t pend_rows = 0;
+    cudaEvent_t cpu_ev[4] = {};   // the GPU's expert work of the last CPU-sharing layer, read once the stream is done
     bool cpu_pend = false;
     double pend_cpu_ms = 0;
     int64_t pend_n_cpu = 0, pend_n_gpu = 0;
@@ -1655,6 +1677,7 @@ struct Prefill::Impl {
     void* fr_xq = nullptr;
     uint8_t* fr_rec = nullptr;
     void* fr_scr = nullptr;
+    int fr_batch = 1;
     int64_t fr_xq_rows = 0;
     // OWN-I8 (STRATA_EXPERT_I8=1, native_expert_i8): kI8RecBytes of device memory - the group tables of one launch (blob pointers, row bounds, the
     // group count); the layer's tokens as q8_1 rows live in fr_xq (the same rows the few-row path quantizes), its scratch is the group's GU rows
@@ -1824,11 +1847,49 @@ void Prefill::clear_taps() {
 void Prefill::reset() {
     release();
     impl_.reset(new Impl);
+    retired_streamed_ += stats_.experts_streamed;
+    retired_host_ms_ += stats_.ms_experts_host;
     stats_ = PrefillStats{};
+}
+
+bool Prefill::reset_for_alias(std::string& err) {
+    static const bool keep = [] {
+        const char* s = std::getenv("STRATA_ALIAS_KEEP_STAGE");
+        return s && s[0] == '1';
+    }();
+    if (!keep || !impl_->stager || next_) { reset(); return true; }
+    auto& old = *impl_;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || device != old.stager->device) {
+        err = "head alias: staging device changed";
+        return false;
+    }
+    // No retained device weights/workspace or job pointers into the retired layout.
+    old.stager->finish();
+    if ((old.cs && cudaStreamSynchronize(old.cs) != cudaSuccess) ||
+        (old.copy && cudaStreamSynchronize(old.copy) != cudaSuccess)) {
+        err = "head alias: staging streams did not drain";
+        return false;
+    }
+    old.stager->jobs.clear();
+    auto fresh = std::make_unique<Impl>();
+    fresh->stager = std::move(old.stager);
+    std::swap(fresh->copy, old.copy);
+    for (int i = 0; i < RING_MAX; ++i) {
+        std::swap(fresh->copied[i], old.copied[i]);
+        std::swap(fresh->used[i], old.used[i]);
+    }
+    release();
+    impl_ = std::move(fresh);
+    retired_streamed_ += stats_.experts_streamed;
+    retired_host_ms_ += stats_.ms_experts_host;
+    stats_ = PrefillStats{};
+    return true;
 }
 
 void Prefill::release() {
     if (!impl_) return;
+    impl_->cpu_worker.reset();
     impl_->hand_worker.reset();   // idle here (run drains the chain before it returns); joins its thread
     if (impl_->cs) cudaStreamSynchronize(impl_->cs);
     if (impl_->copy) cudaStreamSynchronize(impl_->copy);
@@ -2507,7 +2568,7 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         m.tok_host.resize((size_t) chunk);
         m.tok_up.init((size_t) chunk);
     }
-    if (cudaStreamCreateWithFlags(&m.copy, cudaStreamNonBlocking) != cudaSuccess) { err = "prefill: copy stream"; return false; }
+    if (!m.copy && cudaStreamCreateWithFlags(&m.copy, cudaStreamNonBlocking) != cudaSuccess) { err = "prefill: copy stream"; return false; }
     const size_t T = (size_t) chunk;
     m.T_max = chunk;
     m.borrowed = borrow != nullptr;
@@ -2515,8 +2576,8 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     bool ok = true;
     // one-time: events, the stager, the host buffers (for the largest chunk), the identity page table
     for (int i = 0; i < ring_cap(); ++i) {
-        if (cudaEventCreateWithFlags(&m.copied[i], cudaEventDisableTiming) != cudaSuccess) ok = false;
-        if (cudaEventCreateWithFlags(&m.used[i], cudaEventDisableTiming) != cudaSuccess) ok = false;
+        if (!m.copied[i] && cudaEventCreateWithFlags(&m.copied[i], cudaEventDisableTiming) != cudaSuccess) ok = false;
+        if (!m.used[i] && cudaEventCreateWithFlags(&m.used[i], cudaEventDisableTiming) != cudaSuccess) ok = false;
     }
     if (!m.stager) {
         m.stager = std::make_unique<Stager>();
@@ -2549,6 +2610,17 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
             const int want = bv ? std::atoi(bv) : files ? 8 : 1;
             m.stager->batch = std::clamp(want, 1, Stager::kMaxBatch);
         }
+#if defined(__linux__) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+        if (const char* mode = std::getenv("STRATA_STAGER_ADAPTIVE")) {
+            int dev = -1;
+            cudaDeviceProp props{};
+            const bool vega = cudaGetDevice(&dev) == cudaSuccess &&
+                cudaGetDeviceProperties(&props, dev) == cudaSuccess &&
+                core::vega::applies(props.gcnArchName, props.integrated != 0);
+            m.stager->adaptive = stage_policy::enabled(mode, vega, files, stv, std::getenv("STRATA_STAGER_RING"),
+                std::getenv("STRATA_STAGER_BATCH"), std::getenv("STRATA_STAGER_SSD"));
+        }
+#endif
         if (!m.stager->init((size_t) MAXBLOB(), threads)) ok = false;
         m.stager->batch = std::min(m.stager->batch, m.stager->kRing);
     }
@@ -2628,8 +2700,8 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
             m.owned.push_back(m.ident_table);
     }
     if (!ok) { err = "prefill: host buffers or events for a chunk of " + std::to_string(chunk) + " tokens"; return false; }
-#if defined(STRATA_USE_HIP) && defined(__linux__)
-    // integrated gfx11 (kfd_quiet.hpp, LOAD): the device buffers the first prompt made at its first layer (the int8 experts' q8_1
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+    // integrated gfx11 / gfx90c (kfd_quiet.hpp, LOAD): the device buffers the first prompt made at its first layer (the int8 experts' q8_1
     // activations for a whole chunk, their group record; the K/V copy stream with STRATA_KV_PREFETCH=1) are made here, during
     // the load, so the first request allocates nothing while its kernels run.  The same buffers and sizes the prompt path makes
     // (it keeps them while a chunk fits: fr_xq_rows >= T); a failure here is not an error, the prompt path then tries as before.
@@ -3698,7 +3770,13 @@ void Prefill::log_plan(int64_t n, int64_t chunk, int stages) {
 }
 int64_t Prefill::chain_experts_streamed() const {
     int64_t sum = 0;
-    for (const Prefill* p = this; p != nullptr; p = p->next_) sum += p->stats_.experts_streamed;
+    for (const Prefill* p = this; p != nullptr; p = p->next_) sum += p->retired_streamed_ + p->stats_.experts_streamed;
+    return sum;
+}
+
+double Prefill::chain_experts_host_ms() const {
+    double sum = 0;
+    for (const Prefill* p = this; p != nullptr; p = p->next_) sum += p->retired_host_ms_ + p->stats_.ms_experts_host;
     return sum;
 }
 
@@ -4617,6 +4695,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         // `used` event recorded), so the copy stream never waits on an event that is not queued yet
         const strata::kernels::cpu::ExpertLayout& lay0 = strata::kernels::cpu::expert_layout();
         const bool stream_all = m.ring > STAGE && T >= stream_all_min() && m.src != nullptr;
+        const bool medium_stage = m.stager && stage_policy::medium(m.stager->adaptive, n, T, m.stager->kRing,
+                                                                   (int) m.stager->threads.size());
+        if (medium_stage)
+            std::fprintf(stderr, "prefill: Vega medium staging: %lld tokens, %d workers, %d buffers, single claims\n",
+                         (long long) T, stage_policy::workers, stage_policy::depth);
         // the CPU share: this chunk takes the pool if no other stage of a layer split has it now (released at the end
         // of the chunk, after the last layer's CPU thread is joined)
         struct PoolHold {
@@ -4711,7 +4794,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 seq_start[(size_t) l] = seq.size();
                 if (ps_on) m.pp->pseq_start[(size_t) l] = m.pp->pseq.size();
             }
-            m.stager->start(std::move(js));
+            m.stager->start(std::move(js), medium_stage);
         }
         struct StagerDone {
             Stager* st;
@@ -4750,11 +4833,19 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         }();
         static const int copy_event_every = [] {
             const char* v = std::getenv("STRATA_PREFILL_COPY_EVENT_EVERY");
+#if defined(_WIN32) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+            return strata::prefill::copy_event_every_from(v && v[0] ? std::atoi(v) : 8);
+#else
             return strata::prefill::copy_event_every_from(v ? std::atoi(v) : 1);
+#endif
         }();
         static const bool copy_wait_dedupe = [] {
             const char* v = std::getenv("STRATA_PREFILL_COPY_WAIT_DEDUPE");
+#if defined(_WIN32) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+            return v && v[0] ? std::atoi(v) != 0 : true;
+#else
             return v != nullptr && std::atoi(v) != 0;
+#endif
         }();
         // STRATA_PREFILL_ROUTED_STREAM=1 (opt-in, routed_stream.hpp): the issuer keeps at most a few copies queued
         // ahead of the link (STRATA_PREFILL_ROUTED_STREAM_DEPTH, default 16), each layer's routing is published once
@@ -5717,7 +5808,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     std::vector<char> on_cpu;
                     std::vector<const uint8_t*> cpu_blob;   // the CPU experts' blobs, taken on this thread (the source is not thread-safe)
                     double cpu_ms = 0;                    // the thread's time (the measured share)
+                    static const bool price_return = [] { const char* s = std::getenv("STRATA_CPU_RETURN_COST"); return s && *s == '1'; }();
+                    static const bool persist_cpu = [] { const char* s = std::getenv("STRATA_CPU_COORDINATOR"); return s && *s == '1'; }();
                     std::future<bool> cpu_fut;
+                    // A packaged_task future, unlike std::async, does not join on destruction.
+                    struct JoinCpu {
+                        std::future<bool>& f;
+                        ~JoinCpu() { if (f.valid()) f.wait(); }
+                    } join_cpu{cpu_fut};
                     bool cpu_x_async = false;
                     int64_t rows_cpu = 0, n_cpu = 0, n_stream = 0, cpu_at = 0;   // cpu_at: the CPU's first row of Dm
                     bool cpu_arm = true;                  // auto: this layer may share (false: the arm without)
@@ -5910,13 +6008,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                             if (cpu_maybe) {
                                 if (m.cpu_x_stream != nullptr && m.cpu_x_ready != nullptr && m.cpu_x_done != nullptr) {
-                                    cudaEventRecord(m.cpu_x_ready, m.cs);
-                                    cudaStreamWaitEvent(m.cpu_x_stream, m.cpu_x_ready, 0);
-                                    cudaMemcpyAsync(m.cpu_x, m.mixed, want * sizeof(float), cudaMemcpyDeviceToHost, m.cpu_x_stream);
-                                    cudaEventRecord(m.cpu_x_done, m.cpu_x_stream);
+                                    if (cudaEventRecord(m.cpu_x_ready, m.cs) != cudaSuccess ||
+                                        cudaStreamWaitEvent(m.cpu_x_stream, m.cpu_x_ready, 0) != cudaSuccess ||
+                                        cudaMemcpyAsync(m.cpu_x, m.mixed, want * sizeof(float), cudaMemcpyDeviceToHost, m.cpu_x_stream) != cudaSuccess ||
+                                        cudaEventRecord(m.cpu_x_done, m.cpu_x_stream) != cudaSuccess) {
+                                        (void) cudaStreamSynchronize(m.cpu_x_stream);
+                                        err = "prefill: CPU activation transfer failed"; return false;
+                                    }
                                     cpu_x_async = true;
                                 } else {
-                                    cudaMemcpyAsync(m.cpu_x, m.mixed, want * sizeof(float), cudaMemcpyDeviceToHost, m.cs);
+                                    if (cudaMemcpyAsync(m.cpu_x, m.mixed, want * sizeof(float), cudaMemcpyDeviceToHost, m.cs) != cudaSuccess) {
+                                        err = "prefill: CPU activation copy failed"; return false;
+                                    }
                                 }
                             }
                         }
@@ -5924,7 +6027,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // work), not the host: the watchdog's report says so (only its text changes)
                         core::progress_at("reading the prompt (batched): waiting for the GPU (attention, router) at layer",
                                           l, p0);
-                        cudaStreamSynchronize(m.cs);
+                        if (cudaStreamSynchronize(m.cs) != cudaSuccess) { err = "prefill: router synchronization failed"; return false; }
                         core::progress_at("reading the prompt (batched): layer", l, p0);
                         if (on_routes) on_routes(l, ids_h, T * K);   // 149-prefetch: the RAM policy's prompt seed
                         if (cpu_maybe) {   // the rows buffer, once, at its largest (an expert takes at most MAXT tokens' rows)
@@ -5950,6 +6053,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 const double c = m.pend_cpu_ms / (double) m.pend_n_cpu, g = g_ms / (double) m.pend_n_gpu;
                                 m.cpu_c_ms = m.cpu_c_ms > 0 ? m.cpu_c_ms + a * (c - m.cpu_c_ms) : c;
                                 m.cpu_g_ms = m.cpu_g_ms > 0 ? m.cpu_g_ms + a * (g - m.cpu_g_ms) : g;
+                                float ret = 0;
+                                if (price_return && m.pend_work > 0 && m.pend_rows > 0 &&
+                                    cudaEventElapsedTime(&ret, m.cpu_ev[2], m.cpu_ev[3]) == cudaSuccess && ret > 0) {
+                                    const double u = m.pend_cpu_ms / m.pend_work, r = double(ret) / m.pend_rows;
+                                    m.cpu_unit_ms += (m.cpu_unit_ms > 0 ? a : 1.) * (u - m.cpu_unit_ms);
+                                    m.return_row_ms += (m.return_row_ms > 0 ? a : 1.) * (r - m.return_row_ms);
+                                }
                                 m.cpu_share_now = std::clamp(m.cpu_g_ms / (m.cpu_c_ms + m.cpu_g_ms), 0.05, 0.9);
                                 stats_.cpu_share_balanced = m.cpu_share_now;
                                 ++stats_.cpu_share_readings;
@@ -6025,7 +6135,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                             std::sort(cand.begin(), cand.end());
                             const double share = cpu_share_env() >= 0.0 ? cpu_share_env() : cpu_arm ? m.cpu_share_now : 0.0;
-                            const size_t take = std::min(cand.size(), (size_t) std::llround(share * (double) nstream));
+                            size_t take = std::min(cand.size(), (size_t) std::llround(share * (double) nstream));
+                            if (price_return && cpu_share_env() < 0.0)
+                                take = return_cost_cap(cand, take, nstream, kernels::cpu::MAXT, m.cpu_unit_ms, m.cpu_g_ms, m.return_row_ms);
                             n_stream = nstream;
                             // The CPU thread touches no ExpertSource (its blob() counts reads without a lock, and its
                             // calls race with this thread's own blob_stable()/pinned() ones): the pointers are taken
@@ -6225,18 +6337,23 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             const int64_t r0c = cpu_at;
                             const strata::kernels::cpu::NativeFmt& cf = lay.fmt[(size_t) l];
                             if (cpu_share_env() < 0.0) {
-                                if (m.cpu_ev[0] == nullptr) { cudaEventCreate(&m.cpu_ev[0]); cudaEventCreate(&m.cpu_ev[1]); }
-                                cudaEventRecord(m.cpu_ev[0], m.cs);
+                                for (int i = 0; i < (price_return ? 4 : 2); ++i)
+                                    if (!m.cpu_ev[i] && cudaEventCreate(&m.cpu_ev[i]) != cudaSuccess) {
+                                        err = "prefill: CPU timing event allocation failed"; return false;
+                                    }
+                                if (cudaEventRecord(m.cpu_ev[0], m.cs) != cudaSuccess) { err = "prefill: CPU start event"; return false; }
                             }
-                            cpu_fut = std::async(std::launch::async, [&m, &on_cpu, &cpu_blob, &cf, &cpu_ms, src_h, l, T, r0c, cpu_x_async, this]() -> bool {
+                            auto work = [&m, &on_cpu, &cpu_blob, &cf, &cpu_ms, src_h, l, T, r0c, cpu_x_async, this]() -> bool {
                                 const auto t0 = std::chrono::steady_clock::now();
                                 constexpr size_t AB = strata::kernels::cpu::kNativeActBytes;
                                 // a Q2_0 layer (gate/up on the pool's Q2_0 kernels): ActQ activations, as decode's
                                 const bool q2 = strata::kernels::cpu::q2_native_kernels(cf.gu_type);
                                 if (q2 && m.cpu_actq.size() < (size_t) T) m.cpu_actq.resize((size_t) T);
                                 if (!q2 && m.cpu_nact.size() < (size_t) T * AB) m.cpu_nact.resize((size_t) T * AB);
-                                std::vector<char> need((size_t) T, 0);
-                                std::vector<int32_t> need_toks;
+                                auto& need = m.cpu_need;
+                                auto& need_toks = m.cpu_need_toks;
+                                need.assign((size_t) T, 0);
+                                need_toks.clear();
                                 need_toks.reserve((size_t) T);
                                 for (int32_t e = 0; e < m.g->n_expert; ++e)   // the tokens the CPU's experts read
                                     if (on_cpu[(size_t) e])
@@ -6245,8 +6362,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                             if (!need[(size_t) tok]) { need[(size_t) tok] = 1; need_toks.push_back(tok); }
                                         }
                                 if (cpu_x_async) {
-                                    if (m.device >= 0) cudaSetDevice(m.device);
-                                    cudaEventSynchronize(m.cpu_x_done);
+                                    if ((m.device >= 0 && cudaSetDevice(m.device) != cudaSuccess) ||
+                                        cudaEventSynchronize(m.cpu_x_done) != cudaSuccess) return false;
                                 }
                                 const int n_need = (int) need_toks.size();
                                 if (n_need >= 64 && cpu_pool_->workers() > 1) {
@@ -6306,7 +6423,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 cpu_pool_->run_split_multi_native(cf, m.cpu_jobs.data(), (int) m.cpu_jobs.size());
                                 cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                                 return true;
-                            });
+                            };
+                            if (persist_cpu) {
+                                if (!m.cpu_worker) m.cpu_worker = std::make_unique<HandWorker>();
+                                cpu_fut = m.cpu_worker->submit(std::packaged_task<bool()>(std::move(work)));
+                            } else cpu_fut = std::async(std::launch::async, std::move(work));
                         }
                         // pf_wmma: this layer's groups on the FP16 tensor-core tiles (single GPU or P2P peer with compact buffers, native pack, Q2_0 / IQ4_NL down)
                         const bool wmma_l = use_mmq && pf_wmma() && !fused_l &&
@@ -7037,7 +7158,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     m.warmer->submit(l + 1, std::move(nxt));
                                 }
                             }
-                            m.stager->start(std::move(js));
+                            m.stager->start(std::move(js), medium_stage);
                         }
                         StagerDone stager_done{stream_all ? nullptr : m.stager.get()};
                         auto stage_one = [&](size_t j) -> bool {
@@ -7050,19 +7171,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             const bool pinned = m.src->pinned(l, e);   // pinned: never transient
                             const uint8_t* b = pinned ? m.src->blob_stable(l, e) : nullptr;
                             if (pinned && !b) { err = "prefill: expert source has no blob"; return false; }
-                            if (pinned) {
-                                // DMA straight from the page-locked arena: the copy stream only waits for the slot
-                                if (m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
-                                cudaMemcpyAsync(m.stage_dev[sl], b, (size_t) lay.blob_bytes(l), cudaMemcpyHostToDevice, m.copy);
-                                ++stats_.experts_dma;
-                            } else {
-                                // copied to a pinned buffer by the stager (waits only if it is behind), then DMA
-                                const uint8_t* hb = m.stager->wait(job_of[j]);
-                                if (m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
-                                cudaMemcpyAsync(m.stage_dev[sl], hb, (size_t) lay.blob_bytes(l), cudaMemcpyHostToDevice, m.copy);
-                                m.stager->issued_one(job_of[j], m.copy);
+                            if (!pinned) b = m.stager->wait(job_of[j]);
+                            auto status = m.stage_live[sl] ? cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0) : cudaSuccess;
+                            if (status == cudaSuccess)
+                                status = cudaMemcpyAsync(m.stage_dev[sl], b, (size_t) lay.blob_bytes(l), cudaMemcpyHostToDevice, m.copy);
+                            if (status == cudaSuccess && !pinned) m.stager->issued_one(job_of[j], m.copy);
+                            if (status == cudaSuccess) status = cudaEventRecord(m.copied[sl], m.copy);
+                            if (status != cudaSuccess) {
+                                err = std::string("prefill: staging expert: ") + cudaGetErrorString(status);
+                                return false;
                             }
-                            cudaEventRecord(m.copied[sl], m.copy);
+                            if (pinned) ++stats_.experts_dma;
                             m.stage_live[sl] = true;
                             stage_of[j] = sl;
                             stats_.ms_experts_host += ms_since(th);
@@ -7173,6 +7292,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // a ring slot or the peer's), which STRATA_MMQ_DIRECT reads in place
                         // Few-row experts (fewrows.hpp): research switch STRATA_PF_FEWROWS, off unless set
                         static const bool fr_env = fewrows_switch(std::getenv("STRATA_PF_FEWROWS"), gp100_fp16_default(std::getenv("STRATA_PREFILL_MMQ")));
+                        static const int fr_limit = fewrows_batch(std::getenv("STRATA_PF_FEWROWS_BATCH"));
+                        size_t staged = 0, pending = 0, fr_extra = 0;
                         bool fr_q_done = false;   // the layer's rows quantized to q8_1 (once per layer)
                         auto compute = [&](size_t j, const uint8_t* blob_dev, int slot, int32_t cslot) -> bool {
                             const int32_t e = order[j];
@@ -7408,22 +7529,75 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 const int64_t fo0 = m.off[(size_t) e], fne = m.cnt[(size_t) e];
                                 if (fewrows_takes(fr_env, !use_mmq, lay.native, had_gu || had_d, fne)) {
                                     const auto& f = lay.fmt[(size_t) l];
-                                    if (m.fr_rec == nullptr || m.fr_xq_rows < T) {
-                                        if (m.fr_xq) cudaFree(m.fr_xq);
-                                        m.fr_xq = nullptr;
-                                        const size_t xb = (size_t) T * (size_t) (N / 32) * 36;
-                                        if (cudaMalloc(&m.fr_xq, xb) != cudaSuccess ||
-                                            (m.fr_rec == nullptr && cudaMalloc((void**) &m.fr_rec, (size_t) m.g->n_expert * kFewRowsRecBytes) != cudaSuccess) ||
+                                    if (m.fr_xq == nullptr || m.fr_xq_rows < T || m.fr_rec == nullptr || m.fr_scr == nullptr) {
+                                        if (m.fr_xq == nullptr || m.fr_xq_rows < T) {
+                                            if (m.fr_xq) {
+                                                (void) cudaStreamSynchronize(m.cs);
+                                                (void) cudaFree(m.fr_xq);
+                                                m.fr_xq = nullptr;
+                                                m.fr_xq_rows = 0;
+                                            }
+                                            const size_t xb = (size_t) T * (size_t) (N / 32) * 36;
+                                            if (cudaMalloc(&m.fr_xq, xb) != cudaSuccess) {
+                                                err = "prefill: few-row experts: no memory";
+                                                return false;
+                                            }
+                                            m.fr_xq_rows = T;
+                                            fr_q_done = false;
+                                        }
+                                        if (!m.fr_scr && fr_limit > 1 && m.g->n_expert >= kFewBatch) {
+                                            if (cudaMalloc(&m.fr_scr, strata::kernels::native_expert_scratch_bytes(kFewRows * fr_limit, f.n_ff)) == cudaSuccess)
+                                                m.fr_batch = fr_limit;
+                                            else (void) cudaGetLastError(); // retry at the original footprint
+                                        }
+                                        if ((m.fr_rec == nullptr && cudaMalloc((void**) &m.fr_rec, (size_t) m.g->n_expert * kFewRowsRecBytes) != cudaSuccess) ||
                                             (m.fr_scr == nullptr && cudaMalloc(&m.fr_scr, strata::kernels::native_expert_scratch_bytes(kFewRows, f.n_ff)) != cudaSuccess)) {
                                             err = "prefill: few-row experts: no memory";
                                             return false;
                                         }
-                                        m.fr_xq_rows = T;
-                                        fr_q_done = false;
                                     }
                                     if (!fr_q_done) {   // the layer's T rows as q8_1, once
                                         strata::kernels::quantize_q8_1_rows(m.mixed, T, N, m.fr_xq, m.cs);
                                         fr_q_done = true;
+                                    }
+                                    // Only the already staged prefix: no new staging while slots are held.
+                                    // The streamed issuer has a different release protocol and stays single.
+                                    if (!stream_all && !group_resident && m.fr_batch > 1 && j + 1 < staged) {
+                                        static_assert(sizeof(FewPlan) <= kFewBatch * kFewRowsRecBytes);
+                                        FewBatch batch{};
+                                        batch.add(blob_dev, (int) fne, (int) fo0, (int) fo0);
+                                        int last_copy = -1;
+                                        for (size_t u = j + 1; u < staged && batch.count < m.fr_batch; ++u) {
+                                            const auto ex = order[u];
+                                            const int sl = stage_of[u];
+                                            const auto* b = sl >= 0 ? m.stage_dev[sl] :
+                                                m.cache->device_slot(m.host_res[(size_t) l * m.g->n_expert + ex]);
+                                            if (!batch.add(b, (int) m.cnt[ex], (int) m.off[ex], (int) fo0)) break;
+                                            if (sl >= 0) last_copy = sl;
+                                        }
+                                        if (batch.count > 1) {
+                                            if (last_copy >= 0 && cudaStreamWaitEvent(m.cs, m.copied[last_copy], 0) != cudaSuccess) {
+                                                err = "prefill: few-row batch copy wait failed"; return false;
+                                            }
+                                            auto* p = reinterpret_cast<FewPlan*>(m.fr_rec);
+                                            fewrows_plan(p, batch, (int) fo0, m.cs);
+                                            const auto fl = strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                                            pt.mark(kPfGemmGU, cs);
+                                            strata::kernels::native_expert_grouped(fl, p->batch.ptr, p->batch.start, &p->batch.count,
+                                                p->dst, m.src_dev + fo0, batch.count, batch.start[batch.count], m.fr_xq,
+                                                m.fr_scr, m.Dm, m.cs, batch.count);
+                                            fr_extra = batch.count - 1;
+                                            for (size_t u = j; u <= j + fr_extra; ++u) {
+                                                const int sl = stage_of[u];
+                                                if (sl < 0) { if (u != j) ++stats_.experts_resident; continue; }
+                                                if (cudaEventRecord(m.used[sl], m.cs) != cudaSuccess) {
+                                                    err = "prefill: few-row batch release failed"; return false;
+                                                }
+                                                m.used_of[sl] = sl;
+                                                if (u != j) --pending;
+                                            }
+                                            return true;
+                                        }
                                     }
                                     uint8_t* rec = m.fr_rec + j * kFewRowsRecBytes;
                                     fewrows_record(rec, blob_dev, (int) fne, (int) fo0, m.cs);
@@ -7433,7 +7607,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     strata::kernels::native_expert_grouped(FL, (const unsigned long long*) rec, (const int32_t*) (rec + 8),
                                                                            (const int32_t*) (rec + 16), (const int32_t*) (rec + 24),
                                                                            m.src_dev + fo0, 1, fne, m.fr_xq, m.fr_scr, m.Dm, m.cs, 1);
-                                    if (slot >= 0) { cudaEventRecord(m.used[slot], m.cs); m.used_of[slot] = slot; }
+                                    if (slot >= 0) {
+                                        if (cudaEventRecord(m.used[slot], m.cs) != cudaSuccess) {
+                                            err = "prefill: few-row release failed"; return false;
+                                        }
+                                        m.used_of[slot] = slot;
+                                    }
                                     return true;
                                 }
                             }
@@ -7482,8 +7661,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             ws::down(wl, m.cs);
                             if (stream_all && group_gather) give_back(consumed);
                         } else if (!stream_all) {
-                            size_t staged = 0;
-                            size_t pending = 0;
+                            // staged/pending are also read by the bounded few-row gather.
                             // P4-SMALL: the layer's tables from the routed experts' row bounds (absolute, uploaded above), once; every
                             // batch of experts below reads its own experts' tiles out of them (the streamed path's fused::group, from bounds)
                             if (fz_staged && !order.empty()) fused::group_bounds(m.bounds_dev, (int) order.size(), m.GU, m.cs);
@@ -7513,11 +7691,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 } else {
                                     if (!group_resident) {   // grouped: the flush waits once, on the group's last copy
                                         pt.mark(kPfWaitCopy, cs);
-                                        cudaStreamWaitEvent(m.cs, m.copied[stage_of[j]], 0);
+                                        if (cudaStreamWaitEvent(m.cs, m.copied[stage_of[j]], 0) != cudaSuccess) {
+                                            err = "prefill: staged expert wait failed"; return false;
+                                        }
                                     }
                                     if (!compute(j, m.stage_dev[stage_of[j]], stage_of[j], -1)) return false;
                                     --pending;   // compute recorded the slot's release event before any reuse
                                 }
+                                j += fr_extra;
+                                fr_extra = 0;
                             }
                         } else {
                             // the streamed walk: this layer's entries [k, kend) in id order; an entry the routing did not
@@ -7563,24 +7745,35 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }
                     pt.mark(kPfCombine, cs);
                     if (cpu_fut.valid()) {   // set_cpu_pool: the CPU's rows into Dm's tail, row_sd 1 (s_down is in them)
-                        if (cpu_share_env() < 0.0) cudaEventRecord(m.cpu_ev[1], m.cs);   // after the GPU's expert work
-                        if (!cpu_fut.get()) { err = "prefill: a CPU expert has no blob"; return false; }
+                        if (cpu_share_env() < 0.0 && cudaEventRecord(m.cpu_ev[1], m.cs) != cudaSuccess) {
+                            err = "prefill: GPU expert end event"; return false;
+                        }
+                        if (!cpu_fut.get()) { err = "prefill: CPU activation wait or expert job failed"; return false; }
                         if (cpu_share_env() < 0.0 && n_stream > n_cpu) {
                             m.cpu_pend = true;
                             m.pend_cpu_ms = cpu_ms;
                             m.pend_n_cpu = n_cpu;
                             m.pend_n_gpu = n_stream - n_cpu;
+                            m.pend_work = share_work(m.cpu_jobs.size(), rows_cpu, kernels::cpu::MAXT);
+                            m.pend_rows = rows_cpu;
                         }
                         stats_.cpu_share = cpu_share_env() >= 0.0 ? cpu_share_env() : m.cpu_share_now;
                         const int64_t r0c = cpu_at;
-                        cudaMemcpyAsync(m.Dm + (size_t) r0c * N, m.cpu_rows, (size_t) rows_cpu * N * sizeof(float),
-                                        cudaMemcpyHostToDevice, m.cs);
-                        if (use_mmq && !fused_l && !fz_staged_l && lay.native && lay.fmt[(size_t) l].tail_off)
-                            cudaMemcpyAsync(m.row_sd + r0c, m.cpu_ones, (size_t) rows_cpu * sizeof(float),
-                                            cudaMemcpyHostToDevice, m.cs);
+                        const bool price = price_return && m.cpu_pend;
+                        if ((price && cudaEventRecord(m.cpu_ev[2], m.cs) != cudaSuccess) ||
+                            cudaMemcpyAsync(m.Dm + (size_t) r0c * N, m.cpu_rows, (size_t) rows_cpu * N * sizeof(float),
+                                            cudaMemcpyHostToDevice, m.cs) != cudaSuccess ||
+                            (use_mmq && !fused_l && !fz_staged_l && lay.native && lay.fmt[(size_t) l].tail_off &&
+                             cudaMemcpyAsync(m.row_sd + r0c, m.cpu_ones, (size_t) rows_cpu * sizeof(float),
+                                             cudaMemcpyHostToDevice, m.cs) != cudaSuccess) ||
+                            (price && cudaEventRecord(m.cpu_ev[3], m.cs) != cudaSuccess)) {
+                            err = "prefill: CPU expert result upload failed"; return false;
+                        }
                         stats_.experts_cpu += n_cpu;
                     } else if (cpu_x_async) {
-                        cudaStreamWaitEvent(m.cs, m.cpu_x_done, 0);
+                        if (cudaStreamWaitEvent(m.cs, m.cpu_x_done, 0) != cudaSuccess) {
+                            err = "prefill: CPU activation release failed"; return false;
+                        }
                     }
                     // no reading from a layer the share could not change (nothing taken) or with one-time costs
                     if (cpu_set >= 0 && n_stream > 0 && (!cpu_arm || n_cpu > 0) && !cpu_cold) {

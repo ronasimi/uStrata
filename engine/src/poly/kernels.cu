@@ -10,7 +10,7 @@
 #include <cublas_v2.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
 #include "hip_prefill_gemm.cuh"
 #include "hip_split_attend.cuh"
 #include "hip_fa_prefill.cuh"
@@ -2324,7 +2324,7 @@ __global__ void attn_scale_kernel(float* out, const float* __restrict__ factor, 
     out[size_t(blockIdx.y) * dim + i] = (divide && f == 0.0f) ? 0.0f : out[size_t(blockIdx.y) * dim + i] * (divide ? 1.0f / f : f);
 }
 
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
 // STRATA_HIP_PREFILL_FP32 (attend_batch()): the same products on FP32 inputs.  On gfx1010 hipBLAS's FP32 products
 // run at about 4.5 to 5 TFLOPS where its FP16-input, FP32-sum ones reach 3 to 4 (there is no packed FP16 math with an
 // FP32 sum on the card), so the queries, the dequantized keys and values and the softmax's weights stay FP32.
@@ -4114,7 +4114,7 @@ void attend(const float* q, const uint16_t* kcache, const uint16_t* vcache, int6
     const int most = grid(size_t(at ? room : pos + rows), SPLIT_KEYS);
     const int fit = (int) std::min<size_t>(chunk, score_floats / (size_t(n_head) * most * (dim + 2)));
     const bool split64 = dim == 64 && per == 4, split128 = dim == 128 && per == 8;
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
     // STRATA_HIP_SPLIT_ATTEND=1 (opt-in): up to 4 tokens over a long q8_0 cache, heads of 256 values in groups of 8, in one flash-decoding pass that
     // reads each key and value once for all the tokens (hip_split_attend.cuh).  `part_floats` of `score` hold its partial sums.
     if (!ml_out && kq && vq && part_floats > 0 && hip_split_attend::requested(std::getenv("STRATA_HIP_SPLIT_ATTEND"))) {
@@ -4212,7 +4212,7 @@ void attend(const float* q, const uint16_t* kcache, const uint16_t* vcache, int6
         // slower, for three or four tokens and for Gemma 4's full layers faster.
         // The scores are dead after softmax. Reuse them for the partial sums,
         // leaving the transposed weights behind them intact. Off by default.
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
         if (wt && hip_value_split::requested(std::getenv("STRATA_HIP_VALUE_SPLIT")) &&
             hip_value_split::fits(dim, n_head, kv_heads, keys, c, window, ring, whole, size_t(wt - score))) {
             hip_value_split::run(wt, vcache, vq8.codes, vq8.scales, score, out, keys, n_head, kv_heads, first, c,
@@ -5060,7 +5060,7 @@ void attend_batch(void* blas, const float* q, const uint16_t* kcache, const uint
             scale * 1.44269504f);
         return;
     }
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
     // STRATA_HIP_FA_PREFILL=1: heads of 128 in groups of 8 (Mellum) or 16 (MiniCPM5) over a q8_0 cache, full layers and window rings: one fused
     // flash-attention kernel instead of the products and the softmax pass below (hip_fa_prefill.cuh)
     if (hip_fa_prefill::requested() &&
@@ -5084,7 +5084,7 @@ void attend_batch(void* blas, const float* q, const uint16_t* kcache, const uint
     // The products take halves and sum floats, on the tensor cores: the cache's rows as they lie there, the
     // queries and the softmax's weights rounded.  Two thirds of the scratch are for a block's scores, the rest
     // for their weights.
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
     // STRATA_HIP_PREFILL_FP32=1: the products on FP32 inputs (see attn_group_f32_kernel).  Needs a q8 cache whose
     // workspace holds a block of FP32 rows, and scratch for the grouped queries; the scores and the weights then
     // take half of what is left each.
@@ -5124,7 +5124,7 @@ void attend_batch(void* blas, const float* q, const uint16_t* kcache, const uint
         float* top = og + heads * dim;       // a token and head's largest score so far, the sum of its weights
         float* sum = top + heads;            // against it, and what a block of rows makes the sums before it worth
         float* shrink = sum + heads;
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
         if (f32)
             attn_group_f32_kernel<<<dim3(grid(dim, 256), c * n_head), 256, 0, cs(stream)>>>(
                 q + size_t(first) * n_head * dim, qg32, dim, n_head, kv_heads, c);
@@ -5144,7 +5144,7 @@ void attend_batch(void* blas, const float* q, const uint16_t* kcache, const uint
             const long long row = ring > 0 ? (lo0 + k0) % ring : lo0 + k0;
             m = (int) std::min<long long>(std::min(block, n_keys - k0), ring > 0 ? ring - row : n_keys);
             if (!own && (kq || vq) && m > (f32 ? work_rows_f : work_rows)) m = f32 ? work_rows_f : work_rows;   // the workspace's rows cap the block
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
             // a product whose leading dimension is a multiple of 1024 runs the values' FP32 product at half its speed
             if (own) {
                 // our kernels: scores S[n][m] and weights W[n][m] a column apart by mp floats (a multiple of 4), read the q8 cache's rows

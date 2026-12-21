@@ -23,7 +23,7 @@ __device__ __forceinline__ int dp4a(int a, int b, int c) {
     // both packed operands signed to preserve CUDA __dp4a semantics; keep the
     // portable path for other HIP compilers/targets.
     return __builtin_amdgcn_sudot4(true, a, true, b, c, false);
-#elif (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1033__) || \
+#elif (defined(__gfx906__) || defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1033__) || \
        defined(__gfx1034__) || defined(__gfx1035__) || defined(__gfx1036__)) && __has_builtin(__builtin_amdgcn_sdot4)
     // RDNA2 has no sudot4 (that is gfx11+), but it has the plain signed v_dot4_i32_i8 (dot1-insts): the same
     // signed x signed byte products accumulated modulo 2^32, no clamp.  gfx1033-1036 are the same family: gfx1034
@@ -37,13 +37,13 @@ __device__ __forceinline__ int dp4a(int a, int b, int c) {
     // clamp.  On a Radeon Pro 5500M it matched the byte-wise form on 1,048,576 random operand triples and ran
     // 3.5x as fast as the SDWA sequence below, which -DSTRATA_GFX1012_SDWA_DOT keeps.
     return __builtin_amdgcn_sdot4(a, b, c, false);
-#elif (defined(__gfx1012__) || (defined(__gfx1010__) && !defined(STRATA_AMD_COMMUNITY_DOT_OFF))) && \
+#elif (defined(__gfx1012__) || \
+       ((defined(__gfx1010__) || defined(__gfx90c__) || defined(__gfx900__) || defined(__gfx902__)) && !defined(STRATA_AMD_COMMUNITY_DOT_OFF))) && \
     !defined(STRATA_GFX1012_PORTABLE_DOT)
-    // RDNA1 has no native signed dot4 (gfx1010 has no dot instructions at all; gfx1012 comes here only with
-    // -DSTRATA_GFX1012_SDWA_DOT). SDWA selects and sign-extends byte
-    // operands directly, avoiding separate shift/mask/sign-extension work.  gfx1010 takes this since #4855 (Keoian; no card here
-    // runs it): the community switch, cmake -DSTRATA_AMD_COMMUNITY_TUNING=OFF, defines STRATA_AMD_COMMUNITY_DOT_OFF and
-    // gfx1010 gets the portable loop again (strata/core/amd_community.hpp).
+    // RDNA1 (gfx1010) and GCN5 Vega (gfx90c / gfx900 / gfx902) have no native signed dot4 (gfx1012 comes here only with
+    // -DSTRATA_GFX1012_SDWA_DOT). SDWA selects and sign-extends byte operands directly, avoiding separate shift/mask/sign-extension
+    // work, and both GCN5 (Vega) and RDNA1 implement v_mul_i32_i24 + v_add3_u32.  cmake -DSTRATA_AMD_COMMUNITY_TUNING=OFF defines
+    // STRATA_AMD_COMMUNITY_DOT_OFF and falls back to the portable loop (strata/core/amd_community.hpp).
     // Adapted from pinned llama.cpp ggml-cuda/common.cuh (MIT; see
     // third_party/ggml/LICENSE), same modulo-2^32 accumulation contract.
     int lo, hi;
@@ -152,7 +152,12 @@ __device__ __forceinline__ T shfl_sync(uint32_t mask, T value, int source_lane, 
 
 __device__ __forceinline__ unsigned ballot_sync(uint32_t mask, int predicate) {
     require_full_wave_mask(mask);
+#if defined(__AMDGCN_WAVEFRONT_SIZE) && __AMDGCN_WAVEFRONT_SIZE == 64
+    const uint64_t b = static_cast<uint64_t>(__ballot(predicate));
+    return static_cast<unsigned>((__lane_id() & 32u) ? (b >> 32) : b);
+#else
     return static_cast<unsigned>(__ballot(predicate));
+#endif
 }
 
 }  // namespace strata::hip_compat

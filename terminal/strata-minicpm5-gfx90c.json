@@ -1,0 +1,45 @@
+{
+  "exe": "/home/ron/Projects/ministrata1034/terminal/build-tune/strata-poly",
+  "args": [
+    "--model",
+    "/home/ron/.models/minicpm5/MiniCPM5-15B-A2.5B-IQ4_XS-hive.gguf",
+    "--max-context",
+    "65536",
+    "--kv",
+    "q8_0",
+    "--expert-swaps",
+    "64",
+    "--vram-pool",
+    "--prompt-batch",
+    "2048",
+    "--vram-reserve-mib",
+    "2560",
+    "--threads",
+    "10",
+    "--ram-experts-mib",
+    "-1",
+    "--no-graphs"
+  ],
+  "cwd": "/home/ron/Projects/ministrata1034/terminal",
+  "tokenizer": "/home/ron/Projects/ministrata1034/models/packs/minicpm5/tokenizer",
+  "model_name": "minicpm5",
+  "display_name": "MiniCPM5 15B-A2.5B IQ4_XS (gfx90c Vega UMA, 64k)",
+  "log": "/home/ron/Projects/ministrata1034/terminal/strata-minicpm5-gfx90c.log",
+  "lib_dirs": [
+    "/home/ron/Projects/ministrata1034/terminal/.venv/lib/python3.14/site-packages/_rocm_sdk_devel/lib"
+  ],
+  "port": 8080,
+  "gpu": 0,
+  "gpus_asked": true,
+  "backend": "hip",
+  "parallel": 1,
+  "env": {
+    "HSA_OVERRIDE_GFX_VERSION": "9.0.0",
+    "STRATA_POLY_BLAS_H16": "8",
+    "STRATA_POLY_FEWROWS": "16",
+    "STRATA_HIP_SPLIT_ATTEND": "0",
+    "STRATA_HIP_FA_PREFILL": "1",
+    "STRATA_HIP_FA_DECODE": "1",
+    "STRATA_ROCBLAS_TUNING": "/home/ron/Projects/ministrata1034/terminal/tools/hip"
+  }
+}

@@ -11,7 +11,7 @@
 
 namespace strata::kernels::s26ts {
 
-#if defined(__HIP_PLATFORM_AMD__) && !defined(STRATA_HIP_GFX906)   // (permlanex16 / DPP row_xmask: gfx10+ only)
+#if defined(__HIP_PLATFORM_AMD__) && !defined(STRATA_HIP_GFX906)   // (permlanex16: gfx10+; DPP row_xmask 0x160+O: gfx11+ only)
 __device__ __forceinline__ float xmov16(float v) {
     return __int_as_float(__builtin_amdgcn_permlanex16(__float_as_int(v), __float_as_int(v), 0x76543210u, 0xfedcba98u,
                                                        false, false));
@@ -19,7 +19,23 @@ __device__ __forceinline__ float xmov16(float v) {
 template <int O>
 __device__ __forceinline__ float xmov(float v) {
     if constexpr (O == 16) return xmov16(v);
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1200__) || defined(__gfx1201__)
     else return __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x160 + O, 0xf, 0xf, false));
+#else
+    // RDNA2 (e.g. gfx1034): avoid RDNA3+ row_xmask (0x160+O); use native quad_perm for O=1,2 and shfl_xor for O=4,8 (bitwise equal)
+    else if constexpr (O == 1) return __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0xB1, 0xf, 0xf, false));
+    else if constexpr (O == 2) return __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x4E, 0xf, 0xf, false));
+    else return __shfl_xor_sync(0xffffffffu, v, O);
+#endif
+}
+#elif defined(STRATA_HIP_GFX906)
+// GCN5 Vega Wave64 (gfx900/gfx90c/gfx906): native DPP quad_perm for O=1,2 (works on all 16 quads); shfl_xor(32) for O=4,8,16 (bitwise equal)
+template <int O>
+__device__ __forceinline__ float xmov(float v) {
+    if constexpr (O == 1) return __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0xB1, 0xf, 0xf, false));
+    else if constexpr (O == 2) return __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x4E, 0xf, 0xf, false));
+    else return __shfl_xor_sync(0xffffffffu, v, O);
 }
 #else
 template <int O>

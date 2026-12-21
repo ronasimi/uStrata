@@ -264,6 +264,12 @@ void lend() {
     CHECK(std::string(fix_env(Fix::Lend)) == "STRATA_KFD_QUIET_LEND");
     // the switch: written off by default; _LEND=1 on, =0 / STRATA_KFD_QUIET=0 / STRATA_PREFILL_BORROW=1 off; never outside the class
     CHECK(!kNoLendDefaultOn);
+    CHECK(no_lend_keep_mib("1023") == 1024);
+    CHECK(no_lend_keep_mib("1024junk") == kNoLendKeepMib);
+    CHECK(no_lend_keep_mib("9223372036854775808") == kNoLendKeepMib);
+    CHECK(!no_lend_pick(true, true, true, 2048, 4096, 1024, INT64_MAX).fits);
+    CHECK(no_lend_pick(true, true, true, 2048, 2048, 1024, 0).fits);
+    CHECK(!no_lend_pick(true, true, true, 2048, 2047, 1024, 0).fits);
     CHECK(lend_rule_on(true, nullptr, nullptr, nullptr) == kNoLendDefaultOn);
     CHECK(lend_rule_on(true, nullptr, nullptr, nullptr, true));    // the constant flipped: the class default
     CHECK(!lend_rule_on(true, nullptr, nullptr, nullptr, false));

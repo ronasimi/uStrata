@@ -386,6 +386,10 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     split_count = count->u;
                     split_tensors = tensors->u;
                 }
+            } else if (shards.size() == 2 && gguf.file_tensor_count() == 1 &&
+                       gguf.tensors()[0].name == "per_layer_token_embd.weight") {
+                // Unsloth standalone engram/PLE table shard (handled by --ple-gguf, holds no dense projections)
+                continue;
             } else if (!have_architecture || !split_count || !count || !number || !tensors ||
                        count->u != split_count || number->u == 0 || number->u >= split_count ||
                        tensors->u != split_tensors) {

@@ -116,10 +116,11 @@ __device__ __forceinline__ I8P i8_uniform(I8P p) {
     return p;
 #endif
 }
-// the first dot product of a chain: 4 byte products plus 0.  gfx1030-1032 have the three-operand v_dot4_i32_i8 (the accumulating v_dot4c needs the
+// the first dot product of a chain: 4 byte products plus 0.  gfx103x (RDNA2) has the three-operand v_dot4_i32_i8 (the accumulating v_dot4c needs the
 // accumulator zeroed first by a v_mov, one extra instruction per chain; the compiler picks the v_dot4c form for sdot4(a, b, 0)).
 __device__ __forceinline__ int i8_dot0(int a, int b) {
-#if defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__)
+#if defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1033__) || \
+    defined(__gfx1034__) || defined(__gfx1035__) || defined(__gfx1036__)
     int r;
     __asm__("v_dot4_i32_i8 %0, %1, %2, 0" : "=v"(r) : "v"(a), "v"(b));
     return r;

@@ -112,7 +112,7 @@ bool device_summary(int ordinal, std::string& name, std::string& detail) {
 
 }  // namespace strata::core
 
-#if defined(STRATA_USE_HIP) && defined(_WIN32)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(_WIN32)
 // The free VRAM figure on Windows HIP (include/strata/hip_compat/cuda_runtime.h maps cudaMemGetInfo here).
 //
 // hipMemGetInfo (ROCclr's PAL backend, Device::globalFreeMemory) is the card's size minus this process's own

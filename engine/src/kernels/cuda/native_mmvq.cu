@@ -469,7 +469,12 @@ __device__ __forceinline__ float q3_q8_dot_impl(int vl, int vh, const int* __res
         const int sc = (sc_low | sc_high) - 32;
         const int vil = (vl >> (2 * i)) & 0x03030303;
         const int vih = ((vh >> i) << 2) & 0x04040404;
+#if defined(__HIPCC__)
+        // vil in [0, 3], vih in {0, 4} -> vil - vih in [-4, 3]; never saturates/borrows across bytes.
+        const int vi = (int) (((uint32_t) vil | 0x80808080u) - (uint32_t) vih) ^ 0x80808080;
+#else
         const int vi = __vsubss4(vil, vih);
+#endif
         sumf += d8[i] * (STRATA_DP4A(vi, u[i], 0) * sc);
     }
     return d3 * sumf;
@@ -605,8 +610,8 @@ __device__ __align__(4) int8_t mxfp4_values[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -
 
 // Eight four-bit codes of q4 looked up in a codebook of 16: the even nibbles' values in .x, the odd ones' in .y.
 __device__ __forceinline__ int2 table16_lookup(const int8_t* table, int q4) {
-#if defined(STRATA_HIP_GFX906)
-    // AMD: llama.cpp's HIP lookup (see iq_kernels.cu get_int_from_table_16): 4 v_perm_b32 per 8 values
+#if defined(__HIP_PLATFORM_AMD__)
+    // AMD (GCN5 Vega + RDNA2/3/4): 6x v_perm_b32 per 8 values instead of 8x emulated __byte_perm
     const uint32_t* v32 = reinterpret_cast<const uint32_t*>(table);
     const uint32_t q_even = (uint32_t) q4, q_odd = (uint32_t) q4 >> 4;
     const uint32_t el = __builtin_amdgcn_perm(v32[1], v32[0], q_even & 0x07070707u);
@@ -802,6 +807,11 @@ __global__ void native_q4_k_mmvq_kernel(const Q4KBlock* __restrict__ w,
 }
 
 // Exact pinned vec_dot_q6_K_q8_1: keep signed per-16-element scales,
+// P2: __vsubss4(x, 0x20202020) for bytes of x in [0, 63] (Q6_K's codes, so nothing saturates): x | 0x80 is x + 0x80 per
+// byte, minus 0x20 never borrows (0x60..0x9f), and the xor takes the 0x80 back: the same int8 bytes, 2 instructions
+// instead of 8-11 for the saturating subtract sm_80 and HIP lack.
+__device__ __forceinline__ int sub32_bytes(int x) { return (x + 0x60606060) ^ 0x80808080; }
+
 // signed-byte subtraction, DP4A order, and the float accumulation sequence.
 __device__ __forceinline__ float q6_q8_dot_impl(int vl, int vh, const int* __restrict__ u,
                                               const int8_t* __restrict__ scales,
@@ -812,7 +822,11 @@ __device__ __forceinline__ float q6_q8_dot_impl(int vl, int vh, const int* __res
         const int sc = scales[4 * i];
         const int vil = (vl >> (4 * i)) & 0x0f0f0f0f;
         const int vih = ((vh >> (4 * i)) << 4) & 0x30303030;
+#if defined(__HIPCC__)
+        const int vi = sub32_bytes(vil | vih);
+#else
         const int vi = __vsubss4(vil | vih, 0x20202020);
+#endif
         sumf += d8[i] * (STRATA_DP4A(vi, u[i], 0) * sc);
     }
     return d * sumf;
@@ -857,10 +871,6 @@ __device__ __forceinline__ const void* madw(const void* base, int k, int stride)
 // conversion's, +0 included
 __device__ __forceinline__ float i2f_small(int p_plus_magic) { return __int_as_float(p_plus_magic) - 12582912.0f; }
 constexpr int kI2fMagic = 0x4B400000;
-// P2: __vsubss4(x, 0x20202020) for bytes of x in [0, 63] (Q6_K's codes, so nothing saturates): x | 0x80 is x + 0x80 per
-// byte, minus 0x20 never borrows (0x60..0x9f), and the xor takes the 0x80 back: the same int8 bytes, 2 instructions
-// instead of ptxas's 8 for the saturating subtract sm_80 lacks
-__device__ __forceinline__ int sub32_bytes(int x) { return (x + 0x60606060) ^ 0x80808080; }
 // q6_q8_dot_sc with P2's integer forms: the dp4a inputs are the same 32-bit values, (dp * sc) the same int, and
 // i2f_small its exact float (|dp * sc| <= 4 * 32 * 127 * 128 = 2.1M < 2^22), so every FFMA sees the bits q6_q8_dot_impl's does
 __device__ __forceinline__ float q6_q8_dot_fast(int vl, int vh, const int* __restrict__ u, int sc0, int sc1, float d,
@@ -1678,7 +1688,11 @@ template<> struct B6X<Q6KTraits> {
         for (int i = 0; i < 2; ++i) {
             const int vil = (w.vl >> (4 * i)) & 0x0f0f0f0f;
             const int vih = ((w.vh >> (4 * i)) << 4) & 0x30303030;
+#if defined(__HIPCC__)
+            const int vi = sub32_bytes(vil | vih);
+#else
             const int vi = __vsubss4(vil | vih, 0x20202020);
+#endif
             sumf += x.d8[i] * (STRATA_DP4A(vi, x.u[i], 0) * w.sc[i]);
         }
         return w.d * sumf;
@@ -2773,8 +2787,15 @@ __global__ void native_mmvq_wave_kernel(const typename F::Block* __restrict__ w,
 #pragma unroll
         for (int i = 0; i < R; ++i) {
             float v = tmp[j][i];
-#pragma unroll
-            for (int off = 32; off > 0; off >>= 1) v += __shfl_xor(v, off, 64);
+            // Wave64 reduction: GCN5-native register DPP within each 16-lane row
+            // (quad_perm 0xB1 -> 0x4E -> row_half_mirror 0x141 -> row_mirror 0x140),
+            // then only 2 ds_bpermute LDS round-trips across rows (16, 32).
+            v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0xB1, 0xf, 0xf, false));
+            v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x4E, 0xf, 0xf, false));
+            v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x141, 0xf, 0xf, false));
+            v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x140, 0xf, 0xf, false));
+            v += __shfl_xor(v, 16, 64);
+            v += __shfl_xor(v, 32, 64);
             if (lane == 0 && row0 + i < n_out) y[std::size_t(j) * n_out + row0 + i] = v;
         }
 }
@@ -2782,7 +2803,7 @@ template<typename F, int NCOLS>
 void wave_launch_n(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, cudaStream_t s) {
     const auto* w = static_cast<const typename F::Block*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
-    constexpr int R = 1;
+    constexpr int R = (NCOLS <= 2) ? 2 : 1;
     const unsigned blocks = unsigned((std::size_t(n_out) + 4 * R - 1) / (4 * R));
     native_mmvq_wave_kernel<F, NCOLS, R><<<blocks, 256, 0, s>>>(w, x, y, n_in, n_out);
 }
@@ -2812,6 +2833,70 @@ void wave_launch(const void* weights, const void* x_q8_1, float* y, int n_in, in
 #endif
         default: throw std::invalid_argument("native MMVQ (wave) requires 1 <= ncols <= MAX_NCOLS");
     }
+}
+template<typename F, typename S, int R, int G>
+__launch_bounds__(256)
+__global__ void native_mmvq_slots_wave_kernel(S slots, int n_in, int n_out) {
+    constexpr int L = 64 / G;
+    constexpr int BPIW = L / F::T;
+    static_assert(L % F::T == 0, "a block's threads must tile the row group");
+    const int wave_row0 = (int(blockIdx.x) * 4 + (int(threadIdx.x) >> 6)) * G * R;
+    if (wave_row0 >= n_out) return;
+    const SlotPtrs at = slot_ptrs(slots, int(blockIdx.y));
+    const auto* w = static_cast<const typename F::Block*>(at.w);
+    const auto* x = static_cast<const Q81Block*>(at.x);
+    float* y = at.y;
+    const int lane = int(threadIdx.x) & 63;
+    const int grp = (G == 1) ? 0 : (lane / L);
+    const int local = (G == 1) ? lane : (lane & (L - 1));
+    const int row0 = wave_row0 + grp * R;
+    const int blocks_per_row = n_in / F::DIV;
+    const int kqs = F::kqs(local);
+    float tmp[R] = {};
+    if (row0 < n_out) {
+        for (int kbx = local / F::T; kbx < blocks_per_row; kbx += BPIW) {
+            const int kby = kbx * F::KBY;
+#pragma unroll
+            for (int i = 0; i < R; ++i) {
+                if (row0 + i < n_out) {
+                    const typename F::W wv = F::load(w + std::size_t(row0 + i) * blocks_per_row + kbx, kqs);
+                    tmp[i] += F::apply(wv, x + kby, kqs);
+                }
+            }
+        }
+    }
+#pragma unroll
+    for (int i = 0; i < R; ++i) {
+        float v = tmp[i];
+        v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0xB1, 0xf, 0xf, false));
+        v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x4E, 0xf, 0xf, false));
+        v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x141, 0xf, 0xf, false));
+        v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x140, 0xf, 0xf, false));
+        if constexpr (L >= 32) v += __shfl_xor(v, 16, 64);
+        if constexpr (L == 64) v += __shfl_xor(v, 32, 64);
+        if (local == 0 && row0 + i < n_out) y[row0 + i] = v;
+    }
+}
+template<typename F, typename S>
+void wave_launch_slots(const S& slots, int count, int n_in, int n_out, cudaStream_t s) {
+    const int lanes_needed = (n_in / F::DIV) * F::T;
+    constexpr int R = 2;
+    if constexpr (16 % F::T == 0) {
+        if (lanes_needed <= 16) {
+            const dim3 blocks(unsigned((std::size_t(n_out) + 4 * 4 * R - 1) / (4 * 4 * R)), unsigned(count));
+            native_mmvq_slots_wave_kernel<F, S, R, 4><<<blocks, 256, 0, s>>>(slots, n_in, n_out);
+            return;
+        }
+    }
+    if constexpr (32 % F::T == 0) {
+        if (lanes_needed <= 32) {
+            const dim3 blocks(unsigned((std::size_t(n_out) + 4 * 2 * R - 1) / (4 * 2 * R)), unsigned(count));
+            native_mmvq_slots_wave_kernel<F, S, R, 2><<<blocks, 256, 0, s>>>(slots, n_in, n_out);
+            return;
+        }
+    }
+    const dim3 blocks(unsigned((std::size_t(n_out) + 4 * R - 1) / (4 * R)), unsigned(count));
+    native_mmvq_slots_wave_kernel<F, S, R, 1><<<blocks, 256, 0, s>>>(slots, n_in, n_out);
 }
 #define STRATA_WAVE_MMVQ(...) \
     if (!g_wave_off) { wave_launch<__VA_ARGS__>(weights, x_q8_1, y, n_in, n_out, ncols, stream); launch_check(); return; }
@@ -3872,7 +3957,8 @@ __device__ __forceinline__ __amdgpu_buffer_rsrc_t q6r_rsrc(const void* p, unsign
 }
 
 __device__ __forceinline__ int q6r_dot(int a, int b) {
-#if defined(__gfx1011__) || defined(__gfx1012__)
+#if defined(__gfx1011__) || defined(__gfx1012__) || defined(__gfx1030__) || defined(__gfx1031__) || \
+    defined(__gfx1032__) || defined(__gfx1033__) || defined(__gfx1034__) || defined(__gfx1035__) || defined(__gfx1036__)
     int r;
     asm volatile("v_dot4_i32_i8 %0, %1, %2, 0" : "=v"(r) : "v"(a), "v"(b));
     return r;
@@ -3885,10 +3971,12 @@ __device__ __forceinline__ int q6r_dot(int a, int b) {
 __device__ __forceinline__ float q6r_warp_sum(float x) {   // warp_sum's additions in its order: xor 16, 8, 4, 2, 1
     x += __int_as_float(__builtin_amdgcn_permlanex16(__float_as_int(x), __float_as_int(x), 0x76543210u, 0xfedcba98u,
                                                      false, false));
-    x += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(x), 0x168, 0xf, 0xf, false));   // row_xmask:8
-    x += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(x), 0x164, 0xf, 0xf, false));   // row_xmask:4
-    x += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(x), 0x162, 0xf, 0xf, false));   // row_xmask:2
-    x += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(x), 0x161, 0xf, 0xf, false));   // row_xmask:1
+    // DPP row_xmask (0x160..0x16f) is RDNA3/gfx11+ only and corrupts values on RDNA2 (gfx1034);
+    // use __shfl_xor_sync for offsets 8/4 and RDNA2-native quad_perm for 2/1.
+    x += __shfl_xor_sync(0xffffffffu, x, 8);
+    x += __shfl_xor_sync(0xffffffffu, x, 4);
+    x += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(x), 0x4e, 0xf, 0xf, false));   // quad_perm:[2,3,0,1] (xor 2)
+    x += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(x), 0xb1, 0xf, 0xf, false));   // quad_perm:[1,0,3,2] (xor 1)
     return x;
 }
 #endif
@@ -3952,7 +4040,7 @@ __global__ void q6k_rdna1_kernel(const char* __restrict__ wb, const char* __rest
             for (int i = 0; i < 2; ++i) {
                 const int vil = (vl[r] >> (4 * i)) & 0x0f0f0f0f;
                 const int vih = ((vhr >> (4 * i)) << 4) & 0x30303030;
-                vi[i] = __vsubss4(vil | vih, 0x20202020);
+                vi[i] = sub32_bytes(vil | vih);
             }
 #pragma unroll
             for (int j = 0; j < NCOLS; ++j) {   // q6_q8_dot_impl, then the row's running sum
@@ -4014,7 +4102,8 @@ bool q6k_rdna1_on() {
         cudaDeviceProp p;
         bool ok = false;
         if (cudaGetDeviceProperties(&p, dev) == cudaSuccess && p.warpSize == 32 && std::strncmp(p.gcnArchName, "gfx10", 5) == 0)
-            ok = env == 1 || gfx_arch_is(p.gcnArchName, "gfx1011") || gfx_arch_is(p.gcnArchName, "gfx1012");
+            ok = env == 1 || gfx_arch_is(p.gcnArchName, "gfx1011") || gfx_arch_is(p.gcnArchName, "gfx1012") ||
+                 gfx_arch_is(p.gcnArchName, "gfx1034");
         (void) cudaGetLastError();
         on[dev] = ok ? 1 : -1;
     }
@@ -4325,8 +4414,12 @@ namespace {
 // The formats a slots launch has a kernel for: 1 this file's, 2 iq_kernels.cu's, 0 none.
 int slots_kind(int ggml_type) {
 #if defined(STRATA_HIP_GFX906)
-    (void) ggml_type;
-    return 0;   // the wave layout has no kernel for it
+    static const bool slots_off = std::getenv("STRATA_SLOTS_WAVE") && std::string(std::getenv("STRATA_SLOTS_WAVE")) == "0";
+    if (slots_off || g_wave_off) return 0;
+    switch (ggml_type) {
+    case 2: case 6: case 8: case 20: case 39: case 10: case 11: case 12: case 13: case 14: case 23: case 42: return 1;
+    default: return 0;
+    }
 #else
     switch (ggml_type) {
     case 2: case 6: case 8: case 20: case 39: case 10: case 11: case 12: case 13: case 14: case 23: case 42: return 1;
@@ -4334,6 +4427,17 @@ int slots_kind(int ggml_type) {
     default: return 0;
     }
 #endif
+}
+
+template<typename F, typename S>
+void launch_slots_dispatch(const S& slots, int count, int n_in, int n_out, cudaStream_t s) {
+#if defined(STRATA_HIP_GFX906)
+    if (!g_wave_off) {
+        wave_launch_slots<F, S>(slots, count, n_in, n_out, s);
+        return;
+    }
+#endif
+    launch_slots<F, S>(slots, count, n_in, n_out, s);
 }
 
 template<typename S>
@@ -4348,18 +4452,18 @@ void launch_slots_of(int ggml_type, const S& slots, int count, int n_in, int n_o
     }
     const auto s = static_cast<cudaStream_t>(stream);
     switch (ggml_type) {
-    case 2: launch_slots<SmallTraits<Q40Block, 4>>(slots, count, n_in, n_out, s); break;
-    case 6: launch_slots<SmallTraits<Q50Block, 4>>(slots, count, n_in, n_out, s); break;
-    case 8: launch_slots<SmallTraits<Q80Block, 8>>(slots, count, n_in, n_out, s); break;
-    case 20: launch_slots<SmallTraits<IQ4NLBlock, 4>>(slots, count, n_in, n_out, s); break;
-    case 39: launch_slots<SmallTraits<MXFP4Block, 4>>(slots, count, n_in, n_out, s); break;
-    case 10: launch_slots<Q2KTraits>(slots, count, n_in, n_out, s); break;
-    case 11: launch_slots<Q3KTraits>(slots, count, n_in, n_out, s); break;
-    case 12: launch_slots<Q4KTraits>(slots, count, n_in, n_out, s); break;
-    case 13: launch_slots<Q5KTraits>(slots, count, n_in, n_out, s); break;
-    case 14: launch_slots<Q6KTraits>(slots, count, n_in, n_out, s); break;
-    case 23: launch_slots<IQ4XSTraits>(slots, count, n_in, n_out, s); break;
-    default: launch_slots<Q20Traits>(slots, count, n_in, n_out, s); break;
+    case 2: launch_slots_dispatch<SmallTraits<Q40Block, 4>>(slots, count, n_in, n_out, s); break;
+    case 6: launch_slots_dispatch<SmallTraits<Q50Block, 4>>(slots, count, n_in, n_out, s); break;
+    case 8: launch_slots_dispatch<SmallTraits<Q80Block, 8>>(slots, count, n_in, n_out, s); break;
+    case 20: launch_slots_dispatch<SmallTraits<IQ4NLBlock, 4>>(slots, count, n_in, n_out, s); break;
+    case 39: launch_slots_dispatch<SmallTraits<MXFP4Block, 4>>(slots, count, n_in, n_out, s); break;
+    case 10: launch_slots_dispatch<Q2KTraits>(slots, count, n_in, n_out, s); break;
+    case 11: launch_slots_dispatch<Q3KTraits>(slots, count, n_in, n_out, s); break;
+    case 12: launch_slots_dispatch<Q4KTraits>(slots, count, n_in, n_out, s); break;
+    case 13: launch_slots_dispatch<Q5KTraits>(slots, count, n_in, n_out, s); break;
+    case 14: launch_slots_dispatch<Q6KTraits>(slots, count, n_in, n_out, s); break;
+    case 23: launch_slots_dispatch<IQ4XSTraits>(slots, count, n_in, n_out, s); break;
+    default: launch_slots_dispatch<Q20Traits>(slots, count, n_in, n_out, s); break;
     }
     launch_check();
 }

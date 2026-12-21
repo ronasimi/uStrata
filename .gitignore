@@ -5,6 +5,7 @@ models/qwen4/
 models/minicpm5-src/
 models/packs/qwen4/dense.bin
 models/packs/qwen4/mtp/
+models/packs/qwen4-iq2xxs/
 # build output (rebuild with build-sysrocm.sh / build-q4lite.sh)
 terminal/build*/
 terminal/engine-poly/strata-poly*

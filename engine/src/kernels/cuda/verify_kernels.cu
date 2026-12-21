@@ -27,6 +27,37 @@
 #include <vector>
 
 namespace strata::kernels {
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+namespace {
+bool audit_enabled() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("STRATA_AUDIT_LOGITS");
+        return v && v[0] == '1';
+    }();
+    return enabled;
+}
+__device__ unsigned long long head_counts[3];
+__global__ void audit_kernel(const float* x, size_t n, int rows, bool draft) {
+    const size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (!i) atomicAdd(&head_counts[draft ? 1 : 0], (unsigned long long) rows);
+    if (i < n && (__float_as_uint(x[i]) & 0x7f800000u) == 0x7f800000u)
+        atomicAdd(&head_counts[2], 1ull);
+}
+}
+void audit_head(const float* logits, int rows, int vocab, bool draft, void* stream) {
+    if (!audit_enabled()) return;
+    const size_t n = (size_t) rows * vocab;
+    audit_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(logits, n, rows, draft);
+}
+bool audit_read(HeadAudit& counts) {
+    if (!audit_enabled()) return false;
+    unsigned long long v[3];
+    if (hipDeviceSynchronize() != hipSuccess ||
+        hipMemcpyFromSymbol(v, HIP_SYMBOL(head_counts), sizeof(v)) != hipSuccess) return false;
+    counts = {v[0], v[1], v[2]};
+    return true;
+}
+#endif
 namespace {
 
 constexpr int S = 128;          // GDN state size
@@ -847,10 +878,11 @@ void row_top_prob(const float* logits, int n_rows, int n_vocab, const int32_t* i
     check("row_top_prob");
 }
 
-#if !defined(STRATA_HIP_GFX906)   // wave32 kernels (CUDA and RDNA HIP; wave64 gfx906 keeps the one-block kernels)
 namespace {
 
-#if defined(__HIPCC__)
+#if defined(STRATA_HIP_GFX906)
+constexpr int kArgMaxBlocks = 128, kArgThreads = 256, kTopBlocks = 16;   // Wave64 Vega: 1024/16 = 64 threads/block (1 Wave64)
+#elif defined(__HIPCC__)
 constexpr int kArgMaxBlocks = 128, kArgThreads = 256, kTopBlocks = 32;   // RDNA HIP (#3264): single-warp blocks, no block barrier
 #else
 constexpr int kArgMaxBlocks = 128, kArgThreads = 256, kTopBlocks = 8;
@@ -988,18 +1020,6 @@ void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int3
         logits, n_vocab, ids, probs, (TopRow*) scratch);
     check("row_top_prob_split");
 }
-#else
-uint64_t argmax_rows_scratch_bytes(int) { return 0; }
-void argmax_rows(const float*, int, int, void*, int32_t*, void*) {
-    std::fprintf(stderr, "argmax_rows: not built for this backend\n");
-    std::exit(1);
-}
-uint64_t row_top_prob_scratch_bytes(int) { return 0; }
-void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int32_t* ids, float* probs, void*,
-                        void* stream) {
-    row_top_prob(logits, n_rows, n_vocab, ids, probs, stream);
-}
-#endif
 
 namespace {
 // grid (kNonfiniteBlocks, rows): block b of row t scans [b * per_block, +per_block) and writes its own word.  The
@@ -1025,45 +1045,46 @@ void logits_nonfinite_rows(const float* logits, int n_rows, int n, uint32_t* fla
 }
 
 bool multi_block_head_ops() {
-#if defined(STRATA_HIP_GFX906)
-    return false;
-#else
     static const int env = [] {
         const char* v = std::getenv("STRATA_MULTI_BLOCK_ARGMAX");
         return v != nullptr ? (std::atoi(v) != 0 ? 1 : 0) : -1;
     }();
     if (env == 0) return false;
 #if defined(__HIPCC__)
-    static int arch[64] = {};   // 0 unknown, 1 gfx12 (RDNA4: the only HIP target #3264 was run on), 2 other
+    static int arch[64] = {};   // 0 unknown, 1 gfx12/gfx1034/gfx90c/gfx900, 2 other
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
     if (arch[dev] == 0) {
         cudaDeviceProp p{};
-        arch[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_gfx12(p.gcnArchName)) ? 1 : 2;
+        arch[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
+                     (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1034") ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx90c") ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx900"))) ? 1 : 2;
     }
-    return arch[dev] == 1;
+    return env == 1 || arch[dev] == 1;
 #else
     return true;
-#endif
 #endif
 }
 
 bool argmax_rows_wanted() {
-#if defined(STRATA_HIP_GFX906)
-    return false;
-#else
     static const int env = [] {
         const char* v = std::getenv("STRATA_ARGMAX_ROWS");
         return v != nullptr ? (std::atoi(v) != 0 ? 1 : 0) : -1;
     }();
     if (env >= 0) return env != 0 && multi_block_head_ops();
 #if defined(__HIPCC__)
-    static int arch[64] = {};   // 0 unknown, 1 gfx12 (RDNA4), 2 other
+    static int arch[64] = {};   // 0 unknown, 1 gfx12/gfx1034/gfx90c/gfx900, 2 other
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
     if (arch[dev] == 0) {
         cudaDeviceProp p{};
-        arch[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_gfx12(p.gcnArchName)) ? 1 : 2;
+        arch[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
+                     (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1034") ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx90c") ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx900"))) ? 1 : 2;
     }
     return arch[dev] == 1 && multi_block_head_ops();
 #else
@@ -1079,7 +1100,6 @@ bool argmax_rows_wanted() {
         return major == 8;
     }();
     return want && multi_block_head_ops();
-#endif
 #endif
 }
 
@@ -1341,7 +1361,7 @@ __device__ __forceinline__ unsigned long long strata_now_ns() {
     return t;
 }
 
-__global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t value) {
+__device__ __forceinline__ void strata_wait_flag_ge_bounded(const volatile uint32_t* flag, uint32_t value) {
 #if defined(__HIPCC__) && defined(_WIN32)
     // Windows WDDM enforces a strict 2,000 ms TdrDelay; cap a single spin to 1,200 ms so an extreme
     // host/NVMe stall never resets the display driver.
@@ -1356,6 +1376,10 @@ __global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t valu
     while (*flag < value) strata_spin_pause();
 #endif
     __threadfence_system();
+}
+
+__global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t value) {
+    strata_wait_flag_ge_bounded(flag, value);
 }
 
 // the overlapped split's hand-off wait, bounded: spin until *flag >= value, or give up after timeout_ns (0: never),
@@ -1405,8 +1429,7 @@ __global__ void handoff_publish_kernel(float* dst, const float* __restrict__ a, 
 __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint32_t value, volatile unsigned long long* t_in,
                                             volatile unsigned long long* t_out) {
     if (t_in != nullptr) *t_in = strata_now_ns();
-    while (*flag < value) strata_spin_pause();
-    __threadfence_system();
+    strata_wait_flag_ge_bounded(flag, value);
     if (t_out != nullptr) *t_out = strata_now_ns();
 }
 }  // namespace
@@ -1762,8 +1785,7 @@ __global__ void resident_plan_par_kernel(const int32_t* __restrict__ ids, int n,
 }
 __global__ void wait_flag_ge_or_kernel(const volatile uint32_t* flag, uint32_t value, const volatile uint32_t* skip) {
     if (*skip == value) return;
-    while (*flag < value) strata_spin_pause();
-    __threadfence_system();
+    strata_wait_flag_ge_bounded(flag, value);
 }
 __global__ void copy_i32_unless_kernel(int32_t* __restrict__ dst, const volatile int32_t* src, int n,
                                        const uint32_t* skip, uint32_t value) {
@@ -1853,10 +1875,7 @@ void copy_or_zero_from_mapped(float* dst, const float* src, long long n, const u
 namespace {
 __global__ void wait_copy_i32_kernel(const volatile uint32_t* flag, uint32_t value, int32_t* __restrict__ dst,
                                      const volatile int32_t* src, int n) {
-    if (threadIdx.x == 0) {
-        while (*flag < value) strata_spin_pause();
-        __threadfence_system();
-    }
+    if (threadIdx.x == 0) strata_wait_flag_ge_bounded(flag, value);
     __syncthreads();
     for (int i = threadIdx.x; i < n; i += blockDim.x) dst[i] = src[i];
 }

@@ -45,7 +45,7 @@ fi
 [ -n "$ROCM" ] || die "ROCm not found (set ROCM_PATH). Needs HIP + rocBLAS."
 export ROCM_PATH="$ROCM"
 echo "ROCm: $ROCM"
-GPU="$("$ROCM/bin/rocminfo" 2>/dev/null | grep -m1 -o 'gfx10[0-9][0-9]' || true)"
+GPU="$("$ROCM/bin/rocminfo" 2>/dev/null | grep -m1 -oE 'gfx(90[0-9a-z]|10[0-9][0-9]|11[0-9][0-9]|12[0-9][0-9])' || true)"
 echo "GPU:  ${GPU:-not seen by rocminfo}"
 case "$GPU" in
   gfx1034) ;;

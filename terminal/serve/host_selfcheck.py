@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Linux /dev/kfd startup self-check for thin VRAM/pinned-RAM margins and rocBLAS tuning tables.
+"""Linux /dev/kfd startup self-check for VRAM/pinned-RAM margins (dGPU & UMA) and rocBLAS tables.
 
 Thresholds (documented in AGENTS.md Section 3):
-  - RLIMIT_MEMLOCK: require unlimited (or >= 12,288 MiB) for 100% expert DMA pinning.
-  - ttm.pages_limit: warn if headroom below estimated pinned footprint is < 512 MiB
-    (hard-fail under STRATA_STRICT_SELFCHECK=1 if < 256 MiB).
-  - Pre-load VRAM usage on <= 4,096 MiB cards: warn if > 256 MiB is already occupied.
+  - Discrete GPU 100% pin mode (no --mmap-experts, STRATA_ARENA_PIN_GIB != none):
+      * RLIMIT_MEMLOCK: require unlimited (or >= 12,288 MiB).
+      * ttm.pages_limit: warn if headroom below estimated pinned footprint is < 512 MiB
+        (hard-fail under STRATA_STRICT_SELFCHECK=1 if < 256 MiB).
+      * Pre-load VRAM usage on <= 4,200 MiB discrete cards (tot > 1,024 MiB): warn if > 256 MiB.
+  - UMA / APU or --mmap-experts mode (e.g. Vega gfx90c iGPU with 512 MiB carve-out + GTT):
+      * Skip 12 GiB memlock and 9.6 GiB TTM pin checks (experts are mmap'd, not KFD-pinned).
+      * Check GTT free headroom instead of 512 MiB carve-out VRAM usage (warn if < 2,048 MiB free GTT).
   - STRATA_ROCBLAS_TUNING: validate that the configured table exists, has zero duplicate
-    (type, N, K, ldy, T) keys, and matches the installed rocBLAS version. Duplicate keys
-    or version mismatches emit a loud ERROR and refuse startup unless
-    STRATA_ALLOW_BROKEN_ROCBLAS=1 is set.
+    (type, N, K, ldy, T) keys, and matches the installed rocBLAS version & effective GPU arch
+    (respecting HSA_OVERRIDE_GFX_VERSION and cfg["lib_dirs"]). Duplicate keys or version/arch
+    mismatches emit a loud ERROR and refuse startup unless STRATA_ALLOW_BROKEN_ROCBLAS=1.
 """
 from __future__ import annotations
 
@@ -21,8 +25,23 @@ from pathlib import Path
 
 MIN_TTM_HEADROOM_WARN_MIB = 512.0
 MIN_TTM_HEADROOM_HARD_MIB = 256.0
+MIN_UMA_GTT_FREE_WARN_MIB = 2048.0
 MAX_PRELOAD_VRAM_USED_MIB = 256.0
 MIN_MEMLOCK_MIB = 12288.0
+
+
+def _is_mmap_or_unpinned(cfg: dict, merged_env: dict[str, str]) -> bool:
+    args = [str(a) for a in (cfg.get("args") or [])]
+    if "--mmap-experts" in args:
+        return True
+    pin_env = merged_env.get("STRATA_ARENA_PIN_GIB", "").strip().lower()
+    if pin_env in ("none", "0", "off", "false"):
+        return True
+    return False
+
+
+def _is_uma_card(tot_vram_mib: float, tot_gtt_mib: float | None) -> bool:
+    return tot_vram_mib <= 1024.0 and tot_gtt_mib is not None and tot_gtt_mib >= 2.0 * tot_vram_mib
 
 
 def _estimate_pinned_mib(cfg: dict) -> float:
@@ -37,21 +56,28 @@ def _estimate_pinned_mib(cfg: dict) -> float:
                 max_ctx = int(args[i + 1])
             except ValueError:
                 pass
-    # Base Qwen4-35B-A3B IQ2_S pinned arena (~9,612 MiB) + staging (~128 MiB)
     base_mib = 9612.0 + 128.0
-    # 10 QSA layers: int8 = 1056 B/cell, k8v4 = 816 B/cell, q4_0 = 576 B/cell, fp16 = 2048 B/cell
     b_per_cell = {"int8": 1056, "k8v4": 816, "q4_0": 576, "fp16": 2048}.get(kv_mode, 576)
     kv_mib = (10.0 * b_per_cell * max_ctx) / 1048576.0
     return round(base_mib + kv_mib, 1)
 
 
-def _detect_rocblas_version() -> str | None:
-    """Return installed rocBLAS version string (e.g. '5.8.0.') without initializing GPU."""
-    candidates = [
-        "/opt/rocm/lib/librocblas.so",
-        "/usr/lib/librocblas.so",
-        "librocblas.so",
-    ]
+def _arch_from_hsa_override(val: str) -> str | None:
+    parts = [p.strip() for p in val.strip().split(".")]
+    if len(parts) != 3:
+        return None
+    try:
+        major, minor, step = int(parts[0]), int(parts[1]), int(parts[2])
+        return f"gfx{major}{minor}{step:x}"
+    except ValueError:
+        return None
+
+
+def _detect_rocblas_version(lib_dirs: list[str] | None = None) -> str | None:
+    candidates: list[str] = []
+    for d in lib_dirs or []:
+        candidates.append(str(Path(d) / "librocblas.so"))
+    candidates.extend(["/opt/rocm/lib/librocblas.so", "/usr/lib/librocblas.so", "librocblas.so"])
     for path in candidates:
         try:
             lib = ctypes.CDLL(path)
@@ -60,15 +86,18 @@ def _detect_rocblas_version() -> str | None:
                 val = buf.value.decode("utf-8", errors="ignore").strip()
                 if val:
                     return val
-        except OSError:
-            continue
         except Exception:
             continue
     return None
 
 
-def _detect_kfd_gfx_arch() -> str | None:
-    """Return discrete GPU gfx arch (e.g. 'gfx1034') from KFD topology if present."""
+def _detect_kfd_gfx_arch(merged_env: dict[str, str] | None = None) -> str | None:
+    if merged_env:
+        ovr = merged_env.get("HSA_OVERRIDE_GFX_VERSION", "").strip()
+        if ovr:
+            arch = _arch_from_hsa_override(ovr)
+            if arch:
+                return arch
     topo = Path("/sys/class/kfd/kfd/topology/nodes")
     if not topo.exists():
         return None
@@ -94,11 +123,6 @@ def validate_rocblas_tuning(
     expected_version: str | None = None,
     expected_arch: str | None = None,
 ) -> tuple[bool, list[str]]:
-    """Validate a STRATA_ROCBLAS_TUNING file or directory.
-
-    Returns (ok, error_messages). Fails loudly on missing table, invalid header,
-    version/arch mismatch, or duplicate (type, N, K, ldy, T) keys.
-    """
     errs: list[str] = []
     p = Path(tuning_path)
     if not p.exists():
@@ -197,9 +221,6 @@ def run_startup_selfcheck(
     rocblas_version: str | None = None,
     gfx_arch: str | None = None,
 ) -> tuple[bool, list[str]]:
-    """Check Linux memlock, TTM pages_limit headroom, pre-load VRAM, and rocBLAS table integrity.
-    Returns (ok_to_launch, messages).
-    """
     if sys.platform != "linux":
         return True, []
     out = stream or sys.stderr
@@ -213,47 +234,28 @@ def run_startup_selfcheck(
     msgs: list[str] = []
     hard_fail = False
     rocblas_fail = False
+    mmap_mode = _is_mmap_or_unpinned(cfg, merged_env)
 
-    # 1. RLIMIT_MEMLOCK
-    soft, _ = resource.getrlimit(resource.RLIMIT_MEMLOCK)
-    if soft != resource.RLIM_INFINITY:
-        soft_mib = soft / 1048576.0
-        if soft_mib < MIN_MEMLOCK_MIB:
-            msgs.append(
-                f"[ustrata self-check] WARNING: RLIMIT_MEMLOCK is {soft_mib:.0f} MiB (< {MIN_MEMLOCK_MIB:.0f} MiB). "
-                "100% expert DMA pin requires unlimited memlock (/etc/security/limits.d/99-inference-memlock.conf "
-                "and DefaultLimitMEMLOCK=infinity in /etc/systemd/user.conf.d/)."
-            )
-            hard_fail = True
-
-    # 2. TTM pages_limit headroom
-    ttm_p = Path("/sys/module/ttm/parameters/pages_limit")
-    if ttm_p.exists():
-        try:
-            pages = int(ttm_p.read_text().strip())
-            if pages > 0:
-                ttm_mib = pages * 4.0 / 1024.0
-                est_mib = _estimate_pinned_mib(cfg)
-                headroom = ttm_mib - est_mib
-                if headroom < MIN_TTM_HEADROOM_WARN_MIB:
-                    msgs.append(
-                        f"[ustrata self-check] WARNING: ttm.pages_limit={pages} ({ttm_mib:.0f} MiB) leaves only "
-                        f"{headroom:.0f} MiB headroom above estimated pinned footprint ({est_mib:.0f} MiB). "
-                        "Recommend amdgpu.gttsize=12288 ttm.pages_limit=3145728 ttm.page_pool_size=3145728."
-                    )
-                    if headroom < MIN_TTM_HEADROOM_HARD_MIB:
-                        hard_fail = True
-        except Exception:
-            pass
-
-    # 3. Pre-load VRAM usage on <= 4 GB discrete card
+    any_uma = False
     for card in sorted(Path("/sys/class/drm").glob("card*/device")):
         tot_p, used_p = card / "mem_info_vram_total", card / "mem_info_vram_used"
+        gtt_tot_p, gtt_used_p = card / "mem_info_gtt_total", card / "mem_info_gtt_used"
         if tot_p.exists() and used_p.exists():
             try:
                 tot_mib = int(tot_p.read_text().strip()) / 1048576.0
                 used_mib = int(used_p.read_text().strip()) / 1048576.0
-                if tot_mib <= 4200.0 and used_mib > MAX_PRELOAD_VRAM_USED_MIB:
+                gtt_tot_mib = int(gtt_tot_p.read_text().strip()) / 1048576.0 if gtt_tot_p.exists() else None
+                gtt_used_mib = int(gtt_used_p.read_text().strip()) / 1048576.0 if gtt_used_p.exists() else None
+                if _is_uma_card(tot_mib, gtt_tot_mib):
+                    any_uma = True
+                    if gtt_tot_mib is not None and gtt_used_mib is not None:
+                        gtt_free = gtt_tot_mib - gtt_used_mib
+                        if gtt_free < MIN_UMA_GTT_FREE_WARN_MIB:
+                            msgs.append(
+                                f"[ustrata self-check] WARNING: UMA {card.parent.name} has only {gtt_free:.0f} MiB "
+                                f"free GTT (< {MIN_UMA_GTT_FREE_WARN_MIB:.0f} MiB); desktop compositor may face OOM."
+                            )
+                elif 1024.0 < tot_mib <= 4200.0 and used_mib > MAX_PRELOAD_VRAM_USED_MIB:
                     msgs.append(
                         f"[ustrata self-check] WARNING: {card.parent.name} ({tot_mib:.0f} MiB VRAM) already has "
                         f"{used_mib:.0f} MiB used before engine load (> {MAX_PRELOAD_VRAM_USED_MIB:.0f} MiB); "
@@ -262,11 +264,42 @@ def run_startup_selfcheck(
             except Exception:
                 pass
 
-    # 4. rocBLAS tuning table validation (loud failure on duplicate keys or version mismatch)
+    if not mmap_mode and not any_uma:
+        soft, _ = resource.getrlimit(resource.RLIMIT_MEMLOCK)
+        if soft != resource.RLIM_INFINITY:
+            soft_mib = soft / 1048576.0
+            if soft_mib < MIN_MEMLOCK_MIB:
+                msgs.append(
+                    f"[ustrata self-check] WARNING: RLIMIT_MEMLOCK is {soft_mib:.0f} MiB (< {MIN_MEMLOCK_MIB:.0f} MiB). "
+                    "100% expert DMA pin requires unlimited memlock (/etc/security/limits.d/99-inference-memlock.conf "
+                    "and DefaultLimitMEMLOCK=infinity in /etc/systemd/user.conf.d/)."
+                )
+                hard_fail = True
+
+        ttm_p = Path("/sys/module/ttm/parameters/pages_limit")
+        if ttm_p.exists():
+            try:
+                pages = int(ttm_p.read_text().strip())
+                if pages > 0:
+                    ttm_mib = pages * 4.0 / 1024.0
+                    est_mib = _estimate_pinned_mib(cfg)
+                    headroom = ttm_mib - est_mib
+                    if headroom < MIN_TTM_HEADROOM_WARN_MIB:
+                        msgs.append(
+                            f"[ustrata self-check] WARNING: ttm.pages_limit={pages} ({ttm_mib:.0f} MiB) leaves only "
+                            f"{headroom:.0f} MiB headroom above estimated pinned footprint ({est_mib:.0f} MiB). "
+                            "Recommend amdgpu.gttsize=12288 ttm.pages_limit=3145728 ttm.page_pool_size=3145728."
+                        )
+                        if headroom < MIN_TTM_HEADROOM_HARD_MIB:
+                            hard_fail = True
+            except Exception:
+                pass
+
     tuning_path = merged_env.get("STRATA_ROCBLAS_TUNING", "").strip()
     if tuning_path:
-        det_ver = rocblas_version if rocblas_version is not None else _detect_rocblas_version()
-        det_arch = gfx_arch if gfx_arch is not None else _detect_kfd_gfx_arch()
+        lib_dirs = cfg.get("lib_dirs") if isinstance(cfg.get("lib_dirs"), list) else None
+        det_ver = rocblas_version if rocblas_version is not None else _detect_rocblas_version(lib_dirs)
+        det_arch = gfx_arch if gfx_arch is not None else _detect_kfd_gfx_arch(merged_env)
         ok_rb, rb_errs = validate_rocblas_tuning(
             tuning_path, expected_version=det_ver, expected_arch=det_arch
         )

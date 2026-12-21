@@ -38,7 +38,14 @@ inline bool fits(int dim, int n_head, int kv_heads, bool kq, bool vq, bool whole
     return dim == D && kv_heads > 0 && (n_head == kv_heads * 8 || n_head == kv_heads * 16) && kq && vq && !whole && !sinks && !ml_out && !bias;
 }
 
-__device__ __forceinline__ float dot2(h2 a, h2 b, float c) { return __builtin_amdgcn_fdot2(a, b, c, false); }
+__device__ __forceinline__ float dot2(h2 a, h2 b, float c) {
+#if defined(__GFX9__) && !defined(__gfx906__) && !defined(__gfx908__) && !defined(__gfx90a__) && !defined(__gfx942__)
+    // gfx900/gfx90c (Vega10/Renoir) lack v_dot2_f32_f16; use exact FP32 FMA accumulation.
+    return fmaf((float) a.x, (float) b.x, fmaf((float) a.y, (float) b.y, c));
+#else
+    return __builtin_amdgcn_fdot2(a, b, c, false);
+#endif
+}
 
 __device__ __forceinline__ h2 pair(float a, float b) { h2 r; r.x = (_Float16) a; r.y = (_Float16) b; return r; }
 
