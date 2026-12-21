@@ -18,7 +18,7 @@
     "q4_0",
     "--kv-grow",
     "--spec",
-    "3",
+    "2",
     "--prefill",
     "2048",
     "--vram-reserve-mib",
@@ -32,13 +32,15 @@
     "--mtp",
     "/home/ron/Projects/ministrata1034/models/packs/qwen4-iq2xxs/mtp",
     "--mtp-q4",
-    "proj"
+    "proj",
+    "--prefill-mode",
+    "auto"
   ],
   "cwd": "/home/ron/Projects/ministrata1034/terminal",
   "tokenizer": "/home/ron/Projects/ministrata1034/models/packs/qwen4-iq2xxs/tokenizer",
   "model_name": "qwen4",
   "arch": "qwen4exp",
-  "display_name": "Qwen4 35B-A3B UD-IQ2_XXS (gfx90c Vega UMA, 64k, MTP3)",
+  "display_name": "Qwen4 35B-A3B UD-IQ2_XXS (gfx90c Vega UMA, 64k, MTP2)",
   "log": "/home/ron/Projects/ministrata1034/terminal/strata-qwen4-gfx90c.log",
   "lib_dirs": [
     "/home/ron/Projects/ministrata1034/terminal/.venv/lib/python3.14/site-packages/_rocm_sdk_devel/lib"

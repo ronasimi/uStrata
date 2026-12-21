@@ -125,8 +125,9 @@ Measured on Arch Linux (`7.3.9-arch1-1`, ROCm `5.7.0.416eae89` with `HSA_OVERRID
 
 | Workload (`--prompt-cache 0`) | Early HIP (`6dbe768`) | Tuned `v0.7` (Median) | Peak Run | Uplift vs. `6dbe768` | Cache Hit |
 |---|---:|---:|---:|---:|---:|
-| **Short (`128 -> 128`, 3 runs)** | `20.7 PP / 4.9 TG` | **`27.0 PP / 7.6 TG`** (`4.86 s` TTFT) | `27.9 PP / 9.3 TG` | **+30.4% PP / +55.1% TG** | `60.1%` |
-| **Long (`4096 -> 128`, 2 runs)** | `59.8 PP / 6.8 TG` | **`80.2 PP / 12.0 TG`** (`51.25 s` TTFT) | `81.1 PP / 12.4 TG` | **+34.1% PP / +76.5% TG** | `58.0%` |
+| **Short (`128 -> 128`, 5 runs)** | `20.7 PP / 4.9 TG` | **`27.3 PP / 7.6 TG`** (`4.79 s` TTFT, ±16–18% spread) | `28.7 PP / 9.3 TG` | **+31.9% PP / +55.9% TG** | `67.9%` |
+| **Long (`4096 -> 128`, `--spec 2`)** | `59.8 PP / 6.8 TG` | **`81.7 PP / 14.0 TG`** (`50.3 s` TTFT, ±5–9% spread) | `84.2 PP / 14.3 TG` | **+36.6% PP / +106.3% TG** | `67.5%` |
+| **`mixed-20` (`--spec 2`, 20 prompts)** | — | **`9.94 TG`** (±34.4% spread, `71.4%` MTP) | `11.3 TG` | **`+13.1%` vs `--spec 3`** | `51.7%` |
 
 ## Quality Verification (`terminal/eval/`)
 

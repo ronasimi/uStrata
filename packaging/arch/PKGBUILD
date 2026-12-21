@@ -92,7 +92,7 @@ _check_no_dups() {
   local f="$1"
   [ -f "$f" ] || return 1
   local dups
-  dups=$(awk '!/^#/ && NF>=8 {k=$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8; c[k]++} END {d=0; for(k in c) if(c[k]>1) d+=c[k]-1; print d}' "$f")
+  dups=$(awk '!/^#/ && !/^STRATA_ROCBLAS_TUNING_V1/ && NF>=6 {k=$1" "$2" "$3" "$4" "$5; c[k]++} END {d=0; for(k in c) if(c[k]>1) d+=c[k]-1; print d}' "$f")
   [ "$dups" = "0" ]
 }
 
