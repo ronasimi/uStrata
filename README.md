@@ -67,7 +67,7 @@ One model is resident on the 4 GB GPU at a time. With `"switch_on_request": true
 
 | Profile | Model | Quant | Context | Vision | Prefill (tok/s) | Decode (tok/s) |
 |:--|:--|:--:|--:|:--:|--:|--:|
-| `qwen4` *(RX 6400 Linux Optimal, v0.10)* | Qwen4 35B-A3B · Thinking · MTP2 · INT8 KV | IQ2_S | 128k | On-demand CPU | **305–345** *(4k–8k LM)* | **23.0** *(mixed-20 med; 26.7–30.5 R0–R2)* |
+| `qwen4` *(RX 6400 Linux Optimal, v0.10)* | Qwen4 35B-A3B · Thinking · MTP2 · INT8 KV | IQ2_S | 128k | On-demand CPU | **305–345** *(4k–8k LM)* | **22.8–23.0** *(mixed-20 med: `22.8` `--kv int8` default / `23.0` `q4_0`; 26.7–30.5 R0–R2)* |
 | `qwen4-swift` | Swift-Qwen4 35B-A3B · MTP2 | IQ2_S | 128k | On-demand CPU | **195.0** *(HTTP)* | **20.4** *(HTTP)* |
 | `qwen4-abliterated` | Qwen4 35B-A3B Abliterated · MTP2 | IQ2_S | 128k | On-demand CPU | **195.5** *(HTTP)* | **20.5** *(HTTP)* |
 | `qwen4` *(RX 6500M laptop)* | Qwen4 35B-A3B · Thinking · MTP | IQ2_S | 32k | Optional | ~240 | 32–40 |
