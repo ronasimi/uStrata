@@ -9646,6 +9646,15 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
         settings = model_settings(cfg, overrides)       # #37: the model's own settings, read again at every switch
     except ValueError as e:
         raise SystemExit(f"[strata] config {e}")
+    try:
+        from serve.host_selfcheck import run_startup_selfcheck
+        _sc_ok, _ = run_startup_selfcheck(cfg)
+        if not _sc_ok:
+            sys.exit(2)
+    except SystemExit:
+        raise
+    except Exception:
+        pass
     if a.engine == "strata":
         if not cfg:
             ap.error("--engine strata needs --config")
