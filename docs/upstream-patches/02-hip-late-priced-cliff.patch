@@ -1,0 +1,50 @@
+From 3e2e03bb760afa048779a8ff63685dd79d8d0586 Mon Sep 17 00:00:00 2001
+From: ronasimi <ronasimi@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 18:33:08 -0500
+Subject: [PATCH] Remove non-monotonic +256 MiB late_priced cliff on Linux HIP
+ when --vram-reserve-mib is explicit
+
+---
+ engine/src/program/generate.cpp | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/engine/src/program/generate.cpp b/engine/src/program/generate.cpp
+index 069d7c6..b7efddf 100644
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -8927,8 +8927,13 @@ int main(int argc, char** argv) {
+         // verifier warm up, ~245 MiB on every card measured) came out of the reserve, so a card ended 240 MiB under the reserve it was asked to
+         // keep (459 MiB free at --vram-reserve-mib 700: under the 512 MiB line the serve check warns about, #2065).  The cache now leaves it too.
+         // Not on a card that could not keep min_slots after it, and not under STRATA_DEFAULTS=026 (the v0.2.6 sizing).
++#if defined(STRATA_USE_HIP) && !defined(_WIN32)
++        const int64_t late_alloc_mib = (strata::qwen_defaults_026() || o.vram_reserve_given) ? 0 : strata::core::kLateAllocMib;
++#else
++        const int64_t late_alloc_mib = late_alloc_mib;
++#endif
+         strata::core::AutoCacheSlots auto_slots = strata::core::auto_cache_slots(
+-            (int64_t) free_b, reserve, blob, min_slots, strata::qwen_defaults_026() ? 0 : strata::core::kLateAllocMib);
++            (int64_t) free_b, reserve, blob, min_slots, late_alloc_mib);
+         int64_t slots = auto_slots.slots;
+         if (!profile.empty()) slots = std::min<int64_t>(slots, (int64_t) profile.size());
+ #if defined(STRATA_GPU_METAL)
+@@ -8983,7 +8988,7 @@ int main(int argc, char** argv) {
+                              o.expert_cache, (long long) min_slots, (long long) kTightKeep);
+                 min_slots = tight_min;
+                 g_lend_keep = kTightKeep;
+-                auto_slots = strata::core::auto_cache_slots((int64_t) free_b, reserve, blob, min_slots, strata::qwen_defaults_026() ? 0 : strata::core::kLateAllocMib);
++                auto_slots = strata::core::auto_cache_slots((int64_t) free_b, reserve, blob, min_slots, late_alloc_mib);
+                 int64_t s3 = auto_slots.slots;
+                 if (!profile.empty()) s3 = std::min<int64_t>(s3, (int64_t) profile.size());
+                 o.expert_cache = (int) std::max<int64_t>(s3, 0);
+@@ -9054,7 +9059,7 @@ int main(int argc, char** argv) {
+             std::string herr;
+             if (native_head.to_host(herr)) {
+                 free_b = strata::core::device_free_bytes();
+-                strata::core::AutoCacheSlots a2 = strata::core::auto_cache_slots((int64_t) free_b, reserve, blob, min_slots, strata::qwen_defaults_026() ? 0 : strata::core::kLateAllocMib);
++                strata::core::AutoCacheSlots a2 = strata::core::auto_cache_slots((int64_t) free_b, reserve, blob, min_slots, late_alloc_mib);
+                 int64_t s4 = a2.slots;
+                 if (!profile.empty()) s4 = std::min<int64_t>(s4, (int64_t) profile.size());
+                 if (s4 < min_slots && o.vram_reserve_mib > kSmallReserveMib) {   // the reserve lowered for the smaller cache, as above
+-- 
+2.56.1
+
