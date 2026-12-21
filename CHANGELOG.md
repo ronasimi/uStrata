@@ -2,7 +2,7 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
-## [Unreleased — Round 6 Closeout] - 2026-12-20
+## [0.12.0] - 2026-12-20
 
 ### Added
 - **Loud rocBLAS table validation (`terminal/serve/host_selfcheck.py`):** Validates `STRATA_ROCBLAS_TUNING` at server startup for exact `rocBLAS` version/arch match and zero duplicate `(type, N, K, ldy, T)` keys. Prints a loud `[ustrata self-check] ERROR:` and refuses launch on mismatch or duplicates unless `STRATA_ALLOW_BROKEN_ROCBLAS=1`. Covered by 7 offline unit tests (`terminal/serve/test_host_selfcheck.py`).
