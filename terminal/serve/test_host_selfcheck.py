@@ -103,3 +103,27 @@ class TestHostSelfcheck(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVegaUmaSelfcheck(unittest.TestCase):
+    def test_hsa_override_arch_parsing(self) -> None:
+        from serve.host_selfcheck import _arch_from_hsa_override, _is_uma_card
+        self.assertEqual(_arch_from_hsa_override("9.0.0"), "gfx900")
+        self.assertEqual(_arch_from_hsa_override("10.3.0"), "gfx1030")
+        self.assertTrue(_is_uma_card(512.0, 7600.0))
+        self.assertFalse(_is_uma_card(4080.0, 12288.0))
+
+    def test_vega_config_passes_on_uma_without_false_warnings(self) -> None:
+        hip_dir = Path(__file__).resolve().parent.parent / "tools" / "hip"
+        cfg = {
+            "args": ["--mmap-experts", "--kv", "q4_0", "--vram-reserve-mib", "2048", "--expert-cache", "960"],
+            "env": {
+                "HSA_OVERRIDE_GFX_VERSION": "9.0.0",
+                "STRATA_ARENA_PIN_GIB": "none",
+                "STRATA_ROCBLAS_TUNING": str(hip_dir),
+            },
+        }
+        buf = io.StringIO()
+        ok, msgs = run_startup_selfcheck(cfg, stream=buf, rocblas_version="5.7.0.416eae89")
+        self.assertTrue(ok, msgs)
+        self.assertEqual(msgs, [], f"Unexpected UMA warnings: {msgs}")
