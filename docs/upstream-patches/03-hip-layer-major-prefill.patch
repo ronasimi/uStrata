@@ -1,0 +1,161 @@
+diff --git a/engine/include/strata/prefill/prefill.hpp b/engine/include/strata/prefill/prefill.hpp
+index c55d425..3faa1cc 100644
+--- a/engine/include/strata/prefill/prefill.hpp
++++ b/engine/include/strata/prefill/prefill.hpp
+@@ -337,6 +337,8 @@ public:
+     /// when the layer-major walk does not apply (then nothing was read; the caller reads the prompts one by one).
+     bool run_multi(const std::vector<Seg>& segs, std::string& err);
+ 
++    void set_lm_borrow(void* ptr, uint64_t bytes) { lm_borrow_ = ptr; lm_borrow_bytes_ = bytes; }
++
+     bool layer_major_mid() const {
+         const Prefill* p = this;
+         while (p->next_ != nullptr) p = p->next_;
+@@ -359,7 +361,9 @@ private:
+     void lm_release();
+     bool lm_mid_ = false;
+     bool lm_force_ = false;        ///< run_multi: the walk even for a short total
+-    bool lm_by_default_ = false;   ///< the walk is on because nothing was set (a wider VRAM margin, the measured super-chunk size)
++    bool lm_by_default_ = false;
++    void* lm_borrow_ = nullptr;
++    uint64_t lm_borrow_bytes_ = 0;   ///< the walk is on because nothing was set (a wider VRAM margin, the measured super-chunk size)
+     int ring_room_ = 0;                              ///< set_ring_room (this instance's, and it survives `reset`)
+     void* ring_room_base_ = nullptr;                 ///< set_ring_room_base: the bytes the room's slots are
+     uint64_t ring_room_bytes_ = 0;
+diff --git a/engine/src/prefill/prefill.cpp b/engine/src/prefill/prefill.cpp
+index ad14b80..f5420ce 100644
+--- a/engine/src/prefill/prefill.cpp
++++ b/engine/src/prefill/prefill.cpp
+@@ -1723,6 +1723,7 @@ struct Prefill::Impl {
+         int64_t S = 0;                       // tokens of a super-chunk (0: not allocated)
+         bool r_dev = false;                  // its residual rows in VRAM (else R_host, copied per sub-chunk)
+         void* dev = nullptr;                 // the one device allocation the pointers below are carved from
++        bool dev_borrowed = false;
+         float *mixed = nullptr, *acc = nullptr, *inj = nullptr, *R = nullptr, *w = nullptr;
+         uint16_t* mixed_h = nullptr;         // the FFN half's FP16 rows (the FP16 path's inputs, port 2026-10-24)
+         uint8_t* xa = nullptr;               // the FFN half's int8 rows per token (fused::quantize_act_native), when a layer's groups run fused
+@@ -8128,9 +8129,10 @@ void Prefill::lm_release() {
+     const core::OnDevice on_device(m.device);
+     if (m.lm.dev) {
+         cudaStreamSynchronize(m.cs);
+-        cudaFree(m.lm.dev);
++        if (!m.lm.dev_borrowed) cudaFree(m.lm.dev);
+     }
+     m.lm.dev = nullptr;
++    m.lm.dev_borrowed = false;
+     m.lm.mixed = m.lm.acc = m.lm.inj = m.lm.R = m.lm.w = m.lm.R2 = nullptr;
+     m.lm.mixed_h = nullptr;
+     m.lm.xa = nullptr;
+@@ -8228,7 +8230,8 @@ int64_t Prefill::lm_prepare(int64_t n, std::string& why, int64_t cap) {
+     };
+     size_t free_b = 0, total_b = 0;
+     cudaMemGetInfo(&free_b, &total_b);
+-    const int64_t room = (int64_t) free_b - lm_margin_bytes(lm_by_default_);
++    const bool use_lm_borrow = lm_borrow_ != nullptr && lm_borrow_bytes_ > 0;
++    const int64_t room = use_lm_borrow ? (int64_t) lm_borrow_bytes_ : (int64_t) free_b - lm_margin_bytes(lm_by_default_);
+     m.lm.free_mib = (int64_t) (free_b >> 20);
+     auto fit = [&](bool r_dev) {   // the largest super-chunk (a multiple of the chunk) that fits `room`
+         int64_t s = S;
+@@ -8281,10 +8284,16 @@ int64_t Prefill::lm_prepare(int64_t n, std::string& why, int64_t cap) {
+     }
+     const uint64_t bytes = dev_bytes(s_use, r_dev);
+     void* d = nullptr;
+-    if (cudaMalloc(&d, bytes) != cudaSuccess) {
+-        cudaGetLastError();
+-        why = "the super-chunk's buffers (" + std::to_string(bytes >> 20) + " MiB) do not fit";
+-        return 0;
++    if (use_lm_borrow) {
++        d = lm_borrow_;
++        lb.dev_borrowed = true;
++    } else {
++        if (cudaMalloc(&d, bytes) != cudaSuccess) {
++            cudaGetLastError();
++            why = "the super-chunk's buffers (" + std::to_string(bytes >> 20) + " MiB) do not fit";
++            return 0;
++        }
++        lb.dev_borrowed = false;
+     }
+     lb.dev = d;
+     uint8_t* q = (uint8_t*) d;
+diff --git a/engine/src/program/generate.cpp b/engine/src/program/generate.cpp
+index 981a59b..069d7c6 100644
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -966,6 +966,7 @@ struct Options {
+     /// (a smaller one only the experts it routes to), so a bigger chunk streams fewer bytes per token (the "ubatch"
+     /// effect).
+     bool prefill_auto = false;
++    std::string prefill_mode = "auto";   ///< auto | layer-major | chunked (v0.9: auto enables HIP layer-major borrow >=3072)
+     /// #282, opt-in: the largest chunk `--prefill auto` may take - 8192 by default; `--prefill auto:16384` or
+     /// `auto:32768` (or STRATA_PREFILL_AUTO_MAX) lets it go further, never past the context
+     int64_t prefill_auto_max = 8192;
+@@ -3925,6 +3926,13 @@ int main(int argc, char** argv) {
+         else if (a == "--vram-reserve-mib") { o.vram_reserve_mib = std::atoi(next("--vram-reserve-mib")); o.vram_reserve_given = true; }
+         else if (a == "--vram-reserve-later-mib")
+             o.vram_reserve_later_mib = std::atoi(next("--vram-reserve-later-mib"));
++        else if (a == "--prefill-mode") {
++            o.prefill_mode = next("--prefill-mode");
++            if (o.prefill_mode != "auto" && o.prefill_mode != "layer-major" && o.prefill_mode != "chunked") {
++                std::fprintf(stderr, "strata: --prefill-mode must be auto, layer-major, or chunked (got %s)\n", o.prefill_mode.c_str());
++                return 2;
++            }
++        }
+         else if (a == "--prefill") {
+             const std::string v = next("--prefill");
+             o.prefill_auto = v == "auto" || v.rfind("auto:", 0) == 0;
+@@ -4855,6 +4863,29 @@ int main(int argc, char** argv) {
+             }
+         }
+     }
++#endif
++#if defined(STRATA_USE_HIP)
++    {
++        auto set_if_unset = [](const char* k, const char* v) {
++            if (std::getenv(k) == nullptr) {
++#if defined(_WIN32)
++                _putenv_s(k, v);
++#else
++                setenv(k, v, 0);
++#endif
++            }
++        };
++        if (o.prefill_mode == "chunked") {
++            set_if_unset("STRATA_PREFILL_LAYER_MAJOR", "0");
++            set_if_unset("STRATA_LM_BORROW", "0");
++        } else if (o.prefill_mode == "auto" || o.prefill_mode == "layer-major") {
++            set_if_unset("STRATA_PREFILL_LAYER_MAJOR", "1");
++            set_if_unset("STRATA_LM_HIP", "1");
++            set_if_unset("STRATA_LM_BORROW", "1");
++            set_if_unset("STRATA_PREFILL_LM_R", "host");
++            set_if_unset("STRATA_PREFILL_LM_TOKENS", "8192");
++        }
++    }
+ #endif
+     if (o.prefill_auto && (o.no_prefill_borrow || o.expert_profile.empty())) {
+         o.prefill_auto = false;       // nothing to lend from: the buffers are reserved for the session, so keep them small
+@@ -19863,10 +19894,24 @@ int main(int argc, char** argv) {
+                                              std::chrono::duration<double, std::milli>(Clock::now() - t_rl).count());
+                         }
+                     }
++                    p.sp->set_lm_borrow(nullptr, 0);
++                    int32_t evict_from = first;
++                    static const bool lm_borrow_on = [] {
++                        const char* v = std::getenv("STRATA_LM_BORROW");
++                        return v != nullptr && v[0] == '1';
++                    }();
++                    if (lm_borrow_on && tokens >= 3072 && tokens > want_p && first > 32 && p.cache != nullptr) {
++                        const int32_t lm_first = 32;
++                        const uint64_t lm_bytes = (uint64_t) ((uint8_t*) p.cache->device_slot(first) - (uint8_t*) p.cache->device_slot(lm_first));
++                        if (lm_bytes >= (64ull << 20)) {
++                            p.sp->set_lm_borrow(p.cache->device_slot(lm_first), lm_bytes);
++                            evict_from = lm_first;
++                        }
++                    }
+                     for (int64_t l = p.lb; l < p.le; ++l)              // THIS participant's layers only
+                         for (int64_t ex = 0; ex < g.n_expert; ++ex) {
+                             const size_t i = (size_t) (l * g.n_expert + ex);
+-                            if (host_res[i] >= first) {
++                            if (host_res[i] >= evict_from) {
+                                 p.lent.emplace_back((int32_t) i, host_res[i]);
+                                 host_res[i] = strata::core::kNotResident;
+                                 any = true;

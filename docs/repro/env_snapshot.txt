@@ -1,0 +1,28 @@
+# uStrata Round 6 Phase 0 Reproducibility Environment Snapshot
+date: 2026-12-20
+host: turing (Arch Linux x86_64)
+baseline_commit: 699c2e9f74182b6f21b37f8bff1ccb36c91b3b0d
+kernel: 7.3.9-arch1-1
+cmdline: root=PARTUUID=aee9fe3b-ad0b-4b15-9657-426cac7293c2 zswap.enabled=0 rw rootfstype=ext4 mitigations=off pcie_aspm=off amdgpu.ppfeaturemask=0xffffffff amdgpu.gttsize=12288 ttm.pages_limit=3145728 ttm.page_pool_size=3145728 transparent_hugepage=madvise nowatchdog intel_idle.max_cstate=2
+cpu: Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz (4C/8T Haswell, governor=performance)
+ram: 16 GB DDR3 (~15.5 GiB usable)
+gpu: AMD Radeon RX 6400 (gfx1034, 4,080 MiB VRAM, 12 CUs, PCIe 3.0 x4 ~3.2 GB/s, DPM=high)
+ttm.pages_limit: 3145728 (12,288 MiB / 12.00 GiB)
+ttm.page_pool_size: 3145728
+transparent_hugepage: madvise
+ulimit_memlock: unlimited
+rocm_packages: rocblas 10.2-3 (rocBLAS 5.8.0.); hip-runtime-amd 10.2-1; hipblas 10.2-1
+env_vars:
+  STRATA_ROCBLAS_TUNING=/home/ron/repos/ministrata1034/terminal/tools/hip
+  STRATA_PF_FEWROWS=1
+  STRATA_MTP_KEEP=1
+  STRATA_KV_HOST_DMA=1
+  STRATA_PREFILL_CPU_SHARE=auto
+  STRATA_EXP_MODE=8
+  STRATA_TSUM=1
+  STRATA_MEGAKERNEL=1
+  STRATA_ADAPT_OVERLAP=1
+  STRATA_PREFILL_COPY_EVENT_EVERY=1
+  # Note: zero STRATA_LM_* env vars set (--prefill-mode auto handles layer-major borrow automatically)
+engine_flags:
+  --kv int8 --vram-reserve-mib 128 --pcie-frac 0.25 --prefill-mode auto --spec 2 --prompt-cache 0

@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: CI (Non-GPU Checks)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-lint-and-tests:
+    name: Python syntax, eval, serve & headroom model tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile-check Python sources
+        run: |
+          python -m py_compile \
+            terminal/eval/dataset.py \
+            terminal/eval/run_eval.py \
+            terminal/eval/soak_bench.py \
+            terminal/eval/test_eval.py \
+            terminal/serve/host_selfcheck.py \
+            terminal/serve/test_host_selfcheck.py \
+            tools/headroom_model.py
+      - name: Run terminal/eval unit tests
+        run: PYTHONPATH=terminal/eval python -m unittest test_eval -v
+      - name: Run terminal/serve host_selfcheck unit tests
+        run: PYTHONPATH=terminal python -m unittest serve.test_host_selfcheck -v
+      - name: Run headroom_model validation
+        run: python tools/headroom_model.py
+      - name: Verify rocBLAS tables have zero duplicate keys
+        run: |
+          python - << 'PY'
+          import pathlib, sys
+          sys.path.insert(0, "terminal")
+          from serve.host_selfcheck import validate_rocblas_tuning
+          bad = 0
+          for p in sorted(pathlib.Path("terminal/tools/hip").glob("*-rocblas-*.txt")):
+              ok, errs = validate_rocblas_tuning(p)
+              if not ok:
+                  print(f"FAIL {p}: {errs}", file=sys.stderr)
+                  bad += 1
+              else:
+                  print(f"OK   {p}")
+          sys.exit(1 if bad else 0)
+          PY
+
+  arch-packaging:
+    name: Arch PKGBUILD / .SRCINFO consistency & namcap
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install base-devel, namcap, git
+        run: |
+          pacman -Syu --noconfirm --needed base-devel namcap git
+          useradd -m builder
+          chown -R builder:builder packaging/arch
+      - name: Check PKGBUILD matches .SRCINFO
+        run: |
+          cd packaging/arch
+          su - builder -c "cd '$PWD' && makepkg --printsrcinfo" > /tmp/gen.SRCINFO
+          diff -u .SRCINFO /tmp/gen.SRCINFO
+      - name: Run namcap on PKGBUILD
+        run: namcap packaging/arch/PKGBUILD
+
+  hip-configure-check:
+    name: HIP CMake configure check (skips when hipcc unavailable)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for hipcc and configure if present
+        run: |
+          if ! command -v hipcc >/dev/null 2>&1; then
+            echo "SKIP: hipcc not installed on standard GitHub-hosted runner; HIP CMake configure/build requires ROCm (run ./build.sh q4lite on a ROCm host)."
+            exit 0
+          fi
+          cmake -S engine -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release
