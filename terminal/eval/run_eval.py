@@ -485,7 +485,7 @@ def run_all_sections(args, tok: Tokenizer, env: dict, sections: set[str]):
                     i += 1
                 post = post[: budget - half]
                 prompt_ids = hdr_t + pre + needle_t + post + q_t
-                toks, _, _, dt = sess.gen(prompt_ids, 32, extra_keys="ckpt=0", timeout_s=300)
+                toks, _, _, dt = sess.gen(prompt_ids, 32, extra_keys="ckpt=0", timeout_s=600)
                 ans = tok.decode(toks).strip()
                 hit = spec["expected"] in ans
                 if hit:
