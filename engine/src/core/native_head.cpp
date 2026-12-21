@@ -16,6 +16,8 @@
 
 namespace strata::core {
 
+NativeHead::NativeHead() = default;
+
 NativeHead::~NativeHead() {
     unload();
 }
@@ -32,7 +34,8 @@ void NativeHead::unload() {
     host_ = nullptr;
 }
 
-bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int64_t n_out, std::string& err) {
+bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int64_t n_out, std::string& err,
+                      bool alias_map) {
     if (loaded()) { err = "native head is already loaded"; return false; }
     if (n_in <= 0 || n_out <= 0 || n_in > INT_MAX || n_out > INT_MAX || n_in % 256) {
         err = "native head requires positive int32 dimensions and whole 256-value rows";
@@ -41,7 +44,17 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
     try {
         // The architecture is the metadata shard's; output.weight comes from whichever shard holds it (shard 2
         // of Unsloth's UD-Q4_K_XL, whose shard 1 holds no tensor).  GgufModel refuses a duplicate across shards.
-        const strata::GgufModel model(shards);
+        // Avoid reparsing and faulting a fresh file view on every head restore.
+        // No pinned copy or extra device storage. Never reuse across shard lists.
+        if (alias_source_) {
+            bool same = alias_map && alias_source_->size() == shards.size();
+            for (size_t i = 0; same && i < shards.size(); ++i)
+                same = alias_source_->shard(i).path() == shards[i];
+            if (!same) alias_source_.reset();
+        }
+        std::unique_ptr<strata::GgufModel> opened;
+        if (!alias_source_) opened = std::make_unique<strata::GgufModel>(shards);
+        const auto& model = alias_source_ ? *alias_source_ : *opened;
         err = strata::check_engine_architecture(model.meta());
         if (!err.empty()) return false;
         size_t at = 0;
@@ -133,6 +146,10 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
                                 std::string("type ") + strata::ggml_type_name((uint32_t) type_) +
                                     (type_ == 14 && strata::kernels::native_q6_k_packed_enabled() ? ", repacked (STRATA_Q6_PACKED)" : "") +
                                     (type_ == 8 && std::getenv("STRATA_Q8_SM60") != nullptr ? ", repacked (STRATA_Q8_SM60)" : ""));
+        }
+        if (alias_map && opened) {
+            alias_source_ = std::move(opened);
+            std::fprintf(stderr, "strata: retaining read-only GGUF view for head restores (STRATA_HEAD_ALIAS_MAP=1)\n");
         }
         return true;
     } catch (const std::exception& error) {
@@ -277,7 +294,7 @@ bool NativeEmbed::load(const std::vector<std::string>& shards, int64_t n_embd, i
         } else {
             std::memcpy(host_, gguf.tensor_data(*t), bytes_);
             void* d = nullptr;
-#if defined(STRATA_USE_HIP)
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
             // #325: the Windows HIP stack can refuse the device alias of a mapped allocation (and, when it gives
             // one, it is the host address itself - unified addressing; kernels read it correctly there, a
             // device-to-device copy into it does not land: tests/hip/mapped_alias). The table is only gathered from,

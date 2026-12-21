@@ -12,7 +12,7 @@
 #ifdef STRATA_POLY_GDN_MMA
 #include "gdn_mma.hpp"
 #endif
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
 #include "hip_value_split_policy.hpp"
 #endif
 
@@ -207,7 +207,7 @@ void Qwen35::alloc_caches() {
     const size_t q4_row = (size_t) n_kv_ * (head_dim_ / 32) * sizeof(block_q4_0);    // Q4_0
     int8_t* codes = nullptr;
     uint16_t* scales = nullptr;
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
+#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
     // q8_0 on CUDA: a row of every attention layer's keys and values side by side, in one array of codes and one of
     // scales a sequence.  The cache grows kKvGrow rows at a time in whole 2 MB pieces of each array, and 44 arrays
     // of Qwen3.6's took 132 MB a sequence for its first rows where these two take 48 MB.  A streamed cache (ring)
@@ -279,7 +279,7 @@ void Qwen35::alloc_caches() {
     const size_t fewest = mask_ >= 0 ? std::min(opt_.window, rows_) : 1;
     chunk_ = (int) std::clamp<size_t>(kScoreFloats / ((size_t) n_head_ * opt_.max_context), fewest, (size_t) rows_);
     if (axes_) return;   // bind(): a call's scratch is every sequence's
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
+#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
     // The attention's scores, sized for the context and not for a call's tokens: apart from the scratch, so that its
     // two layouts (scratch_layouts()) share them.  In each they were 64 MB of Qwen3.6's at 131,072 tokens.
     score_ = (float*) dmalloc((size_t) chunk_ * n_head_ * opt_.max_context * sizeof(float), "the attention's scores");
@@ -396,7 +396,7 @@ void Qwen35::assign_scratch() {
     if (!opt_.metal_balanced)
 #endif
     {
-#if defined(STRATA_GPU_METAL) || defined(STRATA_USE_HIP)
+#if defined(STRATA_GPU_METAL) || (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
         score_ = fbuf((size_t) chunk_ * n_head_ * opt_.max_context);   // else alloc_caches()'s
 #endif
         if (!scratch_alias && buf_rows_ >= kStageRows) awork_ = fbuf(heads + heads / 2 + 1 + 3 * n * n_head_);   // a prompt batch's attention
@@ -453,7 +453,7 @@ void Qwen35::assign_scratch() {
                                         "turns it off)"
                                       : "through the tensor-core decode kernel");
     }
-#if defined(STRATA_USE_HIP)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
     // STRATA_HIP_VALUE_SPLIT=1: split the long-context weighted-value reduction in HIP's attend().
     if (hip_value_split::requested(std::getenv("STRATA_HIP_VALUE_SPLIT")) && !hip_value_split_logged_) {
         const bool ready = hip_value_split::fits(

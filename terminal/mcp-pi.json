@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "pi": {
+      "command": ".venv\\Scripts\\python.exe",
+      "args": [
+        "serve/pi_mcp.py",
+        "--root",
+        ".."
+      ],
+      "env": {}
+    }
+  }
+}

@@ -180,9 +180,19 @@ GPT4O_PATTERN = (
     r"|\s+"
 )
 
+BAILINGMOE_PATTERN = regex.compile(
+    r"'(?:[sSdDmMtT]|[lL][lL]|[vV][eE]|[rR][eE])"
+    r"|[^\r\n\p{L}\p{N}]?\p{L}+"
+    r"|\p{N}"
+    r"| ?[^\s\p{L}\p{N}]+[\r\n]*"
+    r"|\s*[\r\n]"
+    r"|\s+(?!\S)"
+    r"|\s+"
+)
 PRE_PATTERNS = {"glm4": GLM4_PATTERN, "glm5": GLM4_PATTERN,   # every other name: QWEN35_PATTERN, as before
                 "gemma4": GEMMA4_PATTERN, "lfm2": GLM4_PATTERN, "kolibri1": QWEN2_PATTERN,
-                "qwen2": QWEN2_PATTERN, "inkling2": GPT4O_PATTERN}
+                "qwen2": QWEN2_PATTERN, "inkling2": GPT4O_PATTERN,
+                "bailingmoe": BAILINGMOE_PATTERN, "bailingmoe2": BAILINGMOE_PATTERN}
 PRE_SEQUENCES = {"joyai-llm": DEEPSEEK3_SEQUENCE, "deepseek-v3": DEEPSEEK3_SEQUENCE, "flint": FLINT_SEQUENCE,
                  "laguna": LAGUNA_SEQUENCE, "mellum2": MELLUM2_SEQUENCE, "minicpm5": MINICPM5_SEQUENCE}
 IGNORE_MERGES = ("glm4", "glm5", "lfm2", "minicpm5")

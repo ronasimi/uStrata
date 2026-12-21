@@ -12,8 +12,8 @@
 #include "strata/prefill/gdn_chunk.hpp"
 
 #include <cuda_runtime.h>
-#if !defined(__HIPCC__)
 #include <cuda_fp16.h>
+#if !defined(__HIPCC__)
 #include <mma.h>
 #endif
 

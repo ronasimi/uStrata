@@ -28,8 +28,8 @@
 #include "strata/core/kfd_quiet.hpp"
 #include "strata/core/kpack_path.hpp"
 #include "strata/core/device_error_exit.hpp"
-#if defined(STRATA_USE_HIP) && defined(__linux__)
-#include "strata/kernels/fused_gr.hpp"   // fused_gr_check, called early on an integrated gfx11 (kfd_quiet.hpp, LOAD)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+#include "strata/kernels/fused_gr.hpp"   // fused_gr_check, called early on an integrated gfx11 / gfx90c (kfd_quiet.hpp, LOAD)
 #endif
 #include "strata/core/page_cache_drop.hpp"
 #include "strata/core/gfx11_extra.hpp"
@@ -63,6 +63,7 @@
 #include "strata/core/pinned.hpp"
 #include "strata/core/pin_budget.hpp"
 #include "strata/core/uma_cache.hpp"
+#include "strata/core/vega_admission.hpp"
 #include "strata/core/remote_experts.hpp"
 #include "strata/core/on_device.hpp"
 #include "strata/core/peer_experts.hpp"
@@ -383,8 +384,8 @@ const bool crash_bt_installed = [] {
 }  // namespace
 #endif
 
-#if defined(STRATA_USE_HIP) && defined(__linux__)
-// EXIT (kfd_quiet.hpp), integrated gfx11 under Linux only: SIGTERM / SIGINT / SIGHUP no longer end the process with kernels in flight
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+// EXIT (kfd_quiet.hpp), integrated gfx11 / gfx90c under Linux only: SIGTERM / SIGINT / SIGHUP no longer end the process with kernels in flight
 // and the arena registered (the kernel's exit then evicts busy queues: reset 45 on p2006).  The handler only writes the signal's
 // number into a pipe; a thread of its own stops the request, releases the verify windows' GPU waits, waits at most 3 s for the
 // device, drops the arena's registration only when the device finished, and then ends the process by the same signal (the same
@@ -2208,7 +2209,7 @@ constexpr bool kWinHip = true;    // (win_hip_risky.hpp: --adapt-async 1 and STR
 #else
 constexpr bool kWinHip = false;
 #endif
-#if defined(STRATA_USE_HIP)
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
 constexpr bool kHipBuild = true;
 #else
 constexpr bool kHipBuild = false;
@@ -2243,7 +2244,7 @@ std::string draft_costs_key(int argc, char** argv, const std::string& extra, boo
     std::string k = "engine " STRATA_VERSION;
 #if defined(STRATA_GPU_METAL)
     k += "|metal";
-#elif defined(STRATA_USE_HIP)
+#elif defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
     k += "|hip";
 #else
     k += "|cuda";
@@ -3604,7 +3605,7 @@ namespace {
 std::atomic<bool> g_prompt_stop_req{false};
 }
 
-#if defined(STRATA_USE_HIP) && defined(_WIN32)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(_WIN32)
 static int engine_main(int argc, char** argv) {   // main() is at the end of this file (#3431)
 #else
 int main(int argc, char** argv) {
@@ -3613,7 +3614,7 @@ int main(int argc, char** argv) {
     // pipe or a file is block-buffered, so a program that dies loses every line it had already printed - which
     // turns "it crashed at step 7" into "it crashed somewhere", and the difference is a debugging session.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-#if defined(STRATA_USE_HIP) && defined(__linux__)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
     // #4866 (PR #4867): keep the kernel's NUMA scanner off the memory the GPU reads, before any thread is made or anything allocated
     // (include/strata/platform/numa_balancing.hpp: it evicted the GPU queues for minutes per start on a two-socket host).  AMD only:
     // the userptr / SVM registration of hipHostRegister is what the scanner's invalidations evict the queues for.
@@ -3621,7 +3622,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", numa.c_str());
 #endif
     strata::platform::restore_normal_io_priority();   // #4733: not the low disk priority of the program that started this one
-#if defined(STRATA_USE_HIP) && defined(_WIN32)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(_WIN32)
     {   // 0.2.1.2: hipblas / libhipblaslt / rocblas are delay-loaded (CMakeLists.txt) and live in <exe folder>\rocm\bin, which only the
         // launcher puts on PATH; make the folder part of this process's DLL search, so `strata.exe --version` run straight from the
         // package folder works.  The HIP runtime and the C++ runtime sit beside the exe and are found without it.
@@ -3687,8 +3688,8 @@ int main(int argc, char** argv) {
     if (std::getenv("STRATA_ARENA_MMAP") && std::getenv("STRATA_ARENA_MMAP")[0] == '1')
         setenv("GPU_PINNED_MIN_XFER_SIZE", "1000000", 0);   // MiB; an explicit setting wins
 #endif
-#if defined(STRATA_USE_HIP) && defined(__linux__)
-    // XFER (kfd_quiet.hpp): on an integrated gfx11 (every GPU node of the KFD topology a gfx1103 / gfx1150 / gfx1151: the class is
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+    // XFER (kfd_quiet.hpp): on an integrated gfx11 / gfx90c (every GPU node of the KFD topology a gfx1103 / gfx1150 / gfx1151 / gfx90c: the class is
     // read from the topology files, since the device properties need HIP up) the same setting by default, so that no pageable
     // source of a copy (the check's vectors at load, the lent refill's blobs without a registered arena) becomes a userptr the
     // kernel can move under a running dispatch.  A value the caller set wins; STRATA_KFD_QUIET(_XFER)=0 sets nothing.
@@ -4195,7 +4196,7 @@ int main(int argc, char** argv) {
         if (o.ram_keep > 0 && !(hv != nullptr && std::atof(hv) >= 0.0) && o.resident_headroom < o.ram_keep)
             o.resident_headroom = o.ram_keep;
     }
-#if defined(STRATA_USE_HIP)
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
     {   // gfx1151 (Strix Halo): the switches that are exact there are on by default (strata/core/arch_defaults.hpp); before
         // any engine code reads its switches (they are read at first use), and the user's own settings are kept
         cudaDeviceProp ad{};
@@ -4245,7 +4246,7 @@ int main(int argc, char** argv) {
             // and before READY it waits until its own KFD eviction counter has been quiet for 2 s (kfd_settle.hpp)
             if (strata::core::igpu_kfd_settle_default(ad.gcnArchName, all_igpu, win_host))
                 strata::core::kfd_settle_flag().store(true);
-#if defined(STRATA_USE_HIP) && defined(__linux__)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
             // and the KFD is not provoked while our queues are busy (kfd_quiet.hpp): the same device class, HIP under Linux only
             if (strata::core::igpu_kfd_settle_default(ad.gcnArchName, all_igpu, win_host)) {
                 strata::core::kfd_quiet::class_flag().store(true);
@@ -5325,6 +5326,59 @@ int main(int argc, char** argv) {
         }
         std::fprintf(stderr, "strata generate: primary device from STRATA_PRIMARY_DEVICE: CUDA%d\n", primary_device);
     }
+    // The gfx906 compatibility build does not define STRATA_USE_HIP. Include it here:
+    // HSA_OVERRIDE_GFX_VERSION=9.0.0 presents Renoir as an integrated gfx900.
+    namespace va = strata::core::vega;
+    bool vega_guard = false;
+#if defined(__linux__) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+    std::string vega_pci;
+    {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, primary_device) != cudaSuccess) {
+            std::fprintf(stderr, "strata: cannot identify primary GPU for UMA admission\n");
+            return 1;
+        }
+        vega_guard = va::applies(prop.gcnArchName, prop.integrated != 0);
+        if (vega_guard) {
+            char bus[64]{};
+            if (hipDeviceGetPCIBusId(bus, sizeof bus, primary_device) != hipSuccess || o.vram_reserve_mib < 0) {
+                std::fprintf(stderr, "strata: Vega UMA: invalid PCI address or negative reserve\n");
+                return 1;
+            }
+            for (char& ch : bus) if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+            vega_pci = std::string("/sys/bus/pci/devices/") + bus;
+        }
+    }
+#endif
+    [[maybe_unused]] const uint64_t vega_reserve = (uint64_t) std::max(o.vram_reserve_mib, 0) * va::MiB;
+    auto vega_check = [&](const char* phase, uint64_t pending, uint64_t* cap = nullptr) {
+        if (!vega_guard) return true;
+#if defined(__linux__) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+        size_t raw = 0, total = 0;
+        int current = -1;
+        strata::core::detail::HostMemory host{};
+        uint64_t gtt = 0;
+        if (cudaGetDevice(&current) != cudaSuccess || current != primary_device ||
+            hipMemGetInfo(&raw, &total) != hipSuccess || !va::gtt_free(vega_pci, gtt) ||
+            !strata::core::detail::host_available_memory(host)) {
+            std::fprintf(stderr, "strata: Vega UMA: refusing %s: cannot verify HIP, %s GTT or host headroom\n", phase, vega_pci.c_str());
+            return false;
+        }
+        const auto b = va::budget({gtt, raw, host.available}, vega_reserve, pending);
+        if (cap) *cap = b.cap;
+        if (!b.fits || cap || std::getenv("STRATA_TRACE"))
+            std::fprintf(stderr, "strata: Vega UMA: %s%s: free GTT/HIP/host %llu/%llu/%llu MiB; keep GPU/host %llu/%llu MiB, "
+                                 "pending %llu MiB, additional cache cap %llu MiB\n",
+                         b.fits ? "" : "refusing ", phase, (unsigned long long) (gtt >> 20), (unsigned long long) (raw >> 20),
+                         (unsigned long long) (host.available >> 20), (unsigned long long) (std::max(vega_reserve, va::desktop) >> 20),
+                         (unsigned long long) (va::host_floor >> 20), (unsigned long long) (pending >> 20), (unsigned long long) (b.cap >> 20));
+        return b.fits;
+#else
+        (void) phase; (void) pending; (void) cap;
+        return true;
+#endif
+    };
+    if (!vega_check("model load", va::late)) return 1;
     // ---- STRATA_EXPERT_NIBBLE=1 keeps the gate/up experts of IQ2_S / IQ3_XXS / IQ3_S layers as 4-bit codes in their VRAM
     // slots (strata/core/expert_nibble.hpp).  Unset or 0: nothing here runs, no table is set, and every slot size below is
     // the GGUF blob's, as before.  On: if anything would read a converted slot as GGUF blocks or write GGUF bytes into
@@ -8183,9 +8237,11 @@ int main(int argc, char** argv) {
     if (wo == nullptr) { std::fprintf(stderr, "strata generate: output.weight is missing\n"); return 1; }
     const int64_t n_vocab = wo->ne1;
     strata::core::NativeHead native_head;
+    const char* alias_map_env = std::getenv("STRATA_HEAD_ALIAS_MAP");
+    const bool alias_map = o.prefill_head_alias && (!alias_map_env || std::strcmp(alias_map_env, "0") != 0);
     if (!o.native_head_gguf.empty() && !multi_gpu) {   // a layer split's head is on its last stage
         const auto head_t0 = std::chrono::steady_clock::now();
-        if (!native_head.load(o.native_head_shards, g.n_embd, n_vocab, err)) {
+        if (!native_head.load(o.native_head_shards, g.n_embd, n_vocab, err, alias_map)) {
             std::fprintf(stderr, "strata generate: %s%s%s\n", err.c_str(), vram_free_note().c_str(), vram_batch_hint(err, o.batch).c_str());
             return 1;
         }
@@ -8298,7 +8354,7 @@ int main(int argc, char** argv) {
         const bool named = cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&p, dev) == cudaSuccess;
         if (!named) cudaGetLastError();
         const char* name = named && p.name[0] ? p.name : "(an unnamed GPU)";
-#if defined(STRATA_USE_HIP)
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
         std::fprintf(stderr, "strata generate: GPU %d: %s (%s)\n", dev, name, named ? p.gcnArchName : "?");
 #if defined(__linux__)
         // integrated gfx11 (kfd_quiet.hpp, LOAD): the hyper-connection check now, before the expert arena exists and before the warm
@@ -8544,7 +8600,7 @@ int main(int argc, char** argv) {
         std::vector<std::pair<int32_t, int32_t>> pin_cand;   // the non-resident estimate, by decreasing rank, then the resident one
         size_t pin_nonres = 0;                               // (how many of them are the non-resident estimate)
         const char* pn_env = std::getenv("STRATA_PIN_BY_NEED");
-#if defined(STRATA_USE_HIP) && defined(_WIN32)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(_WIN32)
         // Windows HIP under WDDM: enable pin-by-need by default on single-GPU discrete runs with a profile so ~10-15 GiB
         // of WDDM's ~RAM/2 pinned-memory quota is not wasted on experts that already reside in VRAM.
         const bool pn_wddm_hip_default = (pn_env == nullptr || pn_env[0] == '\0') && under_wddm() && spill_discrete_gpu() &&
@@ -8839,6 +8895,21 @@ int main(int argc, char** argv) {
                      (long long) o.prefill_chunk, (long long) mib, (long long) (160 + (o.prefill_chunk * 680) / 1024));
         return mib + 64;   // a margin for the allocator
     };
+    auto draft_bind_bytes = [&]() -> int64_t {
+        // the draft layer's head and logits are allocated when it binds, after this: 0.1.27's CJK subset made them
+        // ~110-180 MiB larger, and out of the reserve they left 16 GB cards below the stall line (#199)
+        int64_t mtp_bind = (!o.mtp.empty() && native_head.loaded())
+                               ? (int64_t) mtp.bind_bytes(native_head.row_bytes(), n_vocab)
+                               : (mtp_first && last_st->head.loaded()) ? (int64_t) mtp.bind_bytes(last_st->head.row_bytes(), n_vocab) : 0;
+        // (with a layer split the slot drafters bind on the last stage, whose cache is sized from what is free there)
+        if (stages.empty())
+            for (const auto& d : slot_mtp)
+                mtp_bind += (int64_t) d->bind_bytes(native_head.row_bytes(), n_vocab);
+#if defined(STRATA_HAVE_DFLASH2)
+        if (use_df2 && native_head.loaded()) mtp_bind += df2_head_bytes() + (48 << 20) + (o.serve ? (112 << 20) : 0);   // DFlash2's own draft head and logits (serve: and the prompt staging), bound after this
+#endif
+        return mtp_bind;
+    };
     if (o.expert_cache < 0) {
         size_t free_b = 0, total_b = 0;
         free_b = strata::core::device_free_bytes(); (void) total_b;
@@ -8905,18 +8976,7 @@ int main(int argc, char** argv) {
 #endif
         }
         const int64_t prefill_mib = owned_prefill_mib();
-        // the draft layer's head and logits are allocated when it binds, after this: 0.1.27's CJK subset made them
-        // ~110-180 MiB larger, and out of the reserve they left 16 GB cards below the stall line (#199)
-        int64_t mtp_bind = (!o.mtp.empty() && native_head.loaded())
-                               ? (int64_t) mtp.bind_bytes(native_head.row_bytes(), n_vocab)
-                               : (mtp_first && last_st->head.loaded()) ? (int64_t) mtp.bind_bytes(last_st->head.row_bytes(), n_vocab) : 0;
-        // (with a layer split the slot drafters bind on the last stage, whose cache is sized from what is free there)
-        if (stages.empty())
-            for (const auto& d : slot_mtp)
-                mtp_bind += (int64_t) d->bind_bytes(native_head.row_bytes(), n_vocab);
-#if defined(STRATA_HAVE_DFLASH2)
-        if (use_df2 && native_head.loaded()) mtp_bind += df2_head_bytes() + (48 << 20) + (o.serve ? (112 << 20) : 0);   // DFlash2's own draft head and logits (serve: and the prompt staging), bound after this
-#endif
+        const int64_t mtp_bind = draft_bind_bytes();
         const int64_t reserve = (((int64_t) o.vram_reserve_mib + prefill_mib) << 20) + mtp_bind + pipe_first;
         const int64_t blob = (int64_t) nibble_max_slot_bytes();   // max_blob (STRATA_EXPERT_NIBBLE: or a larger 4-bit slot)
         // #496: the least a working cache needs (the verify window cannot start without one, #174): a cache too small to lend the prompt path a
@@ -9213,8 +9273,8 @@ int main(int argc, char** argv) {
         }
 #endif
     }
-#if defined(STRATA_USE_HIP) && defined(__linux__)
-    // LEND (kfd_quiet.hpp), integrated gfx11 under Linux: the prompt path keeps its own buffers instead of lending cache slots, the
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+    // LEND (kfd_quiet.hpp), integrated gfx11 / gfx90c under Linux: the prompt path keeps its own buffers instead of lending cache slots, the
     // rule of the Strix Halo on Windows (0.2.8, above) for this class.  Every lent slot is copied back from the host arena after each
     // prompt: 1,967 slots (2.53 GiB) on p2006, +1.1-1.4 s on every short prompt with the arena unregistered (11-15).  Decided HERE,
     // after the cache was sized as with a loan, so the cache keeps the slots it gets today (--expert-cache N or the auto size); the
@@ -9240,7 +9300,7 @@ int main(int argc, char** argv) {
                                  "beside the %d-slot cache and the %d MiB reserve, %lld kept)\n",
                          nl.no_lend ? "yes" : !one_gpu ? "no, not one GPU" : !nl.fits ? "no, they do not fit" : "no",
                          (long long) own_mib, (long long) o.prefill_chunk, (long long) room_mib, o.expert_cache, o.vram_reserve_mib,
-                         (long long) strata::core::kfd_quiet::kNoLendKeepMib);
+                         (long long) nl.keep_mib);
         if (nl.no_lend) {
             o.no_prefill_borrow = true;
             pf_borrow = false;
@@ -9249,7 +9309,7 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-#if !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL) && !defined(_WIN32)
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL) && !defined(_WIN32)
     // 0.2.10.1 (round0212 item 7): the FP16 weight cache is on when the engine runs batch slots on Linux CUDA.  Bit-exact against the uncached
     // form (gemm_w16_parity, greedy identity 12/12, first-token KL 0); +3.8% (c=1) .. +6.6% (c=8) total tokens/s on l620.  It takes only VRAM beyond
     // 3 GiB kept free; STRATA_PF_W16_CACHE_MIB=0 turns it off, =N is an explicit budget.
@@ -9258,12 +9318,13 @@ int main(int argc, char** argv) {
     // #533: --vram-elastic: the cache in physical segments (the VRAM command resizes it between requests).  One GPU,
     // no helper caches, serve mode: anything else keeps the one cudaMalloc, said once.
     if (o.vram_elastic) {
-        const char* why = !o.serve ? "it works between requests of --serve"
+        const char* why = vega_guard ? "the Vega UMA cache has a hard admission ceiling"
+                        : !o.serve ? "it works between requests of --serve"
                         : multi_gpu ? "a layer split has a cache per GPU"
                         : std::any_of(o.expert_cache_remote.begin(), o.expert_cache_remote.end(),
                                       [](int n) { return n > 0; }) ? "the helper caches on other GPUs"
                         : o.vram_segment_mib < 64 ? "--vram-segment-mib is below 64" : nullptr;
-#if defined(STRATA_USE_HIP)
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
         if (why == nullptr) why = "it is NVIDIA-only for now";
 #endif
         if (why != nullptr) {
@@ -9273,6 +9334,16 @@ int main(int argc, char** argv) {
             xcache.set_segment_bytes(o.vram_segment_mib << 20);
         }
     }
+    // Reprice after any change to the loan policy. A failed loan must not turn into
+    // an unbudgeted owned allocation, even if the cache was explicitly requested.
+    auto vega_prompt_check = [&](bool borrowed) {
+        if (!vega_guard) return true;
+        const uint64_t own = borrowed || o.prefill_chunk <= 0 ? 0 :
+            strata::prefill::Prefill::bytes_needed_owned(g, ss, o.prefill_chunk, srcp != nullptr);
+        return vega_check("prefill init", own + va::late / 2);
+    };
+    const uint64_t vega_pending = vega_guard ? va::late + pipe_first + draft_bind_bytes() +
+        (pf_borrow || o.prefill_chunk <= 0 ? 0 : strata::prefill::Prefill::bytes_needed_owned(g, ss, o.prefill_chunk, srcp != nullptr)) : 0;
     // STRATA_MMQ_DIRECT: the guard after each sized slot (kept across the retry loop's close/open)
     xcache.set_slot_guard(slot_guard);
     if (slot_guard > 0 && o.expert_cache > 0) {
@@ -9330,6 +9401,19 @@ int main(int argc, char** argv) {
         int failed = 0;
         int zero_reads = 0;
         for (int attempt = 0;; ++attempt) {
+            if (vega_guard) {
+                uint64_t cap = 0;
+                if (!vega_check("cache open", vega_pending, &cap)) return 1;
+                if ((uint64_t) cache_bytes() > cap) {
+                    const int before = o.expert_cache;
+                    if (!shrink_to((int64_t) cap) || (uint64_t) cache_bytes() > cap) {
+                        std::fprintf(stderr, "strata: Vega UMA: no complete cache slot or layer quota fits\n");
+                        return 1;
+                    }
+                    std::fprintf(stderr, "strata: Vega UMA: capped %s cache from %d to %d slots (%lld MiB)\n",
+                                 auto_cache ? "auto" : "explicit", before, o.expert_cache, (long long) (cache_bytes() >> 20));
+                }
+            }
             bool ok = false;
             if (fake_fails > 0) {
                 --fake_fails;
@@ -9364,6 +9448,18 @@ int main(int argc, char** argv) {
                                      "Performance > Advanced > Virtual memory), or lower --expert-cache\n");
 #endif
                 return 1;
+            }
+            if (vega_guard) {
+                // Do not submit even the first touch below the floor. Unlike the legacy
+                // retry path, never carry on after a failed touch or a low final reading.
+                if (!vega_check("cache first touch", vega_pending)) return 1;
+                if (cudaMemset(xcache.device_slot(0), 0, (size_t) xcache.bytes()) != cudaSuccess ||
+                    cudaDeviceSynchronize() != cudaSuccess) {
+                    std::fprintf(stderr, "strata: Vega UMA: expert cache first touch failed\n");
+                    return 1;
+                }
+                if (!vega_check("cache residency", vega_pending)) return 1;
+                break;
             }
             if (!auto_cache || attempt - failed >= 6) break;
             cudaMemset(xcache.device_slot(0), 0, (size_t) xcache.bytes());
@@ -9419,8 +9515,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "                 PROFILE, ranked by routing frequency, no eviction.\n");
         }
     }
-#if defined(STRATA_USE_HIP) && defined(__linux__)
-    // integrated gfx11 (kfd_quiet.hpp, LOAD): the expert cache's GPU memory was just allocated (7.7 GiB on a 780M) and the kernel moves
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+    // integrated gfx11 / gfx90c (kfd_quiet.hpp, LOAD): the expert cache's GPU memory was just allocated (7.7 GiB on a 780M) and the kernel moves
     // pages after such a step; the profile fill, the graph capture and the first GPU work wait until the process's KFD eviction
     // counter has been quiet for 2 s (at most 10 s; nothing where the counter cannot be read; STRATA_NO_KFD_SETTLE=1 also turns it off)
     if (strata::core::kfd_quiet::load_moves().settle_after_cache) strata::core::kfd_settle::settle_before_ready();
@@ -9463,6 +9559,7 @@ int main(int argc, char** argv) {
             }
         }
         for (int64_t i = 0; i < want; ++i) {
+            if (vega_guard && i % 128 == 0 && !vega_check("profile fill", vega_pending)) return 1;
             if (!per_layer && srcp == &src && src.unbuffered() && i % 64 == 0) {
                 if (ahead.valid()) ahead.get();
                 else read_batch(i);
@@ -9519,6 +9616,7 @@ int main(int argc, char** argv) {
                                  "slot hashes recorded); layer %d expert %d read back\n", (long long) nib_x.n, ls.size(),
                          nib_x.seconds, (int) profile[c].first, (int) profile[c].second);
         }
+        if (!vega_check("after profile fill", vega_pending)) return 1;
         mem_mark("the profile fill");
         std::fprintf(stderr, "strata generate: pre-filled %lld of %lld slots from the profile in %.1f s (%.0f MB/s); "
                              "slot 0 verified\n",
@@ -11193,6 +11291,19 @@ int main(int argc, char** argv) {
         const int64_t need = strata::core::qsa_kv_elastic_need(target);
         if (need == 0) { kvg.cells = strata::core::qsa_kv_elastic_cells(); return true; }
         quiesce();
+        // Check before evicting any expert. Only whole, mapped chunks inside the
+        // lendable range can be reused; the rest would be fresh GTT allocations.
+        if (vega_guard) {
+            const uint64_t gran = strata::core::vmm_granularity();
+            uint64_t reusable = kvg.spare.size();
+            if (kvg.from_cache && kvg.floor < kvg.top) {
+                const auto& range = *xcache.vmm_range();
+                const int64_t first = (int64_t) ((xcache.slot_offset(kvg.floor) + gran - 1) / gran);
+                const int64_t end = (int64_t) (xcache.slot_offset(kvg.top) / gran);
+                for (int64_t c = first; c < end; ++c) reusable += range.mapped(c);
+            }
+            if (!vega_check("K/V growth", va::fresh_bytes(need, reusable, gran))) return false;
+        }
         int64_t gave = 0, moved = 0;
         // the expert cache gives the K/V slots only when kvg_start found it able to (kvg.from_cache); otherwise the
         // K/V grows from new VRAM alone (grow_take below), as it does when the cache is at its floor
@@ -12576,6 +12687,10 @@ int main(int argc, char** argv) {
             if (room_here) room_path = &sp;
             sp.set_ring_room(room_here ? mtp_room_slots : 0);
             sp.set_ring_room_base(room_here ? mtp.experts_base() : nullptr, room_here ? mtp.experts_bytes() : 0);
+            if (!vega_prompt_check(borrow != nullptr)) {
+                err = "Vega UMA: insufficient headroom for prefill initialization";
+                return 1;
+            }
             if (!sp.init(wt, g, ss, prefill_src, &xcache, host_res.data(), o.prefill_chunk, main_cs, err, borrow, borrow_bytes,
                          o.prefill_head_alias))
                 return err.find("do not fit") != std::string::npos ? 2 : 1;
@@ -12706,6 +12821,7 @@ int main(int argc, char** argv) {
                 }
             }
         };
+        if (!vega_check("verifier setup", va::late / 4)) return 1;
         arm_prompt_helpers();
         mem_mark("the head and the prompt path");
         // #340: STRATA_SPLIT_SMALL_OWN=S (tokens): on a layer split, every stage that borrows keeps the slots for an
@@ -15434,6 +15550,7 @@ int main(int argc, char** argv) {
             std::deque<std::string> lines;
             bool eof = false;
         };
+        if (!vega_check("serve startup", 0)) return 1;
         const auto in_shared = std::make_shared<StdinShared>();
         std::atomic<bool>& stop_req = in_shared->stop_req;
         std::mutex& in_mu = in_shared->mu;
@@ -15491,7 +15608,7 @@ int main(int argc, char** argv) {
             return true;
         };
         sp.should_stop = [&] { return stop_req.load(); };
-#if defined(STRATA_USE_HIP) && defined(__linux__)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
         kfdq_exit::g_stop.store(&stop_req);   // EXIT (kfd_quiet.hpp): a signal ends the running request like STOP (nothing without the handler)
 #endif
         // A layer split: the later stages look at STOP too.  They read each chunk the first stage hands on, so a cancelled prompt
@@ -15760,8 +15877,8 @@ int main(int argc, char** argv) {
         }
         strata::core::pin_sim_report("at READY");
         strata::core::pin_reserve_release_hard();   // the load is over: nothing else needs the headroom
-#if defined(STRATA_USE_HIP) && defined(__linux__)
-        // integrated gfx11 (kfd_quiet.hpp, LOAD): one staged copy each way on the null stream (the stream of the lent refill and of
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+        // integrated gfx11 / gfx90c (kfd_quiet.hpp, LOAD): one staged copy each way on the null stream (the stream of the lent refill and of
         // the cache's blocking fills), from and into pageable memory, so that the runtime makes its staging buffer and copy path now,
         // before the settle below, and not inside the first request (p2006: +10-15 MiB of GTT in 3-5 steps there, every mode).  The
         // device buffer is kept for the run (a free later would be one more driver event); nothing reads it.  Failures are ignored.
@@ -15823,6 +15940,12 @@ int main(int argc, char** argv) {
             }
         }
         g_gpu_pause_idle.idle(gpu_pause_now());   // AMD on Linux: the gap before the first request starts here (the start-up's own pauses are not a "between")
+        if (!vega_check("READY after warm-up", 0)) {
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+            kfdq_exit::g_stop.store(nullptr);
+#endif
+            return 1;
+        }
         std::printf("READY %lld stop hold holdb\n", (long long) o.max_context);   // "stop": this engine honours STOP; "hold": GEN hold=N:ID; "holdb": the --batch slots end at the hold too (BDONE hold)
         std::fflush(stdout);
         std::string line;
@@ -18090,6 +18213,11 @@ int main(int argc, char** argv) {
             }
             const bool geni = line.rfind("GENI ", 0) == 0;
             if (geni || line.rfind("GEN ", 0) == 0) {
+                if (!vega_check("generation request", 0)) {
+                    std::printf("ERR Vega UMA: cannot verify sufficient desktop memory headroom\n");
+                    std::fflush(stdout);
+                    continue;
+                }
                 refresh_file_tier();
                 if (dc_learning || dc_calib) {   // the request's arrival, before its prompt is read: a pause since the last one ended starts a new busy run
                     const Clock::time_point dc_now = Clock::now();
@@ -18413,6 +18541,11 @@ int main(int argc, char** argv) {
             Clock::time_point read_t0 = r0;   // where the prompt pass itself starts (after a park and a restore): the SSD tier's cost rule
             tr("r0");
             strata::core::conversation_checkpoint_join(nullptr);   // STRATA_CKPT_ASYNC: the last save's copy has landed
+            const bool sample_io = std::getenv("STRATA_BENCH_IO") != nullptr;
+            const auto io_start = sample_io ? strata::platform::proc_io_sample() : strata::platform::ProcIo{};
+            const double issue0 = sp.chain_experts_host_ms();
+            strata::kernels::HeadAudit audit0{}, audit1{};
+            const bool auditing = !multi_gpu && o.batch <= 1 && strata::kernels::audit_read(audit0);
             const int64_t streamed0 = sp.chain_experts_streamed();   // the DONE line's experts_streamed= is the difference
             // ---- where this request starts reading: the live session, or a checkpoint, whose tokens AND pictures are
             // exactly the start of this prompt - at most n - 1 of them, the last token is always the first window
@@ -18440,8 +18573,11 @@ int main(int argc, char** argv) {
             bool mtp_room_open = mtp_room_slots > 0 && room_path != nullptr && !mtp.experts_resident();
             auto head_restore = [&]() -> int {
                 if (!o.prefill_head_alias || native_head.loaded()) return 0;
-                sp.reset();
+                const auto teardown = Clock::now();
+                if (!sp.reset_for_alias(err)) { std::printf("ERR %s\n", err.c_str()); return 1; }
                 const auto head_t0 = Clock::now();
+                std::fprintf(stderr, "strata serve: --prefill-head-alias: prompt teardown in %.1f ms\n",
+                             std::chrono::duration<double, std::milli>(head_t0 - teardown).count());
                 // STRATA_HEAD_ALIAS_TEST_MOVE=1 (tests only): a spacer as large as the head is held while it loads, so it lands at
                 // another address than last time (#5188's case on a large card)
                 void* move_spacer = nullptr;
@@ -18450,7 +18586,7 @@ int main(int argc, char** argv) {
                     (void) cudaGetLastError();
                     move_spacer = nullptr;
                 }
-                const bool head_ok = native_head.load(o.native_head_shards, g.n_embd, n_vocab, err);
+                const bool head_ok = native_head.load(o.native_head_shards, g.n_embd, n_vocab, err, alias_map);
                 if (move_spacer != nullptr) (void) cudaFree(move_spacer);
                 if (!head_ok) {
                     std::printf("ERR restoring the native output head failed: %s\n", err.c_str());
@@ -18498,7 +18634,7 @@ int main(int argc, char** argv) {
             if (o.prefill_head_alias && native_head.loaded()) {
                 const auto head_t0 = Clock::now();
                 native_head.unload();
-                sp.reset();
+                if (!sp.reset_for_alias(err)) { std::printf("ERR %s\n", err.c_str()); return 1; }
                 if (init_prompt_paths() != 0) {
                     std::printf("ERR rebuilding the head-alias prompt path failed: %s\n", err.c_str());
                     return 1;
@@ -22307,8 +22443,19 @@ int main(int argc, char** argv) {
                 const bool initial_round = first_window;   // a single-row window: no proposal to learn from
                 first_window = false;
                 bool eos = false;
+                char tbuf[256];
+                size_t tlen = 0;
                 for (int i = merged ? a : 0; i <= a && produced_n < cap_now() && !eos; ++i) {   // (merged: row T-1 only)
-                    std::printf("T %d\n", (int) outv[(size_t) i]);
+                    if (req_logprobs >= 0) {
+                        std::printf("T %d\n", (int) outv[(size_t) i]);
+                    } else {
+                        const int wn = std::snprintf(tbuf + tlen, sizeof(tbuf) - tlen, "T %d\n", (int) outv[(size_t) i]);
+                        if (wn > 0 && tlen + (size_t) wn < sizeof(tbuf)) tlen += (size_t) wn;
+                        else {
+                            if (tlen > 0) { (void) std::fwrite(tbuf, 1, tlen, stdout); tlen = 0; }
+                            std::printf("T %d\n", (int) outv[(size_t) i]);
+                        }
+                    }
                     if (hold_on && (int64_t) outv[(size_t) i] == req_hold_id) hold_on = false;
                     if (dump_on) dump_ids.push_back(outv[(size_t) i]);
                     if (req_logprobs >= 0) emit_lp_line(ver, i, outv[(size_t) i], req_logprobs, req_allowed);
@@ -22318,6 +22465,7 @@ int main(int argc, char** argv) {
                     if (o.lookup_chain > 0) extra_sources_append(&outv[(size_t) i], 1);
                     eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) outv[(size_t) i]) != o.eos_ids.end();
                 }
+                if (tlen > 0) (void) std::fwrite(tbuf, 1, tlen, stdout);
                 std::fflush(stdout);
                 ++rounds;
                 if (drive.d.fs) drive.d.fs->completed.fetch_add(1, std::memory_order_release);
@@ -22770,16 +22918,24 @@ int main(int argc, char** argv) {
             if (fol != nullptr && fol_rows > 0)
                 std::fprintf(stderr, "strata follow: %lld rows on the forced text, %lld of their picks were the forced token (%.2f%%)\n",
                              (long long) fol_rows, (long long) fol_same, 100.0 * (double) fol_same / (double) fol_rows);
+            const bool audited = auditing && strata::kernels::audit_read(audit1);
+            const auto io_end = sample_io ? strata::platform::proc_io_sample() : strata::platform::ProcIo{};
             if (yielded_at >= 0) std::printf("YIELDED %d %lld\n", yielded_slot, (long long) yielded_at);
             std::printf("DONE %lld %lld %.1f %.1f %s %lld %lld %lld %lld %lld %lld %lld %.1f %lld %lld%s chunk=%lld "
-                        "experts_streamed=%lld\n",
+                        "experts_streamed=%lld experts_host_us=%lld target_rows=%lld draft_rows=%lld bad_logits=%lld storage_read_bytes=%lld\n",
                         (long long) produced_n,
                         (long long) n, prompt_ms, decode_ms, finish, (long long) draft_accepted, (long long) draft_offered,
                         (long long) resume, (long long) req_hits, (long long) req_look,
                         (long long) (src.ram_reads() - ram0), (long long) (src.file_reads() - files0),
                         (double) (src.file_read_bytes() - file_bytes0) / 1e6, (long long) read_n,
                         (long long) req_offload, chain_txt, (long long) req_chunk,
-                        (long long) (sp.chain_experts_streamed() - streamed0));
+                        (long long) (sp.chain_experts_streamed() - streamed0),
+                        (long long) (1000.0 * (sp.chain_experts_host_ms() - issue0) + 0.5),
+                        audited ? (long long) (audit1.target - audit0.target) : -1LL,
+                        audited ? (long long) (audit1.draft - audit0.draft) : -1LL,
+                        audited ? (long long) (audit1.bad - audit0.bad) : -1LL,
+                        io_start.valid && io_end.valid && io_end.read_bytes >= io_start.read_bytes ?
+                            (long long) (io_end.read_bytes - io_start.read_bytes) : -1LL);
             std::fflush(stdout);
             if (admit_slot >= 0) {   // --batch: BADM <slot> <1 = continues in the batch windows | 0 = done>
                 bool cont = !cancelled && produced_n == 1 && admit_max_new > 1 && std::strcmp(finish, "length") == 0 &&
@@ -23139,7 +23295,7 @@ int main(int argc, char** argv) {
             }
         }
         save_profile("exit");   // #477: QUIT, or the server closed stdin
-#if defined(STRATA_USE_HIP) && defined(__linux__)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
         kfdq_exit::g_stop.store(nullptr);   // the flag goes with this scope
 #endif
 #if defined(STRATA_GPU_METAL)
@@ -23298,6 +23454,7 @@ int main(int argc, char** argv) {
         if (borrow == nullptr)
             std::fprintf(stderr, "strata generate: prompt path allocates its own buffers (no cache slots to borrow)\n");
         if (!multi_gpu && !o.no_pool) prefill.set_cpu_pool(&pool);
+        if (!vega_prompt_check(borrow != nullptr)) return 1;
         if (!prefill.init(wt, g, ss, srcp, o.expert_cache > 0 ? &xcache : nullptr,
                           host_res.empty() ? nullptr : host_res.data(), o.prefill_chunk, main_cs, err, borrow,
                           borrow_bytes)) {
@@ -24716,7 +24873,7 @@ int main(int argc, char** argv) {
     return 0;
 }
 
-#if defined(STRATA_USE_HIP) && defined(_WIN32)
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(_WIN32)
 // #3431: no stack, heap block or mapping the engine uses may lie under the GPU alias of a pinned expert-arena range (see
 // claim_alias in src/core/pinned.cu: such a range and the ones after it are left unpinned, which is right but slower).  The
 // aliases sit low in the address space (seen between 8 and 300 GiB), where Windows also places stacks and heaps, and in about one

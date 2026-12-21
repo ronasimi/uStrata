@@ -20,6 +20,15 @@
 
 namespace strata::kernels {
 
+// Opt-in single-device diagnostics: graph-replayed raw target and draft heads.
+struct HeadAudit { unsigned long long target = 0, draft = 0, bad = 0; };
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+void audit_head(const float* logits, int rows, int vocab, bool draft, void* stream);
+bool audit_read(HeadAudit& counts);
+#else
+inline bool audit_read(HeadAudit&) { return false; }
+#endif
+
 /// The most rows one verify / batch window holds (8; 16 in the CUDA / HIP builds, window_limits.hpp).  A window of up to
 /// kVerifyNarrowT rows runs the kernels it always ran.
 inline constexpr int kVerifyMaxT = kWindowMaxT;

@@ -67,9 +67,16 @@ __device__ __forceinline__ float wsum(float v) {
 }
 
 __device__ __forceinline__ float max8(float v) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1200__) || defined(__gfx1201__)
     v = fmaxf(v, STRATA_GR_DPP(v, 0x161));
     v = fmaxf(v, STRATA_GR_DPP(v, 0x162));
     v = fmaxf(v, STRATA_GR_DPP(v, 0x164));
+#else
+    v = fmaxf(v, STRATA_GR_DPP(v, 0xB1));
+    v = fmaxf(v, STRATA_GR_DPP(v, 0x4E));
+    v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, 4));
+#endif
     return v;
 }
 

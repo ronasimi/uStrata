@@ -234,6 +234,9 @@ def check_split(files) -> None:
         raise ValueError(f"{files[0].path.name} has no general.architecture; the first shard of a split model "
                          "carries the metadata")
     total = meta0.get("split.tensors.count")
+    if n == 2 and len(files[1].tensors) == 1 and files[1].tensors[0].name == "per_layer_token_embd.weight":
+        # Unsloth standalone engram/PLE table shard (matches ngram.cpp ple_gguf_table_only)
+        return
     for i, g in enumerate(files):
         md = g.metadata
         if md.get("split.count") != n or md.get("split.no") != i or \

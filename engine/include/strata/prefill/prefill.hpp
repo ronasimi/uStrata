@@ -74,6 +74,8 @@ public:
     /// run again - with a smaller chunk when the first one did not fit.  The stage range (`set_stage`) and the
     /// callbacks stay.  The device `init` ran on must be current.
     void reset();
+    /// Single-device head alias only: same model, blob stride and device on re-init.
+    bool reset_for_alias(std::string& err);
 
     /// `host_res`: the static residency table (n_layers x n_expert, slot or -1) or null; `cache` its slots.
     /// `borrow`/`borrow_bytes`: device memory to carve every buffer from (the top slots of the expert cache,
@@ -142,6 +144,7 @@ public:
     static void log_plan(int64_t n, int64_t chunk, int stages);
     /// The expert blobs this stage and the later ones copied host -> device so far (PrefillStats::experts_streamed).
     int64_t chain_experts_streamed() const;
+    double chain_experts_host_ms() const;
     /// #340: the streamed ring's slot count for chunks that stream every expert, instead of the pinned-share rule
     /// (0 = that rule). Set before any `bytes_needed`/`init` (both count the ring); STRATA_PREFILL_RING still wins.
     static void set_ring_override(int slots);
@@ -402,6 +405,9 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     PrefillStats stats_;
+    // Request telemetry spans head-alias resets, unlike per-layout stats().
+    int64_t retired_streamed_ = 0;
+    double retired_host_ms_ = 0;
 };
 
 }  // namespace strata::prefill

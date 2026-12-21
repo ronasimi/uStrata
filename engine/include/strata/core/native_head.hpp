@@ -2,8 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+namespace strata { class GgufModel; }
 
 namespace strata::kernels {
 struct BitplaneHeadHandle;
@@ -18,12 +21,15 @@ namespace strata::core {
 /// tensor is read from the shard that holds it.
 class NativeHead {
 public:
-    NativeHead() = default;
+    NativeHead();
     ~NativeHead();
     NativeHead(const NativeHead&) = delete;
     NativeHead& operator=(const NativeHead&) = delete;
 
-    bool load(const std::vector<std::string>& shards, int64_t n_in, int64_t n_out, std::string& err);
+    // With alias_map, keep a read-only source view across unload() for this immutable model.
+    // Device weights and scratch are still released in full on every unload().
+    bool load(const std::vector<std::string>& shards, int64_t n_in, int64_t n_out, std::string& err,
+              bool alias_map = false);
     void unload();
     /// Moves the loaded weights from VRAM to mapped pinned host memory (a card too short for it: every logits row then reads them over PCIe).  False: not loaded, already
     /// on the host, or a repacked layout that stays in VRAM.
@@ -44,6 +50,7 @@ public:
     strata::kernels::BitplaneHeadHandle* bitplane() const { return bitplane_; }
 
 private:
+    std::unique_ptr<strata::GgufModel> alias_source_;
     void* weights_ = nullptr;
     void* host_ = nullptr;   // the pinned host buffer weights_ aliases when the head did not fit in VRAM
     void* scratch_ = nullptr;

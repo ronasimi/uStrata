@@ -46,10 +46,18 @@ constexpr int BB_Q6K = 210;
 
 __device__ __forceinline__ float wsum32(float v) {
 #define STRATA_DPP6(val, c) __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(val), c, 0xf, 0xf, false))
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1200__) || defined(__gfx1201__)
     v += STRATA_DPP6(v, 0x161);
     v += STRATA_DPP6(v, 0x162);
     v += STRATA_DPP6(v, 0x164);
     v += STRATA_DPP6(v, 0x168);
+#else
+    v += STRATA_DPP6(v, 0xB1);
+    v += STRATA_DPP6(v, 0x4E);
+    v += STRATA_DPP6(v, 0x141);
+    v += STRATA_DPP6(v, 0x140);
+#endif
     v += __int_as_float(__builtin_amdgcn_permlanex16(0, __float_as_int(v), 0x76543210, 0xfedcba98, false, false));
 #undef STRATA_DPP6
     return v;
@@ -351,7 +359,8 @@ bool arch_is_rdna3_or_4() {
     if (ok[dev] == 0) {
         cudaDeviceProp p{};
         ok[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
-                   (gfx_arch_is_gfx11_wmma(p.gcnArchName) || gfx_arch_is_gfx12(p.gcnArchName))) ? 2 : 1;
+                   (gfx_arch_is_gfx11_wmma(p.gcnArchName) || gfx_arch_is_gfx12(p.gcnArchName) ||
+                    gfx_arch_is(p.gcnArchName, "gfx1034"))) ? 2 : 1;
     }
     return ok[dev] == 2;
 }

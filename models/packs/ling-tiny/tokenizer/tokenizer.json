@@ -1,0 +1,13 @@
+{
+ "model": "gpt2",
+ "pre": "bailingmoe2",
+ "vocab_size": 157184,
+ "n_merges": 156635,
+ "special_ids": {
+  "tokenizer.ggml.bos_token_id": 156891,
+  "tokenizer.ggml.eos_token_id": 156895,
+  "tokenizer.ggml.padding_token_id": 156892
+ },
+ "add_bos_token": false,
+ "ignore_merges": false
+}

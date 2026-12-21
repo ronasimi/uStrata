@@ -18,22 +18,32 @@ PY="$TERM_DIR/.venv/bin/python"
 # name | config | one-line use
 MODELS=(
   "qwen4|strata-qwen4.json|Qwen4 35B-A3B, thinking, 32k, MTP drafter - best coder, ~40 tok/s"
+  "qwen4-gfx90c|strata-qwen4-gfx90c.json|Qwen4 35B-A3B, gfx90c Vega iGPU UMA, 64k, Q4 KV, MTP3"
   "qwen4-nothink|strata-qwen4-nothink.json|Qwen4 35B-A3B, no thinking, 32k, MTP drafter - fast edit loops"
   "qwen4-64k|strata-qwen4-64k.json|Qwen4 35B-A3B, thinking, 64k, no drafter - big contexts, ~24 tok/s"
   "mellum-instruct|strata-mellum-instruct.json|Mellum 2.1 Instruct, 64k - quick answers, ~53 tok/s"
+  "mellum-instruct-gfx90c|strata-mellum-instruct-gfx90c.json|Mellum 2.1 Instruct, gfx90c Vega iGPU UMA, 64k, Q8 KV, MTP"
   "mellum-think|strata-mellum-think.json|Mellum 2.1 Thinking, 64k - ~55-69 tok/s"
+  "mellum-think-gfx90c|strata-mellum-think-gfx90c.json|Mellum 2.1 Thinking, gfx90c Vega iGPU UMA, 64k, Q8 KV, MTP"
   "minicpm5|strata-minicpm5.json|MiniCPM5 15B-A2.5B, thinking, 64k - ~39 tok/s"
+  "minicpm5-gfx90c|strata-minicpm5-gfx90c.json|MiniCPM5 15B-A2.5B, gfx90c Vega iGPU UMA, 64k, Q8 KV"
+  "ling-tiny-gfx90c|strata-ling-tiny-gfx90c.json|Ling-3.0-tiny Q4_K_M, gfx90c Vega iGPU UMA, 100% GPU, 3x64k"
   "minicpm5-nothink|strata-minicpm5-nothink.json|MiniCPM5 15B-A2.5B, no thinking, 64k"
 )
 # short names people type
 alias_of() {
   case "$1" in
     qwen|q4|qwen4-think) echo qwen4 ;;
+    qwen4-vega|q4-gfx90c|gfx90c|vega) echo qwen4-gfx90c ;;
     qwen-nothink|q4-nothink|qwen4-instruct) echo qwen4-nothink ;;
     qwen-64k|q4-64k) echo qwen4-64k ;;
     mellum|mellum-thinking) echo mellum-think ;;
+    mellum-gfx90c|mellum-vega) echo mellum-think-gfx90c ;;
     instruct|mellum-inst) echo mellum-instruct ;;
+    instruct-gfx90c|mellum-inst-gfx90c) echo mellum-instruct-gfx90c ;;
     minicpm|mc5|minicpm5-think) echo minicpm5 ;;
+    minicpm-gfx90c|minicpm5-vega|mc5-gfx90c) echo minicpm5-gfx90c ;;
+    ling|ling-tiny|ling-gfx90c) echo ling-tiny-gfx90c ;;
     minicpm-nothink|mc5-nothink) echo minicpm5-nothink ;;
     *) echo "$1" ;;
   esac

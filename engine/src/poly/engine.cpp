@@ -11,6 +11,8 @@
 #include "flint.hpp"
 #include "inkling2.hpp" // its kernels: inkling2.cu, and metal/src/poly/inkling.cpp on Metal
 #if !defined(STRATA_GPU_METAL)
+#include "arch_registry.hpp"
+#include "bailingmoe3.hpp"
 #include "mellum.hpp"   // CUDA and HIP: it shares Laguna's YaRN turn
 #include "laguna.hpp"   // CUDA and HIP: its YaRN turn and softplus gate have no Metal kernels yet
 #include "expert_card.hpp"
@@ -413,7 +415,7 @@ std::string memlock_kib() {
 #endif
 }
 
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
+#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
 // The mirror's lock line: the NVIDIA driver pins past RLIMIT_MEMLOCK (under `ulimit -l 8192` it pinned 3.3 GiB of
 // Qwen3.6's experts, driver 580 on Linux).
 std::string memlock_note() {
@@ -444,7 +446,7 @@ void host_free(void* p) {
 #endif
 
 void free_pieces(std::vector<MirrorPiece>& pieces) {
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
+#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
     for (const MirrorPiece& p : pieces) {
         if (!p.base) continue;
         if (p.registered) {
@@ -1848,65 +1850,65 @@ void Engine::load_moe(int il, bool shared) {
 }
 
 // The engine for a model file: its general.architecture says which.
+// Declarative MoE registry: add new MoE architectures by adding one PolyArchSpec row below.
 std::unique_ptr<Engine> Engine::open(const Options& o) {
     const Shards file(o.model);
     const MetaValue* arch = file.get("general.architecture");
     const std::string name = arch ? arch->s : std::string();
-    // Clover is a qwen35moe model trained to also guess a block of tokens at once (Qwen35)
-    const bool qwen35 = name == "qwen35moe" || name == "clover_moe";
-    if (o.kv_format == KvFmt::kQ8_0 && !qwen35 && name != "kolibri1" && name != "flint" && name != "lfm2moe" &&
-        name != "laguna" && name != "mellum" && name != "minicpm5_moe")
-        throw std::runtime_error("--kv q8_0 is supported for qwen35moe, kolibri1, flint, lfm2moe, laguna, mellum and minicpm5_moe models in "
-                                 "v1; this is a '" + name + "' model");
-    // q4_0 is Qwen35's (the other architectures read a q8_0 cache, not this one, and would run fp16 without a word)
-    if (o.kv_format == KvFmt::kQ4_0 && !qwen35)
-        throw std::runtime_error("--kv q4_0 is supported for qwen35moe models in v1; this is a '" + name + "' model");
-    // --kv-resident streams the attention caches from host RAM: Qwen35's (kv_stage_, the pinned rows)
-    if (o.kv_resident > 0 && !qwen35)
-        throw std::runtime_error("--kv-resident is supported for qwen35moe models in v1; this is a '" + name + "' model");
-#if defined(STRATA_GPU_METAL)
-    // their kernels (store_q4, dequant_q4_to_q8, merge_attn_piece) are CUDA and HIP only (metal/src/poly/unported.cpp)
-    if (o.kv_format == KvFmt::kQ4_0 || o.kv_resident > 0)
-        throw std::runtime_error("--kv q4_0 and --kv-resident have no Metal kernels yet");
-#endif
-    if (o.kv_format == KvFmt::kFp8 && name != "inkling2_loop")
-        throw std::runtime_error("--kv fp8 is Inkling 2's; this is a '" + name + "' model");
-    // int8 and int8k are Gemma 4's: their readers are not the arithmetic q8_0's are, so a model takes one
-    // family or the other rather than a choice between them.
-    if (name != "gemma4" && (o.kv_format == KvFmt::kInt8 || o.kv_format == KvFmt::kInt8K))
-        throw std::runtime_error("--kv int8 and --kv int8k are Gemma 4's; for a qwen35moe or kolibri1 model use "
-                                 "--kv q8_0 (this is a '" + name + "' model)");
-    // moe() weighs the picks as a softmax of their scores, which is how only this architecture's router does
-    if (o.cache_bias > 0.f && !qwen35)
-        throw std::runtime_error("--cache-bias is supported for qwen35moe models; this is a '" + name + "' model");
-    if ((!o.attn_requant.empty() || o.loop_bf16) && name != "inkling2_loop")
-        throw std::runtime_error("--attn-requant and --loop-bf16 are Inkling 2's; this is a '" + name + "' model");
-    if (o.expert_gpu >= 0 && (name != "inkling2_loop" || !o.layer_split.empty()))
-        throw std::runtime_error("--expert-gpu is Inkling 2's, on one card beside it (no --layer-split); this is a '" +
-                                 name + "' model");
-    if (!o.attn_requant.empty() && o.attn_requant != "q4_0" && o.attn_requant != "q5_0" && o.attn_requant != "iq4_nl")
-        throw std::runtime_error("--attn-requant takes q4_0, q5_0 or iq4_nl");
-    const auto make = [&]() -> std::unique_ptr<Engine> {
-        if (name == "glm5-next" || name == "glm5next") return std::make_unique<Glm5Next>();   // Unsloth: no hyphen
-        if (qwen35) return std::make_unique<Qwen35>();
-        if (name == "gemma4") return std::make_unique<Gemma4>();
-        if (name == "deepseek4") return std::make_unique<DeepSeek4>();
-        if (name == "lfm2moe") return std::make_unique<Lfm2Moe>();
-        if (name == "flint") return std::make_unique<Flint>();
-        if (name == "kolibri1") return std::make_unique<Kolibri1>();
-        if (name == "inkling2_loop") return std::make_unique<Inkling2>();
+    static constexpr uint32_t kQwen35Kv   = kArchKvQ8_0 | kArchKvQ4_0;
+    static constexpr uint32_t kQwen35Feat = kArchFeatKvResident | kArchFeatCacheBias;
+    static constexpr PolyArchSpec kSpecs[] = {
+        {"glm5-next",     kArchKvNone, kArchFeatNone, &make_poly_engine<Glm5Next>},
+        {"glm5next",      kArchKvNone, kArchFeatNone, &make_poly_engine<Glm5Next>},   // Unsloth: no hyphen
+        {"qwen35moe",     kQwen35Kv,   kQwen35Feat,   &make_poly_engine<Qwen35>},
+        {"clover_moe",    kQwen35Kv,   kQwen35Feat,   &make_poly_engine<Qwen35>},
+        {"gemma4",        kArchKvInt8, kArchFeatNone, &make_poly_engine<Gemma4>},
+        {"deepseek4",     kArchKvNone, kArchFeatNone, &make_poly_engine<DeepSeek4>},
+        {"lfm2moe",       kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Lfm2Moe>},
+        {"flint",         kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Flint>},
+        {"kolibri1",      kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Kolibri1>},
+        {"inkling2_loop", kArchKvFp8,  kArchFeatLoop | kArchFeatExpertGpu, &make_poly_engine<Inkling2>},
 #if !defined(STRATA_GPU_METAL)
-        if (name == "laguna") return std::make_unique<Laguna>();
-        if (name == "minicpm5_moe") return std::make_unique<Laguna>();   // Laguna's layer, no q/k norms, sigmoid gate
-        if (name == "mellum") return std::make_unique<Mellum>();
+        {"laguna",        kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Laguna>},
+        {"minicpm5_moe",  kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Laguna>},     // Laguna's layer, no q/k norms, sigmoid gate
+        {"mellum",        kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Mellum>},
+        {"bailingmoe3",   kArchKvNone, kArchFeatNone, &make_poly_engine<BailingMoe3>},
 #endif
+    };
+    const PolyArchSpec* spec = find_poly_arch(kSpecs, sizeof(kSpecs) / sizeof(kSpecs[0]), name);
+    if (!spec) {
         // Unsloth's own layout of the model (loop_kv_res_query and the like): no public description of it to follow
         if (name == "inkling2")
             throw std::runtime_error(o.model + " is an 'inkling2' file, the layout of Unsloth's own runtime; this engine "
                                      "runs the 'inkling2_loop' files llama.cpp runs (the repository's Mainline_Support "
                                      "folder)");
         throw std::runtime_error(o.model + " is a '" + name + "' model, which this engine does not run");
-    };
+    }
+    if (o.kv_format == KvFmt::kQ8_0 && !(spec->kv_mask & kArchKvQ8_0))
+        throw std::runtime_error("--kv q8_0 is not supported for '" + name + "' models in strata-poly");
+    if (o.kv_format == KvFmt::kQ4_0 && !(spec->kv_mask & kArchKvQ4_0))
+        throw std::runtime_error("--kv q4_0 is not supported for '" + name + "' models in strata-poly");
+    if (o.kv_resident > 0 && !(spec->feat_mask & kArchFeatKvResident))
+        throw std::runtime_error("--kv-resident is not supported for '" + name + "' models in strata-poly");
+#if defined(STRATA_GPU_METAL)
+    // their kernels (store_q4, dequant_q4_to_q8, merge_attn_piece) are CUDA and HIP only (metal/src/poly/unported.cpp)
+    if (o.kv_format == KvFmt::kQ4_0 || o.kv_resident > 0)
+        throw std::runtime_error("--kv q4_0 and --kv-resident have no Metal kernels yet");
+#endif
+    if (o.kv_format == KvFmt::kFp8 && !(spec->kv_mask & kArchKvFp8))
+        throw std::runtime_error("--kv fp8 is not supported for '" + name + "' models in strata-poly");
+    if ((o.kv_format == KvFmt::kInt8 || o.kv_format == KvFmt::kInt8K) && !(spec->kv_mask & kArchKvInt8))
+        throw std::runtime_error("--kv int8 and --kv int8k are not supported for '" + name + "' models (use --kv q8_0)");
+    if (o.cache_bias > 0.f && !(spec->feat_mask & kArchFeatCacheBias))
+        throw std::runtime_error("--cache-bias is not supported for '" + name + "' models in strata-poly");
+    if ((!o.attn_requant.empty() || o.loop_bf16) && !(spec->feat_mask & kArchFeatLoop))
+        throw std::runtime_error("--attn-requant and --loop-bf16 are not supported for '" + name + "' models in strata-poly");
+    if (o.expert_gpu >= 0 && (!(spec->feat_mask & kArchFeatExpertGpu) || !o.layer_split.empty()))
+        throw std::runtime_error("--expert-gpu requires a supported single-card model (no --layer-split); this is a '" +
+                                 name + "' model");
+    if (!o.attn_requant.empty() && o.attn_requant != "q4_0" && o.attn_requant != "q5_0" && o.attn_requant != "iq4_nl")
+        throw std::runtime_error("--attn-requant takes q4_0, q5_0 or iq4_nl");
+    const auto make = [&]() -> std::unique_ptr<Engine> { return spec->make(); };
     int cards = 1, devices = 1;
     if (!o.layer_split.empty()) ck(cudaGetDeviceCount(&devices), "cudaGetDeviceCount");
     cards = devices;
@@ -3729,7 +3731,7 @@ void Engine::alloc() {
         d_nfetch_ = (int*) dmalloc(sizeof(int), "scratch");
         d_use_ = (int32_t*) dmalloc(layers_.size() * (size_t) n_expert_ * sizeof(int32_t), "scratch");
         ck(cudaMemset(d_use_, 0, layers_.size() * (size_t) n_expert_ * sizeof(int32_t)), "expert uses");
-#if !defined(STRATA_USE_HIP)
+#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
         // the doorbell (bell_on()): every layer's experts by picks on the card, or none of them; STRATA_POLY_BELL=0: none
         const char* bell_env = std::getenv("STRATA_POLY_BELL");
         bool bell = bells() && !split_ && !(bell_env && bell_env[0] == '0');
@@ -5349,7 +5351,7 @@ bool Engine::moe_card(Layer& L, int il, int n) {
 }
 
 bool Engine::bell_on(int n) const {
-#if defined(STRATA_GPU_METAL) || defined(STRATA_USE_HIP)
+#if defined(STRATA_GPU_METAL) || (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
     (void) n;
     return false;
 #else
@@ -5362,7 +5364,7 @@ bool Engine::bell_on(int n) const {
 // the card is past the token's last launch.  Here, not on threads of its own: the token's launches are all handed
 // over by then, and this thread would wait for the card anyway.
 void Engine::bell_serve() {
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
+#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
     ck(cudaEventRecord((cudaEvent_t) ev_bell_, cs(st_)), "the doorbell");
     for (;;) {
         const uint32_t r = h_bell_->ring;
@@ -5568,7 +5570,7 @@ GatherPiece* Engine::gather_slot() {
 // with no spare left is copied into the mirror too, by lock_loop()'s thread, so it comes to stay in RAM as well.
 // Where there is no mirror, the mapping's pages are locked as before.
 void Engine::build_mirror() {
-#if defined(STRATA_GPU_METAL) || defined(STRATA_USE_HIP)
+#if defined(STRATA_GPU_METAL) || (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
     return;
 #else
     const char* asked = std::getenv("STRATA_POLY_MIRROR");
@@ -5900,7 +5902,7 @@ void Engine::lock_queue(int il, int e) {
 // request up no longer than that.  Only this thread touches lock_blocks_ until the engine joins it; it reads none
 // of what the main thread changes (the slots, mirror_of_).
 void Engine::lock_loop() {
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
+#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
     cudaSetDevice(device_);
     const size_t ne = (size_t) n_expert_;
     std::vector<std::vector<uint8_t*>> slots((size_t) n_trade_);

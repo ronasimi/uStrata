@@ -363,9 +363,14 @@ int fewrows_limit() {
 }
 int fewrows_kernel(int t) {   // 1: iq_mmvq, 2: native_mmvq, 0: neither
     switch (t) {
+#if defined(STRATA_HIP_GFX906)
+        case 2: case 6: case 8: case 10: case 11: case 12: case 13: case 14: case 20: case 23: case 39: case 42: return 2;
+        case 3: case 7: case 16: case 17: case 18: case 19: case 21: case 22: case 29: return 1;
+#else
         case 16: case 17: case 18: case 19: case 20: case 21: case 22: case 23: case 29: case 42: case 12: case 13: case 7:
         case 6: case 2: case 3: case 8: return 1;
         case 11: case 14: return 2;
+#endif
         default: return 0;
     }
 }
@@ -543,7 +548,9 @@ void Mmq::mul(const void* w, int ggml_type, int64_t w_rows, int64_t w_cols, size
 #if defined(STRATA_MMQ_OWN_HIP)
         const int fr = fewrows_limit(), frk = fewrows_kernel(ggml_type);
         const size_t fr_q8_row = (size_t) (w_cols / 32) * 36;   // block_q8_1: half2 ds + 32 int8
-        bool fr_on = fr > 0 && h16 && frk != 0 && w_cols % 32 == 0 && (frk != 2 || w_cols % 256 == 0) &&
+        bool fr_on = fr > 0 && h16 && frk != 0 && w_cols % 32 == 0 &&
+                     (frk != 2 || w_cols % 256 == 0 || ggml_type == 2 || ggml_type == 6 || ggml_type == 8 ||
+                      ggml_type == 20 || ggml_type == 39 || (ggml_type == 42 && w_cols % 64 == 0)) &&
                      (frk != 1 || w_cols % 256 == 0 || ggml_type == 6 || ggml_type == 7 || ggml_type == 2 || ggml_type == 3 ||
                       ggml_type == 8 || ggml_type == 20);
         if (fr_on) {
