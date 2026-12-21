@@ -2,6 +2,18 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.12.1] - 2026-12-21 (Vega `gfx90c` Bringup & UMA Verification)
+
+### Added
+- **Unified Vega `gfx90c` Wave64 + desktop guards into `main`:** Merged all Vega `gfx90c` Wave64 kernels, `vega_admission.hpp`, `kNoLendMinKeepMib = 1024`, `gfx900-rocblas-5.7.0.416eae89.txt` (376 rows, 364 tuned, 0 duplicates), and `terminal/strata-qwen4-gfx90c.json` into `main` alongside Round 1–6 `gfx1034` improvements.
+- **UMA / `HSA_OVERRIDE_GFX_VERSION` support in `terminal/serve/host_selfcheck.py`:** Auto-detects APU/UMA (`512 MiB` carve-out + GTT), `--mmap-experts`, `HSA_OVERRIDE_GFX_VERSION=9.0.0 -> gfx900`, and `cfg["lib_dirs"]` rocBLAS detection (9/9 unit tests passing; 0 false warnings on Vega UMA).
+- **`--config` support & 600s NIAH timeout in `terminal/eval/run_eval.py`:** Preserves UMA desktop guards during offline quality evaluation (`55% == 55%` tools, `100% == 100%` 4k–32k NIAH, `0` non-finite logits).
+- **Vega `gfx90c` experiment report (`docs/experiments/gfx90c-2026-12-21.md`):** Measured LPDDR4X roofline (`39.8` CPU / `47.4` GPU / `47.7` zero-copy mapped / `49.5 GB/s` concurrent), Zen 2 CPU pool audit, quality attribution, and 2-hour active-desktop soak (`454` requests, `+1.59%` TG drift, `4,310–4,315 MiB` flat GTT, `0` kernel faults, Hyprland 100% alive).
+
+### Changed
+- **Vega `gfx90c` default speculative depth (`terminal/strata-qwen4-gfx90c.json`):** Switched `--spec 3 -> --spec 2` with `--prefill-mode auto` (`long4k`: **`81.7 PP / 14.03 TG`**, **`+23.2%`** TG vs `v0.6` `11.39`; `mixed-20`: **`9.94 TG`**, **`+13.1%`** vs `--spec 3`).
+- **`build.sh`, `install.sh`, and `packaging/arch/PKGBUILD`:** Added automatic `gfx900`/`gfx90c` (`STRATA_HIP_GFX906=ON`) detection and fixed `ustrata-serve`'s rocBLAS duplicate-key check to key on the exact 5-field `(type, N, K, ldy, T)` tuple.
+
 ## [0.12.0] - 2026-12-20
 
 ### Added
