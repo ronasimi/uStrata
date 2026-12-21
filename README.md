@@ -121,9 +121,9 @@ xychart-beta
 
 ### Laptop Vega iGPU (`gfx90c`, Ryzen 5 PRO 4650U, 16 GB UMA)
 
-Measured on Arch Linux (`7.3.9-arch1-1`, ROCm `5.7.0.416eae89` with `HSA_OVERRIDE_GFX_VERSION=9.0.0`), running `Qwen4-35B-A3B UD-IQ2_XXS` (`--kv q4_0 --kv-grow --spec 3 --prefill 2048 --mmap-experts --ram-keep-gib 4`, desktop-safe guard `--vram-reserve-mib 2048 --expert-cache 960` → 1,125 slots / 0.96 GiB, 376-row / 238-Qwen4-row `gfx900-rocblas-5.7.0.416eae89.txt`, GCN5 Wave64 DPP `quad_perm`, `STRATA_HIP_SWIGLU_FUSED=1`):
+Measured on Arch Linux (`7.3.9-arch1-1`, ROCm `5.7.0.416eae89` with `HSA_OVERRIDE_GFX_VERSION=9.0.0`), running `Qwen4-35B-A3B UD-IQ2_XXS` (`--kv q4_0 --kv-grow --spec 2 --prefill 2048 --prefill-mode auto --mmap-experts --ram-keep-gib 4`, desktop-safe guard `--vram-reserve-mib 2048 --expert-cache 960` → 1,125 slots / 0.96 GiB, 376-row / 238-Qwen4-row `gfx900-rocblas-5.7.0.416eae89.txt`, GCN5 Wave64 DPP `quad_perm`, `STRATA_HIP_SWIGLU_FUSED=1`):
 
-| Workload (`--prompt-cache 0`) | Early HIP (`6dbe768`) | Tuned `v0.7` (Median) | Peak Run | Uplift vs. `6dbe768` | Cache Hit |
+| Workload (`--prompt-cache 0`) | Early HIP (`6dbe768`) | Current `main` (Median) | Peak Run | Uplift vs. `6dbe768` | Cache Hit |
 |---|---:|---:|---:|---:|---:|
 | **Short (`128 -> 128`, 5 runs)** | `20.7 PP / 4.9 TG` | **`27.3 PP / 7.6 TG`** (`4.79 s` TTFT, ±16–18% spread) | `28.7 PP / 9.3 TG` | **+31.9% PP / +55.9% TG** | `67.9%` |
 | **Long (`4096 -> 128`, `--spec 2`)** | `59.8 PP / 6.8 TG` | **`81.7 PP / 14.0 TG`** (`50.3 s` TTFT, ±5–9% spread) | `84.2 PP / 14.3 TG` | **+36.6% PP / +106.3% TG** | `67.5%` |

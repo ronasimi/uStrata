@@ -86,9 +86,9 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 ---
 
-### Vega iGPU (`gfx90c`, Ryzen 5 PRO 4650U, 16 GB UMA) Notes *(re-verified 2026-12-21 on `exp/vega-bringup-main`, Hyprland active, AC `performance`)*
+### Vega iGPU (`gfx90c`, Ryzen 5 PRO 4650U, 16 GB UMA) Notes *(re-verified 2026-12-21 on `main`, Hyprland active, AC `performance`)*
 - **Verified config (`terminal/strata-qwen4-gfx90c.json`):** `HSA_OVERRIDE_GFX_VERSION=9.0.0`, `--kv q4_0 --kv-grow --spec 2 --prefill 2048 --prefill-mode auto --mmap-experts --ram-keep-gib 4`, `STRATA_UMA_HEADROOM_GIB=3`, `STRATA_HIP_SWIGLU_FUSED=1`, `STRATA_TSUM=1`, `STRATA_HIP_PROMPT_F16=1`, 376-row (`364` tuned, `0` dups) `gfx900-rocblas-5.7.0.416eae89.txt`. Build with `-DCMAKE_HIP_ARCHITECTURES=gfx900 -DSTRATA_HIP_GFX906=ON -DSTRATA_ENABLE_HIP=OFF`.
-- **Desktop safety guard (Hyprland/Wayland):** Always keep `--vram-reserve-mib 2048 --expert-cache 960` (`1,125` slots / `0.96 GiB`, `3,433 MiB` free GTT, peak `~4,308 MiB` GTT) and `kNoLendMinKeepMib = 1024` (`kfd_quiet.hpp`). `serve/host_selfcheck.py` auto-detects UMA (`512 MiB` carve-out + GTT), `--mmap-experts`, `HSA_OVERRIDE_GFX_VERSION`, and `cfg["lib_dirs"]`.
+- **Desktop safety guard (Hyprland/Wayland):** Always keep `--vram-reserve-mib 2048 --expert-cache 960` (`1,125` slots / `0.96 GiB`, `3,433 MiB` free GTT, peak `~4,308 MiB` GTT) and `kNoLendMinKeepMib = 1024` (`kfd_quiet.hpp`). `serve/host_selfcheck.py` auto-detects UMA (`512 MiB` carve-out + GTT), `--mmap-experts`, `HSA_OVERRIDE_GFX_VERSION`, and `cfg["lib_dirs"]`. Verified stable across a 2-hour active-desktop soak (`454` reqs, `+1.59%` TG drift, `4,310–4,315 MiB` flat GTT, `0` kernel faults).
 - **Verified throughput (`Qwen4-35B-A3B UD-IQ2_XXS`, `--prompt-cache 0`, 60s cooldown, 22 W sustained PPT, see `docs/experiments/gfx90c-2026-12-21.md`):**
   - Short (`128->128`, 5 runs): **`27.3 PP` (±16.4%) / `7.64 TG` (±18.2%)** (`4.79 s` TTFT)
   - Long (`4096->128`, `--spec 2`): **`81.7 PP` (±5.1%) / `14.03 TG` (±8.8%)** (`+23.2%` TG vs `v0.6` `11.39`, `93.2%` MTP, `67.5%` hit)
