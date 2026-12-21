@@ -5,7 +5,7 @@ Fast, local Mixture-of-Experts (MoE) LLM serving tuned for **4 GB RDNA2 GPUs** (
 Built on [PolyStrata / Strata](docs/POLYSTRATA-README.md) with `gfx1034`-specific HIP kernels, automatic `rocBLAS` GEMM tuning, 100% pinned PCIe DMA expert streaming, on-demand multi-model switching, and zero-VRAM CPU vision.
 
 - **OpenAI & Anthropic API compatible** (`/v1/chat/completions`, `/v1/messages`, tool calls, streaming, thinking budgets, images)
-- **Up to `344 tok/s` prefill (8k LM) & `23.0 tok/s` mixed-chat decode** (`26.7–30.5 tok/s` best-case R0/R1/R2 4k) on **Qwen4-35B-A3B** (128k context, `IQ2_S`, `--kv int8`) on a **4 GB RX 6400** over PCIe 3.0 ×4
+- **Up to `344 tok/s` prefill (8k LM) & `22.8–23.0 tok/s` mixed-chat decode (`--kv int8` default / `q4_0`)** (`26.7–30.5 tok/s` best-case R0/R1/R2 4k) on **Qwen4-35B-A3B** (128k context, `IQ2_S`, `--kv int8`) on a **4 GB RX 6400** over PCIe 3.0 ×4
 - **Up to ~5.9× faster prefill and ~2.6× faster decode** than historical local `llama.cpp` baselines *(caveats below: different quant, no MTP, unspecified flags)*
 - **Linux (`/dev/kfd`) & Windows (`WDDM`) installers** with automatic `rocBLAS` tuning during install
 
@@ -144,6 +144,9 @@ terminal/.venv/bin/python terminal/eval/run_eval.py \
 ```
 
 ## Linux `/dev/kfd` Host Tuning (Dedicated Inference Box)
+
+> **Startup self-check (`serve/host_selfcheck.py`):** On Linux, `server.py` automatically checks `RLIMIT_MEMLOCK`, `ttm.pages_limit` headroom (`~1,227 MiB` free above the `~11.06 GiB` 128k `--kv int8` pinned footprint), and pre-load VRAM usage (`STRATA_STRICT_SELFCHECK=1` refuses launch if hard margins are unmet).
+
 
 To unlock 100% expert DMA pinning (9.39 GiB) and maximum throughput on a 16 GB RAM Linux host:
 
