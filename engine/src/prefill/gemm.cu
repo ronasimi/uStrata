@@ -1389,7 +1389,32 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
     return true;
 }
 #endif
-void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy) {
+bool Gemm::bf16_f16_out(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy) {
+#if defined(__HIPCC__)
+    if (!f16_io_ || T <= 0 || N <= 0 || K <= 0 || N * K > scratch_elems_) return false;
+    if (ldy <= 0) ldy = N;
+    bf16_to_f16_rows<<<1024, 256, 0, (cudaStream_t) stream_>>>(W, (__half*) scratch_, N * K);
+    f16_inplace(X, scratch_, Y, T, N, K, ldy, false);
+    return true;
+#else
+    (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy;
+    return false;
+#endif
+}
+
+bool Gemm::f16_f16_out(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy) {
+#if defined(__HIPCC__)
+    if (!f16_io_ || T <= 0 || N <= 0 || K <= 0) return false;
+    f16_inplace(X, W, Y, T, N, K, ldy > 0 ? ldy : N, false);
+    return true;
+#else
+    (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy;
+    return false;
+#endif
+}
+
+void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy,
+                       bool widen) {
 #if defined(__HIPCC__)
     const float one = 1.0f, zero = 0.0f;
     bool done = false;
@@ -1402,6 +1427,7 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
                         CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
            "cublasGemmEx f16 out");
     }
+    if (!widen) return;
     static const bool dbg_nan = std::getenv("STRATA_DBG_NAN") != nullptr;
     widen_rows_f16<<<(unsigned) T, 256, 0, (cudaStream_t) stream_>>>(Y, N, ldy, dbg_nan ? 1 : 0);
     if (dbg_nan) {   // debug only: a sync per GEMM
@@ -1414,7 +1440,7 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
         }
     }
 #else
-    (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy;
+    (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy; (void) widen;
 #endif
 }
 

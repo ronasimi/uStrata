@@ -25,6 +25,9 @@ void gr_mix_r(const float* R, const float* rs, const float* w_norm, const float*
               int64_t T, void* stream, uint16_t* mixed_h = nullptr, uint16_t* mixed16_lo = nullptr);
 /// F-2: gr_write, then gr_norm_rs of the next half (its norm weights) over the rows just written - the same bits as
 /// the two calls, without reading R back.
+/// gr_mix_r with `gated_h` as Gemm::bf16_f16_out leaves it (FP16 at the start of each FP32 row); the same bits.
+void gr_mix_r_h(const float* R, const float* rs, const float* w_norm, const float* gated_h, float* mixed, uint16_t* mixed16,
+                int64_t T, void* stream, uint16_t* mixed_h = nullptr);
 /// S23 (opt-in STRATA_HC_UPMIX=1): the up projection (lo16 x w_up^T, BF16, FP32 accumulate) with gr_mix_r as its
 /// epilogue - `gated` is never written.  gfx11 and CUDA sm_80+; false (nothing launched) elsewhere.
 bool gr_upmix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const float* rs, const float* w_norm,
@@ -94,7 +97,8 @@ void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t
 /// Expert blob (Strata pack layout, Q2_0) -> BF16 matrices: gate/up interleaved [1280, 2560], down [2560, 640].
 void blob_dequant(const uint8_t* blob, uint16_t* gu16, uint16_t* down16, void* stream);
 /// h16[n, r] = fp16(silu(gu[n, 2r]) * gu[n, 2r + 1])   (the interleaved expert gate/up)
-void swiglu_interleaved(const float* gu, uint16_t* h16, int64_t n, void* stream);
+/// `gu_f16`: the rows as Gemm::f16_f16_out leaves them (FP16 at the start of each FP32 row); the same bits.
+void swiglu_interleaved(const float* gu, uint16_t* h16, int64_t n, void* stream, bool gu_f16 = false);
 /// the Volta prompt experts: SwiGLU of gate/up rows (gate first, or interleaved) to FP16, saturated like swiglu_interleaved
 void swiglu_split_f16(const float* gu, uint16_t* h16, int64_t rows, int n_ff, bool interleaved, void* stream);
 /// h16[n, r] = fp16(silu(g[n, r]) * u[n, r])   (the shared expert, gate and up separate, width 640)
@@ -125,8 +129,9 @@ void moe_shared_init(const float* shared, const float* sg, float* acc, int64_t T
 /// Layer-major prefill: one expert group's rows added into the super-chunk's accumulator, per token in a fixed order
 /// (deterministic, no atomics): for each u < n_u, acc[u_tok[u], :] += sum_{j in [u_off[u], u_off[u+1])} u_w[j] *
 /// Dm[u_rows[j], :].  The sum runs in the group's row order, not moe_combine's k order (FP32 rounding only).
+/// `dm_f16`: Dm's rows as Gemm::f16_f16_out leaves them.
 void moe_scatter_add(const float* Dm, const int32_t* u_tok, const int32_t* u_off, const int32_t* u_rows,
-                     const float* u_w, int64_t n_u, float* acc, void* stream);
+                     const float* u_w, int64_t n_u, float* acc, void* stream, bool dm_f16 = false);
 /// --peer-device's prompt share as sums: bo[t, :] = (sum over the k with slot[t, k] < rows_local of w[t, k] *
 /// D[slot[t, k], :], in k order) + peer[t, :] + shared[t, :] * sigmoid(sg[t]).  `peer` (the peer's per-token sums)
 /// may be mapped host memory.

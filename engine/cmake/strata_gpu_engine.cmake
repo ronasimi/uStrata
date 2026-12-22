@@ -511,6 +511,8 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
 
     add_executable(tune_rocblas ../terminal/tools/hip/tune_rocblas.cpp)
     target_link_libraries(tune_rocblas PRIVATE hip::host roc::rocblas)
+    add_executable(qsa_pattn_parity EXCLUDE_FROM_ALL src/kernels/qsa_pattn_parity.cpp)
+    target_link_libraries(qsa_pattn_parity PRIVATE strata_kernels hip::host)
   endif()
 
   # the prompt path's K/V append under KV streaming, both ways (the kernel's own stores to the host copy against the

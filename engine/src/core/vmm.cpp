@@ -159,9 +159,11 @@ VmmChunk VmmRange::unmap(int64_t i) {
 #include <hip/hip_runtime.h>
 #include <hip/hip_version.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <thread>
 #endif
 
 #if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(HIP_VERSION_MAJOR) && HIP_VERSION_MAJOR >= 6
@@ -209,6 +211,15 @@ const Api& api() {
         a.ok = true;
     });
     return a;
+}
+// ROCm maps VMM chunks with amdgpu_bo_va_op, which can return before GPU page tables are written: on gfx1034 the first
+// clear of a fresh chunk hit "illegal memory access" ~1 in 30 starts.  An ordinary hipMalloc/hipFree waits for page
+// tables to commit; if no VRAM is left, pause briefly.
+void settle() {
+    void* t = nullptr;
+    if (hipMalloc(&t, (size_t) 4 << 20) == hipSuccess) { (void) hipFree(t); return; }
+    (void) hipGetLastError();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
 }
 }  // namespace
 
@@ -276,9 +287,9 @@ bool VmmRange::set_access(int64_t lo, int64_t hi) {
     d.flags = hipMemAccessFlagsProtReadWrite;
     const hipError_t e = hipMemSetAccess((void*) (uintptr_t) (base_ + (uint64_t) lo * a.gran), (size_t) ((uint64_t) (hi - lo) * a.gran),
                                          &d, 1);
-    const bool ok = e == hipSuccess;
-    if (!ok) fail("hipMemSetAccess", e);
-    return ok;
+    if (e != hipSuccess) { fail("hipMemSetAccess", e); return false; }
+    settle();
+    return true;
 }
 
 bool VmmRange::commit_run(int64_t lo, int64_t hi) {

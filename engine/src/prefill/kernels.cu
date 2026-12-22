@@ -180,6 +180,26 @@ __global__ void gr_mix_r_kernel(const float* __restrict__ R, const float* __rest
     }
     if (mixed_h) mixed_h[i] = hf(s);
 }
+// gr_mix_r_kernel with the gate still FP16 (Gemm::bf16_f16_out: row t's D halves at the start of its FP32 row): the value
+// the widened row would hold, so the same bits without writing and rereading T x D floats
+__global__ void gr_mix_r_h_kernel(const float* __restrict__ R, const float* __restrict__ rs, const float* __restrict__ w,
+                                  const float* __restrict__ g, float* __restrict__ mixed, uint16_t* __restrict__ mixed16,
+                                  int64_t T, uint16_t* __restrict__ mixed_h) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= T * N) return;
+    const int64_t t = i / N, d = i % N;
+    const __half* gh = reinterpret_cast<const __half*>(g + t * D);
+    float s = 0.0f;
+#pragma unroll
+    for (int c = 0; c < HC; ++c) {
+        const float x = R[t * D + c * N + d] * rs[t * HC + c] * w[c * N + d];
+        s = fmaf(x, sigm(__half2float(gh[c * N + d])), s);
+    }
+    s /= (float) HC;
+    mixed[i] = s;
+    if (mixed16) mixed16[i] = act16(s);
+    if (mixed_h) mixed_h[i] = hf(s);
+}
 // F-2: gr_write_kernel for one row (t, c), then gr_norm_rs_kernel's reduction over it with the next half's norm
 // weights - the same thread-to-element mapping (256 threads, stride 256) and block_sum, so rs and the BF16 image are
 // the same bits, and R is not read back
@@ -2365,6 +2385,15 @@ __global__ void swiglu_il_kernel(const float* __restrict__ gu, uint16_t* __restr
     const float g = gu[r * (2 * FFC) + 2 * k], u = gu[r * (2 * FFC) + 2 * k + 1];
     h16[i] = hf_sat(g / (1.0f + __expf(-g)) * u);
 }
+// swiglu_il_kernel on rows still FP16 (Gemm::f16_f16_out: row r's 2 FFC halves at the start of its FP32 row): the same bits
+__global__ void swiglu_il_h_kernel(const float* __restrict__ gu, uint16_t* __restrict__ h16, int64_t n) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n * FFC) return;
+    const int64_t r = i / FFC, k = i % FFC;
+    const __half* row = reinterpret_cast<const __half*>(gu + r * (2 * FFC));
+    const float g = __half2float(row[2 * k]), u = __half2float(row[2 * k + 1]);
+    h16[i] = hf_sat(g / (1.0f + __expf(-g)) * u);
+}
 // The Volta prompt experts (gemm_iq_f16_grouped): SwiGLU of the gate/up product's rows (gate 0..n_ff, up n_ff..2 n_ff,
 // or interleaved) to the FP16 input of the down product, saturated as swiglu_il_kernel
 __global__ void swiglu_split_f16_kernel(const float* __restrict__ gu, uint16_t* __restrict__ h16, int64_t rows, int n_ff,
@@ -2484,6 +2513,18 @@ __global__ void moe_scatter_add_kernel(const float* __restrict__ Dm, const int32
     if (d >= N) return;
     float s = 0.0f;
     for (int32_t j = u_off[u]; j < u_off[u + 1]; ++j) s = fmaf(u_w[j], Dm[(int64_t) u_rows[j] * N + d], s);
+    acc[(int64_t) u_tok[u] * N + d] += s;
+}
+// moe_scatter_add_kernel on Dm rows still FP16 (Gemm::f16_f16_out): the same bits
+__global__ void moe_scatter_add_h_kernel(const float* __restrict__ Dm, const int32_t* __restrict__ u_tok,
+                                         const int32_t* __restrict__ u_off, const int32_t* __restrict__ u_rows,
+                                         const float* __restrict__ u_w, float* __restrict__ acc) {
+    const int64_t u = blockIdx.x;
+    const int64_t d = (int64_t) blockIdx.y * blockDim.x + threadIdx.x;
+    if (d >= N) return;
+    float s = 0.0f;
+    for (int32_t j = u_off[u]; j < u_off[u + 1]; ++j)
+        s = fmaf(u_w[j], __half2float(reinterpret_cast<const __half*>(Dm + (int64_t) u_rows[j] * N)[d]), s);
     acc[(int64_t) u_tok[u] * N + d] += s;
 }
 
@@ -2975,6 +3016,11 @@ void gr_mix_r(const float* R, const float* rs, const float* w_norm, const float*
                                                                           mixed_h, mixed16_lo);
     check("gr_mix_r");
 }
+void gr_mix_r_h(const float* R, const float* rs, const float* w_norm, const float* gated_h, float* mixed, uint16_t* mixed16,
+                int64_t T, void* stream, uint16_t* mixed_h) {
+    gr_mix_r_h_kernel<<<blocks_for(T * N), 256, 0, (cudaStream_t) stream>>>(R, rs, w_norm, gated_h, mixed, mixed16, T, mixed_h);
+    check("gr_mix_r_h");
+}
 bool gr_upmix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const float* rs, const float* w_norm,
               float* mixed, uint16_t* mixed16, uint16_t* mixed_h, int64_t T, void* stream) {
 #if defined(__HIPCC__)
@@ -3350,9 +3396,10 @@ void fewrows_record(void* rec, const void* blob, int ne, int o0, void* stream) {
     fewrows_record_kernel<<<1, 32, 0, (cudaStream_t) stream>>>((uint8_t*) rec, (unsigned long long) (uintptr_t) blob, ne, o0);
     check("fewrows_record");
 }
-void swiglu_interleaved(const float* gu, uint16_t* h16, int64_t n, void* stream) {
+void swiglu_interleaved(const float* gu, uint16_t* h16, int64_t n, void* stream, bool gu_f16) {
     if (n <= 0) return;
-    swiglu_il_kernel<<<blocks_for(n * FFC), 256, 0, (cudaStream_t) stream>>>(gu, h16, n);
+    if (gu_f16) swiglu_il_h_kernel<<<blocks_for(n * FFC), 256, 0, (cudaStream_t) stream>>>(gu, h16, n);
+    else swiglu_il_kernel<<<blocks_for(n * FFC), 256, 0, (cudaStream_t) stream>>>(gu, h16, n);
     check("swiglu_interleaved");
 }
 void swiglu_split_f16(const float* gu, uint16_t* h16, int64_t rows, int n_ff, bool interleaved, void* stream) {
@@ -3524,10 +3571,11 @@ void moe_shared_init(const float* shared, const float* sg, float* acc, int64_t T
     check("moe_shared_init");
 }
 void moe_scatter_add(const float* Dm, const int32_t* u_tok, const int32_t* u_off, const int32_t* u_rows,
-                     const float* u_w, int64_t n_u, float* acc, void* stream) {
+                     const float* u_w, int64_t n_u, float* acc, void* stream, bool dm_f16) {
     if (n_u <= 0) return;
     const dim3 grid((unsigned) n_u, (unsigned) ((N + 255) / 256));
-    moe_scatter_add_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(Dm, u_tok, u_off, u_rows, u_w, acc);
+    if (dm_f16) moe_scatter_add_h_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(Dm, u_tok, u_off, u_rows, u_w, acc);
+    else moe_scatter_add_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(Dm, u_tok, u_off, u_rows, u_w, acc);
     check("moe_scatter_add");
 }
 void rms_rows(float* x, const float* w, int64_t rows, int64_t cols, int64_t ld, float eps, void* stream) {

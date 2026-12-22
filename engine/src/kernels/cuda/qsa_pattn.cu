@@ -13,6 +13,7 @@
 // Only the default variant of the contributor's PR (#3943) is kept: ps_score_x_kernel + ps_value_d4_kernel.
 #include "strata/kernels/qsa_pattn.hpp"
 #include "strata/kernels/kv_q8.hpp"
+#include "strata/kernels/kv_q4.hpp"
 #include "strata/core/geometry.hpp"
 
 #include <cuda_runtime.h>
@@ -21,29 +22,38 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 
-#if !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
-#define STRATA_PATTN_BUILT 1   // the CUDA build with STRATA_EXPERIMENTAL_SM60 only (not HIP, not Metal)
-#include <cuda_fp16.h>
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+#define STRATA_PATTN_BUILT 1   // HIP: gfx103x (wave32) only, tested on the device in use (pattn_device)
+#elif !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
+#define STRATA_PATTN_BUILT 1   // the CUDA build with STRATA_EXPERIMENTAL_SM60 only
 #else
 #define STRATA_PATTN_BUILT 0
+#endif
+#if STRATA_PATTN_BUILT
+#include <cuda_fp16.h>
 #endif
 
 namespace strata::kernels {
 
-// STRATA_PATTN_SM60=1 turns it on (a tester switch, read once).  In a build without the sm_6x kernels it says so and stays off.
+// STRATA_PATTN_SM60=1 / 0 turns it on / off (read once).  Unset: on in a HIP build with 8 query heads per KV head
+// (qsa_pattn_batch then still asks for a gfx103x card), off elsewhere.  A build without the kernels says so and stays off.
 int pattn_mode() {
     static const int m = [] {
         const char* v = std::getenv("STRATA_PATTN_SM60");
-        const int x = v != nullptr && *v != '\0' ? std::atoi(v) : 0;
-        if (x == 0) return 0;
+        const bool set = v != nullptr && *v != '\0';
+#if defined(__HIPCC__) && STRATA_PATTN_BUILT
+        if (!set) return strata::core::kCompiledGeometry.n_head == 8 * strata::core::kCompiledGeometry.n_head_kv ? 1 : 0;
+#endif
+        if (!set || std::atoi(v) == 0) return 0;
 #if STRATA_PATTN_BUILT
-        std::fprintf(stderr, "strata pattn: STRATA_PATTN_SM60=%d: the prompt path's QSA attention on the sm_6x score / "
-                             "value kernels (bit for bit qsa_decode_attn_batch; int8 K/V)\n", x);
+        std::fprintf(stderr, "strata pattn: STRATA_PATTN_SM60=%s: the prompt path's QSA attention on the score / value "
+                             "kernels (int8 K/V or gfx103x Q4_0)\n", v);
         return 1;
 #else
-        std::fprintf(stderr, "strata pattn: STRATA_PATTN_SM60 is set, but this build has no sm_6x kernels "
-                             "(CUDA with STRATA_EXPERIMENTAL_SM60 only); the usual attention runs\n");
+        std::fprintf(stderr, "strata pattn: STRATA_PATTN_SM60 is set, but this build has no such kernels "
+                             "(HIP, or CUDA with STRATA_EXPERIMENTAL_SM60); the usual attention runs\n");
         return 0;
 #endif
     }();
@@ -54,25 +64,34 @@ int pattn_mode() {
 namespace {
 
 constexpr int HD = 256;
-constexpr int G = 12;
-static_assert(HD == strata::core::kCompiledGeometry.head_dim &&
-              G == strata::core::kCompiledGeometry.n_head / strata::core::kCompiledGeometry.n_head_kv,
-              "qsa_pattn is compiled for core/geometry.hpp");
+constexpr int G = strata::core::kCompiledGeometry.n_head / strata::core::kCompiledGeometry.n_head_kv;   // 12 (Flash-Next) or 8
+static_assert(HD == strata::core::kCompiledGeometry.head_dim && (G == 12 || G == 8),
+              "qsa_pattn: 12 or 8 query heads per KV head");
 constexpr int CHUNK = 64;
 constexpr int THREADS = 256;
 constexpr int WARPS = THREADS / 32;
 constexpr int NSC = HD / KV_Q8_GROUP;   // scales per row (4)
 
+// lane ^ M's value; on gfx103x the row / cross-row moves (as qsa_decode_attn.cu's shfl_x<true>), not a generic shuffle
+template <int M> __device__ __forceinline__ float px_shfl(float v) {
+#if defined(__HIPCC__)
+    const int x = __float_as_int(v);
+    if constexpr (M == 16) return __int_as_float(__builtin_amdgcn_permlanex16(x, x, 0x76543210, 0xfedcba98, false, false));
+    else return __int_as_float(__builtin_amdgcn_mov_dpp(x, 0x160 | M, 0xF, 0xF, false));   // row_xmask:M
+#else
+    return __shfl_xor_sync(0xffffffffu, v, M);
+#endif
+}
 __device__ __forceinline__ float warp_sum_x(float v) {
-    v += __shfl_xor_sync(0xffffffffu, v, 16); v += __shfl_xor_sync(0xffffffffu, v, 8);
-    v += __shfl_xor_sync(0xffffffffu, v, 4); v += __shfl_xor_sync(0xffffffffu, v, 2);
-    v += __shfl_xor_sync(0xffffffffu, v, 1);
+    v += px_shfl<16>(v); v += px_shfl<8>(v);
+    v += px_shfl<4>(v); v += px_shfl<2>(v);
+    v += px_shfl<1>(v);
     return v;
 }
 __device__ __forceinline__ float warp_max_x(float v) {
-    v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, 16)); v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, 8));
-    v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, 4)); v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, 2));
-    v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, 1));
+    v = fmaxf(v, px_shfl<16>(v)); v = fmaxf(v, px_shfl<8>(v));
+    v = fmaxf(v, px_shfl<4>(v)); v = fmaxf(v, px_shfl<2>(v));
+    v = fmaxf(v, px_shfl<1>(v));
     return v;
 }
 
@@ -153,7 +172,7 @@ __device__ __forceinline__ float dot8(const float (&k8)[8], const float4& qa, co
     return k8[0] * qa.x + k8[1] * qa.y + k8[2] * qa.z + k8[3] * qa.w + k8[4] * qb.x + k8[5] * qb.y + k8[6] * qb.z +
            k8[7] * qb.w;
 }
-template <int UNR = 1>
+template <int UNR = 1, int G>
 __device__ __forceinline__ void score_chunk_x(const float4 (&qa)[G], const float4 (&qb)[G], const int8_t (*sk)[HD],
                                               const float (*sks)[NSC], const long long* srow, float (*sp)[CHUNK],
                                               int n_here, float scale, int warp, int lane) {
@@ -178,18 +197,18 @@ __device__ __forceinline__ void score_chunk_x(const float4 (&qa)[G], const float
             for (int s = 0; s < G; ++s) p2[s] = dot8(k8, qa[s], qb[s]);
             dequant8(sk[c1], sks[c1][lane >> 3], lane, k8);
 #pragma unroll
-            for (int s = 0; s < G; ++s) r[s] = dot8(k8, qa[s], qb[s]) + __shfl_xor_sync(0xffffffffu, p2[s], 16);
+            for (int s = 0; s < G; ++s) r[s] = dot8(k8, qa[s], qb[s]) + px_shfl<16>(p2[s]);
         }
         float r6[6];
 #pragma unroll
-        for (int s = 0; s < 6; ++s) r6[s] = r[s] + __shfl_xor_sync(0xffffffffu, r[s + 6], 8);
+        for (int s = 0; s < 6; ++s) r6[s] = r[s] + px_shfl<8>(r[s + 6]);
         float r3[3];
 #pragma unroll
-        for (int s = 0; s < 3; ++s) r3[s] = r6[s] + __shfl_xor_sync(0xffffffffu, r6[s + 3], 4);
-        const float x0 = (h2 ? r3[2] : r3[0]) + __shfl_xor_sync(0xffffffffu, h2 ? r3[0] : r3[2], 2);
-        const float x1 = r3[1] + __shfl_xor_sync(0xffffffffu, r3[1], 2);
-        const float o0 = x0 + __shfl_xor_sync(0xffffffffu, x0, 1);
-        const float o1 = x1 + __shfl_xor_sync(0xffffffffu, x1, 1);
+        for (int s = 0; s < 3; ++s) r3[s] = r6[s] + px_shfl<4>(r6[s + 3]);
+        const float x0 = (h2 ? r3[2] : r3[0]) + px_shfl<2>(h2 ? r3[0] : r3[2]);
+        const float x1 = r3[1] + px_shfl<2>(r3[1]);
+        const float o0 = x0 + px_shfl<1>(x0);
+        const float o1 = x1 + px_shfl<1>(x1);
         const bool vmine = h16 ? vb : va;
         if (even && vmine) {
             sp[h0][c1] = o0 * scale;
@@ -202,8 +221,90 @@ __device__ __forceinline__ void score_chunk_x(const float4 (&qa)[G], const float
     }
 }
 
+// Eight heads: the same exchange with slot i of lane L holding head i ^ (4 b3 + 2 b2 + b1), so every level halves the
+// slots (8, 4, 2, 1 shuffles, then the last pair's) and no lane selects anything; the even lanes store head P_L(0).
+// K comes straight from the pool, all of the warp's cells loaded before the first product.
+__device__ __forceinline__ int px_head8(int i, int lane) {
+    return i ^ ((((lane >> 3) & 1) << 2) | (((lane >> 2) & 1) << 1) | ((lane >> 1) & 1));
+}
+__device__ __forceinline__ float dot8c(uint2 raw, float sc, const float4& qa, const float4& qb) {
+    const int a = (int) raw.x, b = (int) raw.y;
+    const float k0 = (float) (int8_t) (a & 0xFF) * sc, k1 = (float) (int8_t) ((a >> 8) & 0xFF) * sc;
+    const float k2 = (float) (int8_t) ((a >> 16) & 0xFF) * sc, k3 = (float) (a >> 24) * sc;
+    const float k4 = (float) (int8_t) (b & 0xFF) * sc, k5 = (float) (int8_t) ((b >> 8) & 0xFF) * sc;
+    const float k6 = (float) (int8_t) ((b >> 16) & 0xFF) * sc, k7 = (float) (b >> 24) * sc;
+    return k0 * qa.x + k1 * qa.y + k2 * qa.z + k3 * qa.w + k4 * qb.x + k5 * qb.y + k6 * qb.z + k7 * qb.w;
+}
+// Each Q4_0 block stores dimensions 0..15 and 16..31 in the same bytes.
+// Expand four nibbles to signed bytes for dot8c/fold4. The high bit prevents
+// borrows across bytes. Blocks are 18 bytes, so 32-bit alignment is not assumed.
+__device__ __forceinline__ uint32_t unpack4(const uint8_t* src, int shift) {
+    uint32_t word;
+    memcpy(&word, src, sizeof(word));
+    const uint32_t nibbles = (word >> shift) & 0x0f0f0f0fu;
+    return ((nibbles | 0x80808080u) - 0x08080808u) ^ 0x80808080u;
+}
+
+__device__ __forceinline__ const block_q4_0& q4_block(const uint8_t* pool, long long row, int d) {
+    return reinterpret_cast<const block_q4_0*>(pool)[row * (HD / QK4_0) + d / QK4_0];
+}
+
+template <int GG, bool Q4>
+__device__ __forceinline__ void score_chunk_8(const float* __restrict__ qh, const QsaAttnPools& p, const long long* srow,
+                                              float (*sp)[CHUNK], int n_here, float scale, int warp, int lane) {
+    static_assert(GG == 8, "score_chunk_8");
+    float4 qa[8], qb[8];
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const float4* p4 = reinterpret_cast<const float4*>(qh + (size_t) px_head8(i, lane) * HD + lane * 8);
+        qa[i] = p4[0];
+        qb[i] = p4[1];
+    }
+    constexpr int NW = CHUNK / WARPS;
+    uint2 raw[NW];
+    float sc[NW];
+    bool ok[NW];
+#pragma unroll
+    for (int i = 0; i < NW; ++i) {
+        const int c = warp + WARPS * i;
+        const long long row = srow[c];   // -1 for an absent or masked cell
+        ok[i] = c < n_here && row >= 0;
+        const long long rr = ok[i] ? row : 0;
+        if constexpr (Q4) {
+            const auto& b = q4_block(p.k_q4, rr, lane * 8);
+            const uint8_t* src = b.qs + (lane & 1) * 8;
+            const int shift = (lane & 2) * 2;
+            raw[i] = make_uint2(unpack4(src, shift), unpack4(src + 4, shift));
+            sc[i] = __half2float(__ushort_as_half(b.d));
+        } else {
+            raw[i] = *reinterpret_cast<const uint2*>(p.k_q + rr * HD + lane * 8);
+            sc[i] = __half2float(__ushort_as_half(p.k_scale[rr * NSC + (lane >> 3)]));
+        }
+    }
+    const bool h16 = (lane & 16) != 0;
+    const int head = px_head8(0, lane);
+#pragma unroll
+    for (int i = 0; i < NW; i += 2) {
+        const uint2 w1 = h16 ? raw[i + 1] : raw[i], w2 = h16 ? raw[i] : raw[i + 1];
+        const float s1 = h16 ? sc[i + 1] : sc[i], s2 = h16 ? sc[i] : sc[i + 1];
+        float r[8];
+#pragma unroll
+        for (int h = 0; h < 8; ++h) r[h] = dot8c(w1, s1, qa[h], qb[h]) + px_shfl<16>(dot8c(w2, s2, qa[h], qb[h]));
+#pragma unroll
+        for (int h = 0; h < 4; ++h) r[h] = r[h] + px_shfl<8>(r[h + 4]);
+#pragma unroll
+        for (int h = 0; h < 2; ++h) r[h] = r[h] + px_shfl<4>(r[h + 2]);
+        r[0] = r[0] + px_shfl<2>(r[1]);
+        const float o = r[0] + px_shfl<1>(r[0]);
+        if ((lane & 1) == 0) {
+            const int j = h16 ? i + 1 : i;
+            sp[head][warp + WARPS * j] = ok[j] ? o * scale : -FLT_MAX;
+        }
+    }
+}
+
 // ps_score_kernel with score_chunk_x (q loaded in the permuted slot order)
-template <int UNR>
+template <int UNR, bool Q4, int GG = G>
 __global__ void __launch_bounds__(THREADS, 2) ps_score_x_kernel(const float* __restrict__ q, QsaAttnPools p,
                                                                 const int32_t* __restrict__ ids,
                                                                 const int32_t* __restrict__ step, int n_kv_heads,
@@ -214,8 +315,6 @@ __global__ void __launch_bounds__(THREADS, 2) ps_score_x_kernel(const float* __r
     step += (size_t) blockIdx.z * kStepCount;
     const int chunk = blockIdx.x, kvh = blockIdx.y;
     float* const blk = blocks + (((size_t) blockIdx.z * n_kv_heads + kvh) * n_chunks + chunk) * PS_BLK;
-    __shared__ __align__(16) int8_t sk[CHUNK][HD];
-    __shared__ __align__(16) float sks[CHUNK][NSC];
     __shared__ float sp[G][CHUNK];
     __shared__ long long srow[CHUNK];
     const int n_ids = __ldg(step + kStepWidth);
@@ -231,12 +330,19 @@ __global__ void __launch_bounds__(THREADS, 2) ps_score_x_kernel(const float* __r
         srow[t] = r;
         reinterpret_cast<long long*>(blk + G * CHUNK)[t] = r;
     }
+    if constexpr (GG == 8) {
+    __syncthreads();
+    score_chunk_8<GG, Q4>(q + (size_t) (kvh * G) * HD, p, srow, sp, n_here, scale, warp, lane);
+    } else {
+    __shared__ __align__(16) int8_t sk[CHUNK][HD];
+    __shared__ __align__(16) float sks[CHUNK][NSC];
     float4 qa[G], qb[G];
     load_q_perm(q + (size_t) (kvh * G) * HD, lane, qa, qb);
     __syncthreads();
     stage_rows(p.k_q, p.k_scale, srow, n_here, t, sk, sks);
     __syncthreads();
     score_chunk_x<UNR>(qa, qb, sk, sks, srow, sp, n_here, scale, warp, lane);
+    }
     __syncthreads();
     for (int h = warp; h < G; h += WARPS) {
         const float a = sp[h][lane], b = sp[h][lane + 32];
@@ -253,6 +359,7 @@ __global__ void __launch_bounds__(THREADS, 2) ps_score_x_kernel(const float* __r
 // ps_value_d4_kernel: the value kernel with four dims a thread (64 threads, one CTA per (KV head, query)): a cell's four
 // codes are one 32-bit load (a warp reads 128 contiguous bytes), its 12 weights three broadcast float4 reads for 48
 // fmaf.  V loads run four cells ahead.  Per (dim, head) the fold and the merge are ps_value_kernel's.
+template <bool Q4>
 __global__ void __launch_bounds__(64) ps_value_d4_kernel(QsaAttnPools p, const int32_t* __restrict__ steps,
                                                          const float* __restrict__ blocks, int n_kv_heads, int n_chunks,
                                                          float* __restrict__ attn) {
@@ -318,8 +425,12 @@ __global__ void __launch_bounds__(64) ps_value_d4_kernel(QsaAttnPools p, const i
             const float v0 = (float) (int8_t) (codes & 0xFF) * sc, v1 = (float) (int8_t) ((codes >> 8) & 0xFF) * sc;
             const float v2 = (float) (int8_t) ((codes >> 16) & 0xFF) * sc, v3 = (float) (int8_t) (codes >> 24) * sc;
             const float4* w4 = reinterpret_cast<const float4*>(spt[cl]);
-            const float4 w0 = w4[0], w1 = w4[1], w2 = w4[2];
-            const float ww[G] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w, w2.x, w2.y, w2.z, w2.w};
+            float ww[G];
+#pragma unroll
+            for (int i = 0; i < G / 4; ++i) {
+                const float4 x = w4[i];
+                ww[4 * i] = x.x; ww[4 * i + 1] = x.y; ww[4 * i + 2] = x.z; ww[4 * i + 3] = x.w;
+            }
 #pragma unroll
             for (int h = 0; h < G; ++h) {
                 a[0][h] = fmaf(ww[h], v0, a[0][h]);
@@ -331,8 +442,14 @@ __global__ void __launch_bounds__(64) ps_value_d4_kernel(QsaAttnPools p, const i
         const auto vld = [&](int cl, uint32_t& codes, float& sc) {
             const long long r = srow[cl];
             const long long rr = r >= 0 ? r : 0;
-            codes = __ldg(reinterpret_cast<const uint32_t*>(p.v_q + rr * HD + d0));
-            sc = __half2float(__ushort_as_half(__ldg(p.v_scale + rr * NSC + g)));
+            if constexpr (Q4) {
+                const auto& b = q4_block(p.v_q4, rr, d0);
+                codes = unpack4(b.qs + (d0 & 15), (d0 & 16) >> 2);
+                sc = __half2float(__ushort_as_half(b.d));
+            } else {
+                codes = __ldg(reinterpret_cast<const uint32_t*>(p.v_q + rr * HD + d0));
+                sc = __half2float(__ushort_as_half(__ldg(p.v_scale + rr * NSC + g)));
+            }
         };
         if (!s_masked) {
             int cl = 0;
@@ -382,10 +499,17 @@ __global__ void __launch_bounds__(64) ps_value_d4_kernel(QsaAttnPools p, const i
     }
 }
 
-bool sm6x_device() {
+bool pattn_device() {   // sm_6x; HIP: gfx103x
     static int cc[64] = {};
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { cudaGetLastError(); return false; }
+#if defined(__HIPCC__)
+    if (cc[dev] == 0) {
+        hipDeviceProp_t prop{};
+        if (hipGetDeviceProperties(&prop, dev) != hipSuccess) { (void) hipGetLastError(); return false; }
+        cc[dev] = std::strncmp(prop.gcnArchName, "gfx103", 6) == 0 ? 6 : 1;
+    }
+#else
     if (cc[dev] == 0) {
         int major = 0;
         if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess) {
@@ -394,6 +518,7 @@ bool sm6x_device() {
         }
         cc[dev] = major;
     }
+#endif
     return cc[dev] == 6;
 }
 
@@ -402,7 +527,7 @@ bool sm6x_device() {
 bool qsa_pattn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
                      const QsaShapes& s, float* scratch, uint64_t scratch_floats, float* attn, int64_t n_q,
                      void* stream) {
-    return sm6x_device() && qsa_pattn_batch_any_arch(q, pools, ids, steps, cap, s, scratch, scratch_floats, attn, n_q, stream);
+    return pattn_device() && qsa_pattn_batch_any_arch(q, pools, ids, steps, cap, s, scratch, scratch_floats, attn, n_q, stream);
 }
 
 bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
@@ -410,9 +535,17 @@ bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const i
                               int64_t n_q, void* stream) {
     if (n_q <= 0) return true;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps ||
-        !pools.page_table || pools.k_q == nullptr || pools.v_q == nullptr || pools.k_q4 != nullptr ||
-        pools.v_q4 != nullptr || !pools.k_scale || !pools.v_scale)
+        !pools.page_table) return false;
+    const bool q4 = pools.k_q4 != nullptr;
+    if (q4) {
+#if defined(__HIPCC__)
+        if (G != 8 || !pools.v_q4) return false;
+#else
         return false;
+#endif
+    } else if (!pools.k_q || !pools.v_q || pools.v_q4 || !pools.k_scale || !pools.v_scale) {
+        return false;
+    }
     const cudaStream_t st = (cudaStream_t) stream;
     const int n_chunks = (int) ((cap + CHUNK - 1) / CHUNK);
     const float scale = 1.0f / sqrtf((float) HD);
@@ -430,10 +563,19 @@ bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const i
         const float* qb = q + (size_t) t0 * s.n_head * HD;
         const int32_t* ib = ids + (size_t) t0 * cap;
         const int32_t* sb = steps + (size_t) t0 * kStepCount;
-        ps_score_x_kernel<1><<<g1, THREADS, 0, st>>>(qb, pools, ib, sb, (int) s.n_head_kv, (int) s.page_size, scale,
-                                                     scratch, n_chunks, (int) cap);
-        ps_value_d4_kernel<<<g2, 64, 0, st>>>(pools, sb, scratch, (int) s.n_head_kv, n_chunks,
-                                              attn + (size_t) t0 * s.n_head * HD);
+        const auto launch = [&](auto mode) {
+            constexpr bool Q4 = decltype(mode)::value;
+            ps_score_x_kernel<1, Q4><<<g1, THREADS, 0, st>>>(qb, pools, ib, sb, (int) s.n_head_kv, (int) s.page_size,
+                                                            scale, scratch, n_chunks, (int) cap);
+            ps_value_d4_kernel<Q4><<<g2, 64, 0, st>>>(pools, sb, scratch, (int) s.n_head_kv, n_chunks,
+                                                       attn + (size_t) t0 * s.n_head * HD);
+        };
+#if defined(__HIPCC__)
+        if constexpr (G == 8) {
+            if (q4) { launch(std::true_type{}); continue; }
+        }
+#endif
+        launch(std::false_type{});
     }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {

@@ -654,26 +654,38 @@ int64_t pool_slots_mapped(const ElasticPool& p) {
 bool pool_grow(ElasticPool& p, int64_t cells, const std::function<strata::core::VmmChunk()>& take) {
     const uint64_t G = strata::core::vmm_granularity();
     const int64_t slots = pool_slots(p, cells);
-    for (size_t a = 0; a < p.off.size(); ++a) {
+    // Every array is mapped before any is cleared, and the clears are waited for: on HIP (ROCm 7.2, gfx1034) a clear still
+    // running while the next array's chunks were being mapped took a GPU memory fault in about 1 start in 8, which then
+    // showed up as the next hipMemCreate / hipMemMap failing with "illegal memory access".
+    std::vector<int64_t> fresh;
+    bool ok = true;
+    for (size_t a = 0; a < p.off.size() && ok; ++a) {
         const int64_t c0 = (int64_t) (p.off[a] / G), c1 = c0 + pool_chunks(p, a, slots);
-        std::vector<int64_t> fresh;
+        const size_t before = fresh.size();
         for (int64_t c = c0; c < c1; ++c)
             if (!p.range.mapped(c)) fresh.push_back(c);
-        if (fresh.empty()) continue;
+        if (fresh.size() == before) continue;
         if (!p.range.map_range(c0, c1, take)) {
-            std::fprintf(stderr, "strata: the elastic K/V could not map %zu chunks (the driver has no VRAM left)\n",
-                         fresh.size());
+            std::fprintf(stderr, "strata: the elastic K/V could not map %zu chunks (no VRAM left, or the driver refused: "
+                                 "see the line above)\n", fresh.size() - before);
+            ok = false;
+        }
+    }
+    // what the chunk held before (another pool's cells, an expert) is not K/V: zeroed, as a new session is (also the
+    // chunks mapped before a failure: a later grow takes them as they are)
+    for (const int64_t c : fresh)
+        if (p.range.mapped(c) && cudaMemset(p.range.base() + (uint64_t) c * G, 0, (size_t) G) != cudaSuccess) {
+            std::fprintf(stderr, "strata: the elastic K/V could not clear a chunk: %s\n",
+                         cudaGetErrorString(cudaGetLastError()));
             return false;
         }
-        // what the chunk held before (another pool's cells, an expert) is not K/V: zeroed, as a new session is
-        for (const int64_t c : fresh)
-            if (cudaMemset(p.range.base() + (uint64_t) c * G, 0, (size_t) G) != cudaSuccess) {
-                std::fprintf(stderr, "strata: the elastic K/V could not clear a chunk: %s\n",
-                             cudaGetErrorString(cudaGetLastError()));
-                return false;
-            }
+#if defined(STRATA_USE_HIP)
+    if (!fresh.empty() && cudaDeviceSynchronize() != cudaSuccess) {
+        std::fprintf(stderr, "strata: the elastic K/V could not clear its chunks: %s\n", cudaGetErrorString(cudaGetLastError()));
+        return false;
     }
-    return true;
+#endif
+    return ok;
 }
 }  // namespace
 

@@ -1,6 +1,8 @@
 // include/strata/kernels/qsa_pattn.hpp - STRATA_PATTN_SM60: the prompt path's QSA attention on sm_6x, bit for bit
 // what prefill.cpp gets today from qsa_decode_attn_batch (attn_chunk_kernel_pre75<1, 2> + attn_merge_kernel or
 // attn_merge_v2_kernel, 32 queries a call) with int8 K/V.
+// On gfx103x with eight query heads per KV head this also supports Q4_0 K/V.
+// The caller rotates queries and unrotates the result as for the decode fallback.
 //
 // On sm_6x qsa_prompt_attn_batch returns false (no tensor cores) and the prompt reads every QSA layer's attention
 // through the decode kernels: one CTA per (64-cell chunk, KV head, query), the partials of all 33 chunks written to
@@ -16,8 +18,9 @@
 //     kernel).
 // The caller's attention scratch holds the blocks of ~100 queries; a prompt chunk runs in batches of that size.
 //
-// Off unless STRATA_PATTN_SM60=1, and compiled only in the CUDA build with STRATA_EXPERIMENTAL_SM60 (every other build
-// links stubs that answer false, so the usual attention runs).
+// CUDA: off unless STRATA_PATTN_SM60=1, and compiled only with STRATA_EXPERIMENTAL_SM60.  HIP: runs on gfx103x, on by
+// default with 8 query heads per KV head (Qwen4 on an RX 6500M: attention 1405 -> 725 ms of a 5k prompt, same bits);
+// STRATA_PATTN_SM60=0 turns it off.  Other builds link stubs that answer false, so the usual attention runs.
 #pragma once
 
 #include "strata/kernels/qsa.hpp"
@@ -27,10 +30,10 @@
 
 namespace strata::kernels {
 
-/// STRATA_PATTN_SM60: 0 off (default, and in a build without the sm_6x kernels); 1 on.
+/// STRATA_PATTN_SM60: 0 off, 1 on; unset: on for HIP with 8 query heads per KV head, else off.
 int pattn_mode();
 
-/// qsa_decode_attn_batch for all `n_q` queries of a prompt chunk in one call (int8 K/V, sm_6x, experimental build).
+/// qsa_decode_attn_batch for all `n_q` queries of a prompt chunk in one call (int8 or supported Q4_0 K/V).
 /// `scratch` / `scratch_floats`: the caller's attention scratch (prefill.cpp: attn_batch x qsa_decode_attn_scratch_floats).
 /// False: not applicable or a launch failed (nothing the caller can rely on was written; it runs the usual loop).
 bool qsa_pattn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
