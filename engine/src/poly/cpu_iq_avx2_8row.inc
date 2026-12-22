@@ -589,21 +589,56 @@ inline void row_dot_q6k(const uint8_t* row, int nblocks, const block_q8_K* const
     for (int t = 0; t < NT; ++t) res[t] = hsum8(accf[t]);
 }
 
+template <int NT>
+inline void row_dot_iq4nl(const uint8_t* row, int nblocks, const block_q8_0* const* y, float* res) noexcept {
+    // kvalues_iq4nl is defined in strata-quant-common.h (16 signed int8 values).
+    const __m256i values = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(kvalues_iq4nl)));
+    const __m256i m4b = _mm256_set1_epi8(0x0f);
+    const __m256i nibble = _mm256_setr_epi32(0, 0, 0, 0, 4, 4, 4, 4);
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    __m256 accf[NT];
+    for (int t = 0; t < NT; ++t) accf[t] = _mm256_setzero_ps();
+
+    for (int i = 0; i < nblocks; ++i) {
+        const uint8_t* blk = row + static_cast<size_t>(i) * sizeof(block_iq4_nl);
+        if ((i & 3) == 0) prefetch_ahead(blk + kPrefetchAhead);
+        const __m256i bits = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(blk + 2)));
+        const __m256i q4 = _mm256_shuffle_epi8(values, _mm256_and_si256(_mm256_srlv_epi32(bits, nibble), m4b));
+        const __m256i aq = _mm256_sign_epi8(q4, q4);
+        const __m256 dx = _mm256_broadcastss_ps(_mm_cvtph_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(blk))));
+        for (int t = 0; t < NT; ++t) {
+            const __m256i q8 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(y[t][i].qs));
+            const __m256 dy = _mm256_broadcastss_ps(
+                _mm_cvtph_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&y[t][i].d))));
+            const __m256i p16 = _mm256_maddubs_epi16(aq, _mm256_sign_epi8(q8, q4));
+            const __m256i p32 = iq_acc(_mm256_setzero_si256(), p16, ones16);
+            accf[t] = _mm256_fmadd_ps(_mm256_mul_ps(dx, dy), _mm256_cvtepi32_ps(p32), accf[t]);
+        }
+    }
+    for (int t = 0; t < NT; ++t) res[t] = hsum8(accf[t]);
+}
+
 template <int TY, int NT>
 inline void row_dot_nt(const uint8_t* row, int nblocks, const void* const* act_rows, float* res) noexcept {
-    const block_q8_K* y[NT];
-    for (int t = 0; t < NT; ++t) y[t] = static_cast<const block_q8_K*>(act_rows[t]);
-    if constexpr (TY == 11)      row_dot_q3k<NT>(row, nblocks, y, res);
-    else if constexpr (TY == 12) row_dot_q4k<NT>(row, nblocks, y, res);
-    else if constexpr (TY == 13) row_dot_q5k<NT>(row, nblocks, y, res);
-    else if constexpr (TY == 14) row_dot_q6k<NT>(row, nblocks, y, res);
-    else if constexpr (TY == 17) row_dot_iq2xs<NT>(row, nblocks, y, res);
-    else                         row_dot_generic<TY, NT>(row, nblocks, y, res);
+    if constexpr (TY == 20) {
+        const block_q8_0* y[NT];
+        for (int t = 0; t < NT; ++t) y[t] = static_cast<const block_q8_0*>(act_rows[t]);
+        row_dot_iq4nl<NT>(row, nblocks, y, res);
+    } else {
+        const block_q8_K* y[NT];
+        for (int t = 0; t < NT; ++t) y[t] = static_cast<const block_q8_K*>(act_rows[t]);
+        if constexpr (TY == 11)      row_dot_q3k<NT>(row, nblocks, y, res);
+        else if constexpr (TY == 12) row_dot_q4k<NT>(row, nblocks, y, res);
+        else if constexpr (TY == 13) row_dot_q5k<NT>(row, nblocks, y, res);
+        else if constexpr (TY == 14) row_dot_q6k<NT>(row, nblocks, y, res);
+        else if constexpr (TY == 17) row_dot_iq2xs<NT>(row, nblocks, y, res);
+        else                         row_dot_generic<TY, NT>(row, nblocks, y, res);
+    }
 }
 
 template <int TY>
 void dot_rows_tiled8(int n, int m, float* out, const uint8_t* w_row, const void* const* act_rows) noexcept {
-    const int nblocks = n / QK_K;
+    const int nblocks = (TY == 20) ? (n / QK4_NL) : (n / QK_K);
     for (int t0 = 0; t0 < m;) {
         const int k = (m - t0) < 8 ? (m - t0) : 8;
         switch (k) {
@@ -632,6 +667,7 @@ void STRATA_POLY_IQ8_FN(int type, int n, int m, float* out, const uint8_t* w_row
         case 16: dot_rows_tiled8<16>(n, m, out, w_row, act_rows); break;
         case 17: dot_rows_tiled8<17>(n, m, out, w_row, act_rows); break;
         case 18: dot_rows_tiled8<18>(n, m, out, w_row, act_rows); break;
+        case 20: dot_rows_tiled8<20>(n, m, out, w_row, act_rows); break;
         case 21: dot_rows_tiled8<21>(n, m, out, w_row, act_rows); break;
         case 22: dot_rows_tiled8<22>(n, m, out, w_row, act_rows); break;
         case 23: dot_rows_tiled8<23>(n, m, out, w_row, act_rows); break;

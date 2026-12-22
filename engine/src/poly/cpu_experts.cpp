@@ -9,6 +9,7 @@
 #include "strata/quant/types.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -26,7 +27,25 @@ constexpr int kRowsPerTask = 32;
 constexpr int kRowsStep = 4;   // a gate and up task's rows are a multiple of this, from it up to kRowsPerTask
 constexpr int kRowsPerDownTask = 16;
 constexpr int kRowsOnCaller = 4;   // up to this many rows' activations are quantized by the caller's thread
-constexpr int kSpinsBeforeSleep = 20000;   // about a millisecond of pause instructions
+constexpr int kSpinsBeforeSleep = 20000;   // legacy fallback (~0.3-1 ms of pause instructions)
+constexpr int kSpinCheckBatch = 256;       // check steady_clock every 256 pauses (~5-10 us)
+
+int64_t cpu_spin_us() noexcept {
+    static const int64_t us = []() -> int64_t {
+        const char* v = std::getenv("STRATA_POLY_CPU_SPIN_US");
+        if (v && *v) {
+            const long long n = std::atoll(v);
+            if (n <= 0) return 0;
+            return n > 20000 ? 20000 : static_cast<int64_t>(n);
+        }
+#if defined(_WIN32)
+        return 2500;
+#else
+        return 0;
+#endif
+    }();
+    return us;
+}
 
 namespace Q = strata::quant;
 
@@ -113,14 +132,15 @@ int cpu_iq8_min_m(int type, bool has_dots) noexcept {
         return 0;
     }();
     if (env_min_m > 0) return env_min_m;
-    // Types without a 4-row dot_rows_kernel (Q4_K, Q5_K, Q6_K, IQ2_XS, IQ3_S, IQ4_XS) win starting at m >= 2;
+    // Types without a 4-row dot_rows_kernel (Q4_K, Q5_K, Q6_K, IQ2_XS, IQ4_NL, IQ3_S, IQ4_XS) win starting at m >= 2;
     // types with a fast 4-row dot_rows_kernel (Q3_K, IQ2_XXS, IQ3_XXS, IQ2_S) use 4-row for m=2..4 and 8-row for m >= 5.
-    if (!has_dots || type == 12 || type == 13 || type == 14 || type == 17 || type == 21 || type == 23) return 2;
+    if (!has_dots || type == 12 || type == 13 || type == 14 || type == 17 || type == 20 || type == 21 || type == 23) return 2;
     return 5;
 }
 
 inline void dot_uses(const Rows& t, int n, int m, float* out, const uint8_t* w, const void* const* a) noexcept {
-    if (m >= cpu_iq8_min_m(t.weight_type, t.dots != nullptr) && (n % 256) == 0 && cpu_iq8_enabled() &&
+    const int align_k = (t.weight_type == 20) ? 32 : 256;
+    if (m >= cpu_iq8_min_m(t.weight_type, t.dots != nullptr) && (n % align_k) == 0 && cpu_iq8_enabled() &&
         cpu_iq8_supported(t.weight_type)) {
         cpu_iq8_dot_rows(t.weight_type, n, m, out, w, a);
         return;
@@ -160,6 +180,7 @@ bool cpu_iq8_supported(int type) noexcept {
         case 16:  // IQ2_XXS
         case 17:  // IQ2_XS
         case 18:  // IQ3_XXS
+        case 20:  // IQ4_NL
         case 21:  // IQ3_S
         case 22:  // IQ2_S
         case 23:  // IQ4_XS
@@ -228,7 +249,9 @@ bool Workers::drain(Batch& b) {
 // their time slices, every batch.
 void Workers::loop(int i) {
     std::atomic<int>& busy = busy_[(size_t) i].on;
+    const int64_t spin_us = cpu_spin_us();
     int idle = 0;
+    std::chrono::steady_clock::time_point idle_t0{};
     uint32_t seen = posted_.load() - 1;   // the count at which this worker last found nothing to do
     while (!quit_.load(std::memory_order_relaxed)) {
         const uint32_t now = posted_.load(std::memory_order_acquire);
@@ -247,7 +270,16 @@ void Workers::loop(int i) {
             }
             seen = now;
         }
-        if (++idle < kSpinsBeforeSleep) {
+        if (spin_us > 0) {
+            if (idle == 0) idle_t0 = std::chrono::steady_clock::now();
+            ++idle;
+            if ((idle & (kSpinCheckBatch - 1)) != 0 ||
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - idle_t0).count() < spin_us) {
+                _mm_pause();
+                continue;
+            }
+        } else if (++idle < kSpinsBeforeSleep) {
             _mm_pause();
             continue;
         }

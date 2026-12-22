@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
     const Q::Type kTypes[] = {
         Q::Type::Q3_K,    Q::Type::Q4_K,    Q::Type::Q5_K,    Q::Type::Q6_K,
         Q::Type::IQ2_XXS, Q::Type::IQ2_XS,  Q::Type::IQ2_S,
-        Q::Type::IQ3_XXS, Q::Type::IQ3_S,   Q::Type::IQ4_XS,
+        Q::Type::IQ3_XXS, Q::Type::IQ3_S,   Q::Type::IQ4_NL,  Q::Type::IQ4_XS,
     };
 
     int failures = 0;
@@ -163,9 +163,9 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> wg(static_cast<size_t>(n_ff) * Q::row_bytes(tid, n_embd));
         std::vector<uint8_t> wu(static_cast<size_t>(n_ff) * Q::row_bytes(tid, n_embd));
         std::vector<uint8_t> wd(static_cast<size_t>(n_embd) * Q::row_bytes(tid, n_ff));
-        fill_iq_blocks(t, wg, n_ff * (n_embd / 256), rng);
-        fill_iq_blocks(t, wu, n_ff * (n_embd / 256), rng);
-        fill_iq_blocks(t, wd, n_embd * (n_ff / 256), rng);
+        fill_iq_blocks(t, wg, n_ff * (n_embd / ti->blck), rng);
+        fill_iq_blocks(t, wu, n_ff * (n_embd / ti->blck), rng);
+        fill_iq_blocks(t, wd, n_embd * (n_ff / ti->blck), rng);
         std::vector<float> x(static_cast<size_t>(rows) * n_embd);
         for (float& v : x) v = nd(rng);
         std::vector<P::CpuExpert> exps(static_cast<size_t>(rows));
@@ -218,7 +218,7 @@ int main(int argc, char** argv) {
             std::vector<uint8_t> w(static_cast<size_t>(nrows) * wrow);
             std::vector<uint8_t> a(static_cast<size_t>(m) * arow);
             std::vector<float> x(static_cast<size_t>(n));
-            fill_iq_blocks(t, w, nrows * (n / 256), rng);
+            fill_iq_blocks(t, w, nrows * (n / ti->blck), rng);
             for (int k = 0; k < m; ++k) {
                 for (float& v : x) v = nd(rng);
                 act->fn(x.data(), a.data() + static_cast<size_t>(k) * arow, n);
