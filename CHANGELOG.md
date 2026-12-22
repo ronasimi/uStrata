@@ -2,6 +2,21 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.12.2] - 2026-12-22 (Vega `gfx90c` / Zen 2 & Haswell AVX2 + HIP Kernel Uplift)
+
+### Changed
+- **Zen 2 & Haswell AVX2 `IQ2_XXS` / `IQ3_XXS` kernels (`engine/src/quant/x86/x86_dots.inc`, `engine/src/kernels/cpu/iq_avx2.cpp`):** Replaced per-subblock `_mm256_set1_epi16(2*ls+1)` / `sc32(...)` broadcasts with aligned `k_sc16[ls]` / `scale_vecs.s32[...]` table loads (matching commit `4116b49`). Added ISA-safe `-mtune=native` to AVX2 TUs when `STRATA_PORTABLE=OFF` (`engine/cmake/backends/quant.cmake`, `engine/cmake/backends/cpu.cmake`).
+  - Single-thread `quant_bench`: `iq2_xxs` **`+8.7%` DRAM / `+8.3%` L2** on Zen 2 (`3.55 -> 3.86 GB/s`) and **`+6.5%` DRAM / `+6.8%` L2** on Haswell (`2.32 -> 2.47 GB/s`); Haswell L2 `q6_K` `+12.6%`, `q8_0` `+6.3%`.
+- **Vega (`gfx90c`/`gfx900`) & RDNA2 (`gfx1034`) HIP inner loops (`engine/include/strata/hip_compat/intrinsics.hpp`, `engine/src/kernels/cuda/iq_kernels.cu`):**
+  - Replaced quarter-rate `v_mul_lo_u32` (`(x >> 7) * 0xffu`) in `vcmpne4` and `vsubss4` with 2 full-rate ops `((x << 1) - (x >> 7))`.
+  - Replaced `s * 0x01010101` in `unpack_ksigns` with a single 1-cycle `__builtin_amdgcn_perm(0u, s, 0)` on AMD HIP.
+  - Added `iq_apply_signs(g, s)` (3 fewer SWAR ops per 4 weights on AMD HIP) across `vec_dot_iq2_xxs/xs/s`, `vec_dot_iq3_xxs/s`, and `Split<16/17/18/21/22>::load`.
+  - Fixed `DotG<16/17/18/21/22, 1>` so non-`sdot4` targets (`gfx900`/`gfx90c`/`gfx902`/`gfx1010`) execute 2 SDWA `dp4a`s + `iq_apply_signs` instead of 4 SDWA `dp4a`s (saving 12 VALU ops per 8 weights; `gfx906`/`gfx1034` keep the 4× hardware `sdot4` path).
+
+### Verified
+- **Vega `gfx90c` + Zen 2 (`UD-IQ2_XXS`, interleaved A/B):** Short PP **`22.35` vs `18.65` (`+19.8%`)**, mixed-5 TG **`11.15` vs `10.40` (`+7.2%`, 2/2 wins)**, long-4k PP **`73.40` vs `72.85` (`+0.8%`)**, bit-identical `short_sha`, NLL **`1.9667` vs `1.9833` (`-0.83%`)**, `100%` top-1 on 3264-tok, `0` non-finite logits, `0` GPU/KFD faults, Hyprland intact.
+- **RX 6400 `gfx1034` + Haswell (`GSQ-RCO-IQ2_S`, interleaved A/B):** Flat (`±0.4%`, `24.3–24.4` mixed TG), bit-identical `long4k_sha`, `0` GPU/KFD faults; `quant_selftest` 66/66 dot + 9/9 activation kernels PASS, `iq256x_rows` 0 bit-mismatches.
+
 ## [0.12.1] - 2026-12-21 (Vega `gfx90c` Bringup & UMA Verification)
 
 ### Added
