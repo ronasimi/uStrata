@@ -199,6 +199,31 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
                          ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target} CUDA::cuda_driver Threads::Threads)
   endif()
 
+  # 8-row AVX2 / AVX-VNNI IQ & K-quant CPU expert dot kernels (STRATA_POLY_CPU_IQ8, default ON on AVX2).
+  set(_strata_poly_cpu_iq8_lib "")
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$")
+    set(_strata_poly_iq8_srcs src/poly/cpu_iq_avx2_8row.cpp)
+    if(MSVC)
+      set_source_files_properties(src/poly/cpu_iq_avx2_8row.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    else()
+      set_source_files_properties(src/poly/cpu_iq_avx2_8row.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
+    endif()
+    set(_strata_poly_iq8_defs STRATA_POLY_HAVE_CPU_IQ8=1)
+    if(NOT MSVC)
+      include(CheckCXXCompilerFlag)
+      check_cxx_compiler_flag(-mavxvnni STRATA_POLY_HAVE_AVXVNNI_FLAG)
+      if(STRATA_POLY_HAVE_AVXVNNI_FLAG)
+        list(APPEND _strata_poly_iq8_srcs src/poly/cpu_iq_avxvnni_8row.cpp)
+        set_source_files_properties(src/poly/cpu_iq_avxvnni_8row.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c;-mavxvnni")
+        list(APPEND _strata_poly_iq8_defs STRATA_POLY_HAVE_CPU_IQ8_VNNI=1)
+      endif()
+    endif()
+    add_library(strata_poly_cpu_iq8 STATIC ${_strata_poly_iq8_srcs})
+    target_include_directories(strata_poly_cpu_iq8 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(strata_poly_cpu_iq8 PUBLIC ${_strata_poly_iq8_defs})
+    set(_strata_poly_cpu_iq8_lib strata_poly_cpu_iq8)
+  endif()
+
   add_executable(strata-poly src/poly/main.cpp src/poly/engine.cpp src/poly/expert_card.cpp src/poly/glm5next.cpp src/poly/qwen35.cpp
                             src/poly/gemma4.cpp src/poly/deepseek4.cpp src/poly/lfm2moe.cpp src/poly/nemotron_h.cpp src/poly/flint.cpp
                             src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/mellum.cpp src/poly/bailingmoe3.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/inkling2.cu src/poly/cpu_experts.cpp src/poly/kernels.cu src/poly/kernels_dsv4.cu
@@ -211,7 +236,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   else()
     set(_strata_poly_driver CUDA::cuda_driver)
   endif()
-  target_link_libraries(strata-poly PRIVATE strata_poly_mmq strata_kernels strata_spec strata_quant
+  target_link_libraries(strata-poly PRIVATE strata_poly_mmq strata_kernels strata_spec strata_quant ${_strata_poly_cpu_iq8_lib}
                                            ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
                                            ${_strata_poly_driver}
                                            Threads::Threads)
@@ -219,7 +244,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   add_executable(poly_expert_parity src/poly/expert_parity.cpp src/poly/cpu_experts.cpp src/poly/kernels.cu)
   target_include_directories(poly_expert_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                        ${_strata_gpu_include_directories})
-  target_link_libraries(poly_expert_parity PRIVATE strata_poly_mmq strata_kernels strata_quant
+  target_link_libraries(poly_expert_parity PRIVATE strata_poly_mmq strata_kernels strata_quant ${_strata_poly_cpu_iq8_lib}
                                                   ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
                                                   Threads::Threads)
   # a read with the draft block repeats bit for bit; needs the model file, so it is run by hand:
@@ -231,7 +256,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
                                       src/core/conversation_memory.cpp)
   target_include_directories(poly_draft_race_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                          ${_strata_gpu_include_directories})
-  target_link_libraries(poly_draft_race_test PRIVATE strata_poly_mmq strata_kernels strata_spec strata_quant
+  target_link_libraries(poly_draft_race_test PRIVATE strata_poly_mmq strata_kernels strata_spec strata_quant ${_strata_poly_cpu_iq8_lib}
                                                     ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
                                                     ${_strata_poly_driver} Threads::Threads)
   # a prompt batch's routing on the card against the hosts' routing; needs a card, so it is run by hand
@@ -374,8 +399,15 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   target_link_libraries(poly_dsv4_test PRIVATE ${_strata_gpu_runtime_target})
   # the pool of the CPU experts, without a model
   add_executable(poly_workers_test src/poly/workers_test.cpp src/poly/cpu_experts.cpp)
-  target_link_libraries(poly_workers_test PRIVATE strata_quant Threads::Threads)
+  target_link_libraries(poly_workers_test PRIVATE strata_quant ${_strata_poly_cpu_iq8_lib} Threads::Threads)
   add_test(NAME poly_workers_test COMMAND poly_workers_test)
+  if(_strata_poly_cpu_iq8_lib)
+    add_executable(poly_cpu_iq8_test src/poly/cpu_iq8_test.cpp src/poly/cpu_experts.cpp)
+    target_include_directories(poly_cpu_iq8_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(poly_cpu_iq8_test PRIVATE strata_quant ${_strata_poly_cpu_iq8_lib} Threads::Threads)
+    add_test(NAME poly_cpu_iq8_test COMMAND poly_cpu_iq8_test)
+    set_tests_properties(poly_cpu_iq8_test PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
   # the card's MXFP4 product against ggml's dequantizer on random blocks, without a model; needs a card, run by hand
   if(TARGET ggml-base)
     add_executable(poly_mxfp4_test src/poly/mxfp4_test.cu)

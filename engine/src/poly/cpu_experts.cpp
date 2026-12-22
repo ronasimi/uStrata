@@ -1,13 +1,16 @@
 // src/poly/cpu_experts.cpp - see the header.
 #include "cpu_experts.hpp"
+#include "cpu_iq_avx2_8row.hpp"
 
 #include "strata/quant/act.hpp"
 #include "strata/quant/dot.hpp"
 #include "strata/quant/fp16.hpp"
+#include "strata/quant/isa.hpp"
 #include "strata/quant/types.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <immintrin.h>
 #include <mutex>
@@ -68,6 +71,7 @@ struct Rows {
     int act_blck = 1;      // values a block of the activations
     size_t act_block = 4;  // bytes a block of the activations
     int act_type = 0;      // which activations: two types with the same one share a row of them
+    int weight_type = 0;   // ggml weight type id for 8-row AVX2 dispatch
     size_t row(int64_t n) const { return (size_t) (n / act_blck) * act_block; }
 };
 
@@ -75,6 +79,7 @@ Rows rows_of(int type) {
     Rows r;
     const Q::TypeInfo* t = Q::type_info(type);
     if (t == nullptr) return r;
+    r.weight_type = type;
     if (t->type == Q::Type::F32 || t->type == Q::Type::F16 || t->type == Q::Type::BF16) {
         r.dot = t->type == Q::Type::F32 ? dot_f32 : t->type == Q::Type::F16 ? dot_f16 : dot_bf16;
         r.act = act_floats;
@@ -96,9 +101,92 @@ Rows rows_of(int type) {
     return r;
 }
 
+std::atomic<int> g_cpu_iq8_override{-1};
+
+int cpu_iq8_min_m(int type, bool has_dots) noexcept {
+    static const int env_min_m = [] {
+        const char* v = std::getenv("STRATA_POLY_CPU_IQ8_MIN_M");
+        if (v && *v) {
+            const int n = std::atoi(v);
+            if (n >= 1 && n <= 8) return n;
+        }
+        return 0;
+    }();
+    if (env_min_m > 0) return env_min_m;
+    // Types without a 4-row dot_rows_kernel (Q4_K, Q5_K, Q6_K, IQ2_XS, IQ3_S, IQ4_XS) win starting at m >= 2;
+    // types with a fast 4-row dot_rows_kernel (Q3_K, IQ2_XXS, IQ3_XXS, IQ2_S) use 4-row for m=2..4 and 8-row for m >= 5.
+    if (!has_dots || type == 12 || type == 13 || type == 14 || type == 17 || type == 21 || type == 23) return 2;
+    return 5;
+}
+
+inline void dot_uses(const Rows& t, int n, int m, float* out, const uint8_t* w, const void* const* a) noexcept {
+    if (m >= cpu_iq8_min_m(t.weight_type, t.dots != nullptr) && (n % 256) == 0 && cpu_iq8_enabled() &&
+        cpu_iq8_supported(t.weight_type)) {
+        cpu_iq8_dot_rows(t.weight_type, n, m, out, w, a);
+        return;
+    }
+    if (m > 1 && t.dots) {
+        t.dots(n, m, out, w, a);
+        return;
+    }
+    for (int k = 0; k < m; ++k) t.dot(n, out + k, w, a[k]);
+}
+
 thread_local bool in_task = false;   // this thread is running a task of a batch
 
 }  // namespace
+
+bool cpu_iq8_enabled() noexcept {
+    const int ov = g_cpu_iq8_override.load(std::memory_order_relaxed);
+    if (ov >= 0) return ov != 0;
+    static const bool env_on = [] {
+        const char* v = std::getenv("STRATA_POLY_CPU_IQ8");
+        if (!v || !*v) return true;  // default ON on AVX2; STRATA_POLY_CPU_IQ8=0 disables
+        return std::atoi(v) != 0;
+    }();
+    return env_on;
+}
+
+void cpu_iq8_override(int mode) noexcept { g_cpu_iq8_override.store(mode, std::memory_order_relaxed); }
+
+bool cpu_iq8_supported(int type) noexcept {
+#ifdef STRATA_POLY_HAVE_CPU_IQ8
+    if (!Q::isa_ok(Q::Isa::Avx2)) return false;
+    switch (type) {
+        case 11:  // Q3_K
+        case 12:  // Q4_K
+        case 13:  // Q5_K
+        case 14:  // Q6_K
+        case 16:  // IQ2_XXS
+        case 17:  // IQ2_XS
+        case 18:  // IQ3_XXS
+        case 21:  // IQ3_S
+        case 22:  // IQ2_S
+        case 23:  // IQ4_XS
+            return true;
+        default:
+            return false;
+    }
+#else
+    (void) type;
+    return false;
+#endif
+}
+
+void cpu_iq8_dot_rows(int type, int n, int m, float* out, const uint8_t* w_row, const void* const* act_rows) noexcept {
+#ifdef STRATA_POLY_HAVE_CPU_IQ8
+#ifdef STRATA_POLY_HAVE_CPU_IQ8_VNNI
+    static const bool use_vnni = Q::isa_ok(Q::Isa::AvxVnni);
+    if (use_vnni) {
+        detail::cpu_iq8_dot_rows_avxvnni(type, n, m, out, w_row, act_rows);
+        return;
+    }
+#endif
+    detail::cpu_iq8_dot_rows_avx2(type, n, m, out, w_row, act_rows);
+#else
+    (void) type, (void) n, (void) m, (void) out, (void) w_row, (void) act_rows;
+#endif
+}
 
 Workers::Workers(int threads) : busy_((size_t) std::max(threads - 1, 0)) {
     for (int i = 1; i < threads; ++i) th_.emplace_back([this, i] { loop(i - 1); });
@@ -355,8 +443,7 @@ void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, in
                     as[k] = actp + (size_t) experts[byp[i + k]].row * a_bytes;
                     aus[k] = actup + (size_t) experts[byp[i + k]].row * au_step;
                 }
-                if (m > 1 && tg.dots) tg.dots(n_embd, m, gs, gate, as);
-                else for (int k = 0; k < m; ++k) tg.dot(n_embd, gs + k, gate, as[k]);
+                dot_uses(tg, n_embd, m, gs, gate, as);
                 if (relu2) {
                     for (int k = 0; k < m; ++k, ++i) {
                         const int j = byp[i];
@@ -365,8 +452,7 @@ void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, in
                     }
                     continue;
                 }
-                if (m > 1 && tu.dots) tu.dots(n_embd, m, us, up, aus);
-                else for (int k = 0; k < m; ++k) tu.dot(n_embd, us + k, up, aus[k]);
+                dot_uses(tu, n_embd, m, us, up, aus);
                 for (int k = 0; k < m; ++k, ++i) {
                     const int j = byp[i];
                     float g = gs[k] * e.gate_scale, u = us[k] * e.up_scale;
@@ -402,9 +488,17 @@ void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, in
         const int r0 = t * kRowsPerDownTask, r1 = std::min(n_embd, r0 + kRowsPerDownTask);
         for (int r = r0; r < r1; ++r) {
             for (int u = 0; u < n_run; ++u) {
-                const uint8_t* down = experts[byp[runp[u]]].down + (size_t) r * d_row;
-                for (int i = runp[u]; i < runp[u + 1]; ++i)
-                    td.dot(n_ff, s + byp[i], down, hqp + (size_t) byp[i] * h_bytes);
+                const int i0 = runp[u], i1 = runp[u + 1];
+                const uint8_t* down = experts[byp[i0]].down + (size_t) r * d_row;
+                for (int i = i0; i < i1;) {
+                    constexpr int kUses = 8;
+                    const int m = std::min(kUses, i1 - i);
+                    float ds[kUses];
+                    const void* hqs[kUses];
+                    for (int k = 0; k < m; ++k) hqs[k] = hqp + (size_t) byp[i + k] * h_bytes;
+                    dot_uses(td, n_ff, m, ds, down, hqs);
+                    for (int k = 0; k < m; ++k, ++i) s[byp[i]] = ds[k];
+                }
             }
             // a token's sum in the order its experts were given: the order it has in a call of its own
             int j = 0;
