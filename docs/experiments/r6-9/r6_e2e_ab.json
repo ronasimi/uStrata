@@ -1,0 +1,1526 @@
+[
+  {
+    "label": "base_r1",
+    "exe": "/home/ron/repos/ministrata1034/terminal/build-q4lite/strata",
+    "pcie_frac": 0.25,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4026,
+        "total_s": 8.3156,
+        "pp_tps": 15.0,
+        "tg_tps": 20.5,
+        "text_sha": "cfedd995cb4d"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 110,
+        "ttft_s": 9.9026,
+        "total_s": 24.1206,
+        "pp_tps": 170.4,
+        "tg_tps": 22.6,
+        "text_sha": "7a5214a71b67"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 14.0574,
+        "total_s": 28.7232,
+        "pp_tps": 127.4,
+        "tg_tps": 21.5,
+        "text_sha": "17178dd8118c"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.9494,
+        "total_s": 37.1966,
+        "pp_tps": 176.1,
+        "tg_tps": 20.9,
+        "text_sha": "f7fcfe4e3628"
+      },
+      "mixed20": {
+        "mean_tg": 22.46,
+        "median_tg": 22.1,
+        "mean_pp": 16.16,
+        "median_ttft": 1.5785,
+        "shas": [
+          "8e977e5dcc6b",
+          "6e2bbf844d7e",
+          "a0299cdb4bd6",
+          "3b666382f1c4",
+          "7e57386908cc",
+          "da1f988c96f0",
+          "736c76d92d20",
+          "e27b39453051",
+          "1301c63f86a5",
+          "94fbedb20bfe",
+          "9ddc54130b35",
+          "53b7537df69b",
+          "63c4dd5445e5",
+          "7b2d79baf232",
+          "25620968437f",
+          "9f98f854d76a",
+          "cefb72ff2c0c",
+          "9c0209cdf3f8",
+          "76916f21a9dc",
+          "4ecbbae2c3a4"
+        ],
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.5994,
+            "total_s": 7.214,
+            "pp_tps": 29.8,
+            "tg_tps": 22.6,
+            "text_sha": "8e977e5dcc6b"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7979,
+            "total_s": 8.3959,
+            "pp_tps": 15.9,
+            "tg_tps": 20.7,
+            "text_sha": "6e2bbf844d7e"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 2.0241,
+            "total_s": 8.296,
+            "pp_tps": 14.6,
+            "tg_tps": 22.0,
+            "text_sha": "a0299cdb4bd6"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6114,
+            "total_s": 8.1177,
+            "pp_tps": 15.6,
+            "tg_tps": 20.6,
+            "text_sha": "3b666382f1c4"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.0346,
+            "total_s": 7.8852,
+            "pp_tps": 15.3,
+            "tg_tps": 25.4,
+            "text_sha": "7e57386908cc"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5577,
+            "total_s": 7.8908,
+            "pp_tps": 16.5,
+            "tg_tps": 21.1,
+            "text_sha": "da1f988c96f0"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4661,
+            "total_s": 7.3736,
+            "pp_tps": 16.1,
+            "tg_tps": 22.9,
+            "text_sha": "736c76d92d20"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5196,
+            "total_s": 7.9402,
+            "pp_tps": 15.7,
+            "tg_tps": 20.9,
+            "text_sha": "e27b39453051"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6002,
+            "total_s": 7.7281,
+            "pp_tps": 14.7,
+            "tg_tps": 23.3,
+            "text_sha": "1301c63f86a5"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6469,
+            "total_s": 7.0006,
+            "pp_tps": 15.7,
+            "tg_tps": 25.8,
+            "text_sha": "94fbedb20bfe"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 125,
+            "ttft_s": 1.8412,
+            "total_s": 7.8737,
+            "pp_tps": 13.2,
+            "tg_tps": 21.8,
+            "text_sha": "9ddc54130b35"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4142,
+            "total_s": 7.6842,
+            "pp_tps": 15.4,
+            "tg_tps": 21.4,
+            "text_sha": "53b7537df69b"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5077,
+            "total_s": 7.7714,
+            "pp_tps": 15.9,
+            "tg_tps": 21.5,
+            "text_sha": "63c4dd5445e5"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5421,
+            "total_s": 7.675,
+            "pp_tps": 15.8,
+            "tg_tps": 22.2,
+            "text_sha": "7b2d79baf232"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.8277,
+            "total_s": 7.7581,
+            "pp_tps": 15.2,
+            "tg_tps": 23.0,
+            "text_sha": "25620968437f"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4264,
+            "total_s": 6.7972,
+            "pp_tps": 15.5,
+            "tg_tps": 26.2,
+            "text_sha": "9f98f854d76a"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.53,
+            "total_s": 8.1784,
+            "pp_tps": 15.5,
+            "tg_tps": 19.9,
+            "text_sha": "cefb72ff2c0c"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3564,
+            "total_s": 7.2183,
+            "pp_tps": 15.4,
+            "tg_tps": 23.2,
+            "text_sha": "9c0209cdf3f8"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5575,
+            "total_s": 7.3549,
+            "pp_tps": 15.6,
+            "tg_tps": 23.6,
+            "text_sha": "76916f21a9dc"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7821,
+            "total_s": 8.2393,
+            "pp_tps": 15.8,
+            "tg_tps": 21.2,
+            "text_sha": "4ecbbae2c3a4"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "label": "r6_r1",
+    "exe": "/tmp/r6-build/strata",
+    "pcie_frac": 0.25,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4092,
+        "total_s": 8.0587,
+        "pp_tps": 15.2,
+        "tg_tps": 21.3,
+        "text_sha": "1efcfc2117ca"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 93,
+        "ttft_s": 9.8313,
+        "total_s": 13.8514,
+        "pp_tps": 349.6,
+        "tg_tps": 22.8,
+        "text_sha": "80a9c42b13c4"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.7094,
+        "total_s": 28.3596,
+        "pp_tps": 129.9,
+        "tg_tps": 21.1,
+        "text_sha": "1d1099cba44b"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.3058,
+        "total_s": 35.4563,
+        "pp_tps": 183.4,
+        "tg_tps": 22.9,
+        "text_sha": "145fa733d2ba"
+      },
+      "mixed20": {
+        "mean_tg": 23.23,
+        "median_tg": 22.7,
+        "mean_pp": 15.84,
+        "median_ttft": 1.5638,
+        "shas": [
+          "cc3d16a1a867",
+          "33d51a1d9deb",
+          "d617a47c6529",
+          "e73c15b4f5e2",
+          "a4a09b9d06b8",
+          "3f8d13f7b96f",
+          "53e8e477c3c3",
+          "1d3d49b91ddf",
+          "acaf857c808b",
+          "94fbedb20bfe",
+          "9ec47120952c",
+          "d23aa69b1c5d",
+          "381eeeca5dad",
+          "cdbc105375d3",
+          "c505a97901bc",
+          "663de965aed0",
+          "731ff379fefc",
+          "aa25a8dac814",
+          "bf4b4a9a75ac",
+          "4f1ffb754ae7"
+        ],
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.5829,
+            "total_s": 7.2425,
+            "pp_tps": 16.5,
+            "tg_tps": 24.7,
+            "text_sha": "cc3d16a1a867"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7826,
+            "total_s": 8.0606,
+            "pp_tps": 16.1,
+            "tg_tps": 21.9,
+            "text_sha": "33d51a1d9deb"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7784,
+            "total_s": 7.8218,
+            "pp_tps": 15.8,
+            "tg_tps": 23.0,
+            "text_sha": "d617a47c6529"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6375,
+            "total_s": 8.0916,
+            "pp_tps": 15.3,
+            "tg_tps": 20.9,
+            "text_sha": "e73c15b4f5e2"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.0177,
+            "total_s": 7.2816,
+            "pp_tps": 17.1,
+            "tg_tps": 26.7,
+            "text_sha": "a4a09b9d06b8"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5677,
+            "total_s": 7.5339,
+            "pp_tps": 16.4,
+            "tg_tps": 22.7,
+            "text_sha": "3f8d13f7b96f"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4421,
+            "total_s": 7.4138,
+            "pp_tps": 16.1,
+            "tg_tps": 22.7,
+            "text_sha": "53e8e477c3c3"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5185,
+            "total_s": 7.5818,
+            "pp_tps": 15.7,
+            "tg_tps": 22.5,
+            "text_sha": "1d3d49b91ddf"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6036,
+            "total_s": 7.5001,
+            "pp_tps": 15.8,
+            "tg_tps": 23.3,
+            "text_sha": "acaf857c808b"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6455,
+            "total_s": 6.9417,
+            "pp_tps": 15.9,
+            "tg_tps": 26.0,
+            "text_sha": "94fbedb20bfe"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4672,
+            "total_s": 7.575,
+            "pp_tps": 15.0,
+            "tg_tps": 22.2,
+            "text_sha": "9ec47120952c"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4257,
+            "total_s": 7.0685,
+            "pp_tps": 15.2,
+            "tg_tps": 24.5,
+            "text_sha": "d23aa69b1c5d"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5003,
+            "total_s": 7.5874,
+            "pp_tps": 16.0,
+            "tg_tps": 22.2,
+            "text_sha": "381eeeca5dad"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.544,
+            "total_s": 7.7854,
+            "pp_tps": 15.7,
+            "tg_tps": 21.8,
+            "text_sha": "cdbc105375d3"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.5931,
+            "total_s": 7.735,
+            "pp_tps": 16.4,
+            "tg_tps": 22.1,
+            "text_sha": "c505a97901bc"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4181,
+            "total_s": 6.6186,
+            "pp_tps": 15.5,
+            "tg_tps": 27.3,
+            "text_sha": "663de965aed0"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5293,
+            "total_s": 7.6349,
+            "pp_tps": 15.4,
+            "tg_tps": 22.2,
+            "text_sha": "731ff379fefc"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3096,
+            "total_s": 7.2561,
+            "pp_tps": 15.7,
+            "tg_tps": 22.8,
+            "text_sha": "aa25a8dac814"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5598,
+            "total_s": 7.2843,
+            "pp_tps": 15.6,
+            "tg_tps": 24.0,
+            "text_sha": "bf4b4a9a75ac"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7877,
+            "total_s": 8.2772,
+            "pp_tps": 15.5,
+            "tg_tps": 21.2,
+            "text_sha": "4f1ffb754ae7"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "label": "base_r2",
+    "exe": "/home/ron/repos/ministrata1034/terminal/build-q4lite/strata",
+    "pcie_frac": 0.25,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4001,
+        "total_s": 7.9012,
+        "pp_tps": 16.3,
+        "tg_tps": 21.2,
+        "text_sha": "4785e7f59552"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 118,
+        "ttft_s": 9.7709,
+        "total_s": 24.2098,
+        "pp_tps": 173.1,
+        "tg_tps": 22.3,
+        "text_sha": "9c8f6586dfb0"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.7583,
+        "total_s": 28.0359,
+        "pp_tps": 129.6,
+        "tg_tps": 22.7,
+        "text_sha": "a00508cc13e1"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.4025,
+        "total_s": 36.0291,
+        "pp_tps": 182.7,
+        "tg_tps": 20.9,
+        "text_sha": "f7fcfe4e3628"
+      },
+      "mixed20": {
+        "mean_tg": 23.23,
+        "median_tg": 22.75,
+        "mean_pp": 15.94,
+        "median_ttft": 1.5743,
+        "shas": [
+          "b16ac4e411d5",
+          "5a7a30616254",
+          "74dcb6badadf",
+          "58bd56bfbda5",
+          "1dcb1860caee",
+          "2a277cb86e6a",
+          "812063d5c4fa",
+          "007c68037b3c",
+          "c343fb96f133",
+          "08333d39e797",
+          "a1680569f407",
+          "02603ab394ac",
+          "7d1c1a5773d0",
+          "58f4a9046899",
+          "64997cf625e4",
+          "f472501a3c7a",
+          "00d808aa7d7e",
+          "193d769c79b3",
+          "4e4d72da68d9",
+          "6ea84c7557a4"
+        ],
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.612,
+            "total_s": 7.4403,
+            "pp_tps": 16.5,
+            "tg_tps": 23.7,
+            "text_sha": "b16ac4e411d5"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7477,
+            "total_s": 7.949,
+            "pp_tps": 16.4,
+            "tg_tps": 22.2,
+            "text_sha": "5a7a30616254"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7569,
+            "total_s": 7.8943,
+            "pp_tps": 16.1,
+            "tg_tps": 22.5,
+            "text_sha": "74dcb6badadf"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5937,
+            "total_s": 7.8832,
+            "pp_tps": 15.6,
+            "tg_tps": 21.5,
+            "text_sha": "58bd56bfbda5"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.0173,
+            "total_s": 7.3061,
+            "pp_tps": 17.1,
+            "tg_tps": 26.6,
+            "text_sha": "1dcb1860caee"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5826,
+            "total_s": 7.5395,
+            "pp_tps": 16.4,
+            "tg_tps": 22.7,
+            "text_sha": "2a277cb86e6a"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4233,
+            "total_s": 7.4241,
+            "pp_tps": 16.3,
+            "tg_tps": 22.5,
+            "text_sha": "812063d5c4fa"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.531,
+            "total_s": 7.6699,
+            "pp_tps": 15.8,
+            "tg_tps": 22.0,
+            "text_sha": "007c68037b3c"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5961,
+            "total_s": 7.3232,
+            "pp_tps": 16.1,
+            "tg_tps": 24.1,
+            "text_sha": "c343fb96f133"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6366,
+            "total_s": 6.9037,
+            "pp_tps": 16.0,
+            "tg_tps": 26.1,
+            "text_sha": "08333d39e797"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4616,
+            "total_s": 7.4578,
+            "pp_tps": 15.1,
+            "tg_tps": 22.6,
+            "text_sha": "a1680569f407"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4183,
+            "total_s": 7.3649,
+            "pp_tps": 15.3,
+            "tg_tps": 22.9,
+            "text_sha": "02603ab394ac"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5019,
+            "total_s": 7.6941,
+            "pp_tps": 15.9,
+            "tg_tps": 21.8,
+            "text_sha": "7d1c1a5773d0"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5253,
+            "total_s": 7.577,
+            "pp_tps": 15.7,
+            "tg_tps": 22.8,
+            "text_sha": "58f4a9046899"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.5721,
+            "total_s": 7.3223,
+            "pp_tps": 16.6,
+            "tg_tps": 23.9,
+            "text_sha": "64997cf625e4"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.416,
+            "total_s": 6.7456,
+            "pp_tps": 15.6,
+            "tg_tps": 26.3,
+            "text_sha": "f472501a3c7a"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5167,
+            "total_s": 7.9883,
+            "pp_tps": 15.3,
+            "tg_tps": 20.7,
+            "text_sha": "00d808aa7d7e"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3271,
+            "total_s": 7.1873,
+            "pp_tps": 15.7,
+            "tg_tps": 23.1,
+            "text_sha": "193d769c79b3"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5765,
+            "total_s": 7.2719,
+            "pp_tps": 15.6,
+            "tg_tps": 24.1,
+            "text_sha": "4e4d72da68d9"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7705,
+            "total_s": 7.9646,
+            "pp_tps": 15.7,
+            "tg_tps": 22.5,
+            "text_sha": "6ea84c7557a4"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "label": "r6_r2",
+    "exe": "/tmp/r6-build/strata",
+    "pcie_frac": 0.25,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4166,
+        "total_s": 8.2081,
+        "pp_tps": 15.2,
+        "tg_tps": 20.7,
+        "text_sha": "ed4acd3aa593"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 92,
+        "ttft_s": 9.8584,
+        "total_s": 13.894,
+        "pp_tps": 348.7,
+        "tg_tps": 22.5,
+        "text_sha": "6386df867d74"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.7895,
+        "total_s": 28.7655,
+        "pp_tps": 129.0,
+        "tg_tps": 20.2,
+        "text_sha": "f8b94df047ea"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.5702,
+        "total_s": 36.5337,
+        "pp_tps": 180.7,
+        "tg_tps": 20.3,
+        "text_sha": "f7fcfe4e3628"
+      },
+      "mixed20": {
+        "mean_tg": 22.91,
+        "median_tg": 22.75,
+        "mean_pp": 16.27,
+        "median_ttft": 1.5849,
+        "shas": [
+          "ab1757c30acf",
+          "b81611408166",
+          "d671f2c8f005",
+          "d0cc75067ed1",
+          "6990cb7a5741",
+          "1cb57a468cee",
+          "ddfe37e0a5ff",
+          "68ea18e80d67",
+          "acaf857c808b",
+          "94fbedb20bfe",
+          "f94986c85a7f",
+          "dc618d5a9534",
+          "e9732aeacfe9",
+          "b0baf63dd954",
+          "9ff8a54b448e",
+          "7c31d7f1f0af",
+          "844d0c5d0ded",
+          "c5f70f327e1e",
+          "76916f21a9dc",
+          "4ecbbae2c3a4"
+        ],
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.6402,
+            "total_s": 7.19,
+            "pp_tps": 29.0,
+            "tg_tps": 22.9,
+            "text_sha": "ab1757c30acf"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7982,
+            "total_s": 8.2683,
+            "pp_tps": 16.0,
+            "tg_tps": 21.2,
+            "text_sha": "b81611408166"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.784,
+            "total_s": 8.1997,
+            "pp_tps": 16.0,
+            "tg_tps": 21.2,
+            "text_sha": "d671f2c8f005"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6225,
+            "total_s": 8.0139,
+            "pp_tps": 15.5,
+            "tg_tps": 21.0,
+            "text_sha": "d0cc75067ed1"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.2478,
+            "total_s": 7.547,
+            "pp_tps": 15.8,
+            "tg_tps": 26.7,
+            "text_sha": "6990cb7a5741"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6062,
+            "total_s": 7.6721,
+            "pp_tps": 16.2,
+            "tg_tps": 22.2,
+            "text_sha": "1cb57a468cee"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4722,
+            "total_s": 7.4666,
+            "pp_tps": 16.0,
+            "tg_tps": 22.4,
+            "text_sha": "ddfe37e0a5ff"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5568,
+            "total_s": 7.7207,
+            "pp_tps": 15.6,
+            "tg_tps": 21.9,
+            "text_sha": "68ea18e80d67"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.7248,
+            "total_s": 7.4129,
+            "pp_tps": 15.4,
+            "tg_tps": 24.2,
+            "text_sha": "acaf857c808b"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6479,
+            "total_s": 7.1125,
+            "pp_tps": 15.7,
+            "tg_tps": 25.2,
+            "text_sha": "94fbedb20bfe"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 124,
+            "ttft_s": 1.4652,
+            "total_s": 7.6147,
+            "pp_tps": 15.0,
+            "tg_tps": 21.2,
+            "text_sha": "f94986c85a7f"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4155,
+            "total_s": 7.3401,
+            "pp_tps": 15.5,
+            "tg_tps": 22.8,
+            "text_sha": "dc618d5a9534"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.4968,
+            "total_s": 7.6512,
+            "pp_tps": 16.0,
+            "tg_tps": 21.9,
+            "text_sha": "e9732aeacfe9"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.568,
+            "total_s": 7.7002,
+            "pp_tps": 14.6,
+            "tg_tps": 23.2,
+            "text_sha": "b0baf63dd954"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.596,
+            "total_s": 7.4035,
+            "pp_tps": 16.4,
+            "tg_tps": 23.6,
+            "text_sha": "9ff8a54b448e"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4677,
+            "total_s": 6.837,
+            "pp_tps": 15.2,
+            "tg_tps": 26.2,
+            "text_sha": "7c31d7f1f0af"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.539,
+            "total_s": 8.0086,
+            "pp_tps": 15.4,
+            "tg_tps": 20.6,
+            "text_sha": "844d0c5d0ded"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3197,
+            "total_s": 7.257,
+            "pp_tps": 15.7,
+            "tg_tps": 22.8,
+            "text_sha": "c5f70f327e1e"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5738,
+            "total_s": 7.2691,
+            "pp_tps": 15.5,
+            "tg_tps": 24.2,
+            "text_sha": "76916f21a9dc"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.9714,
+            "total_s": 8.0805,
+            "pp_tps": 14.9,
+            "tg_tps": 22.7,
+            "text_sha": "4ecbbae2c3a4"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "label": "base_r3",
+    "exe": "/home/ron/repos/ministrata1034/terminal/build-q4lite/strata",
+    "pcie_frac": 0.25,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4012,
+        "total_s": 8.0512,
+        "pp_tps": 15.7,
+        "tg_tps": 21.0,
+        "text_sha": "9e5d1e69f823"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 74,
+        "ttft_s": 10.0265,
+        "total_s": 13.3988,
+        "pp_tps": 342.8,
+        "tg_tps": 21.6,
+        "text_sha": "9e20db117cbf"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 14.3882,
+        "total_s": 28.823,
+        "pp_tps": 125.0,
+        "tg_tps": 23.1,
+        "text_sha": "59265ab07466"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.6924,
+        "total_s": 36.4722,
+        "pp_tps": 179.9,
+        "tg_tps": 21.1,
+        "text_sha": "e5c6285c12bb"
+      },
+      "mixed20": {
+        "mean_tg": 23.09,
+        "median_tg": 23.05,
+        "mean_pp": 15.59,
+        "median_ttft": 1.5784,
+        "shas": [
+          "6a43e8beb094",
+          "9df99e666e4e",
+          "e80d11fd5378",
+          "275bf698b157",
+          "1dcb1860caee",
+          "23f7e53410e6",
+          "96203e8480d8",
+          "53dfa51b57c3",
+          "cb94440777de",
+          "744cb860c115",
+          "c1cd44d8a31e",
+          "d6c2296f24db",
+          "3206bf943295",
+          "a3216cb96edb",
+          "64997cf625e4",
+          "9f98f854d76a",
+          "a8da41905429",
+          "e63da93e56bf",
+          "76916f21a9dc",
+          "0cce6703ac50"
+        ],
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.6077,
+            "total_s": 7.5802,
+            "pp_tps": 16.5,
+            "tg_tps": 23.0,
+            "text_sha": "6a43e8beb094"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.9288,
+            "total_s": 8.1781,
+            "pp_tps": 15.3,
+            "tg_tps": 22.2,
+            "text_sha": "9df99e666e4e"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7523,
+            "total_s": 8.0735,
+            "pp_tps": 16.0,
+            "tg_tps": 21.7,
+            "text_sha": "e80d11fd5378"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6042,
+            "total_s": 8.0903,
+            "pp_tps": 15.4,
+            "tg_tps": 20.8,
+            "text_sha": "275bf698b157"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.0139,
+            "total_s": 7.5176,
+            "pp_tps": 17.2,
+            "tg_tps": 25.2,
+            "text_sha": "1dcb1860caee"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5678,
+            "total_s": 7.2954,
+            "pp_tps": 16.5,
+            "tg_tps": 23.8,
+            "text_sha": "23f7e53410e6"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4534,
+            "total_s": 7.6416,
+            "pp_tps": 16.0,
+            "tg_tps": 21.7,
+            "text_sha": "96203e8480d8"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5288,
+            "total_s": 7.6248,
+            "pp_tps": 14.7,
+            "tg_tps": 23.1,
+            "text_sha": "53dfa51b57c3"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5983,
+            "total_s": 7.4608,
+            "pp_tps": 15.9,
+            "tg_tps": 23.5,
+            "text_sha": "cb94440777de"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.9203,
+            "total_s": 7.2975,
+            "pp_tps": 14.5,
+            "tg_tps": 25.5,
+            "text_sha": "744cb860c115"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4359,
+            "total_s": 7.7424,
+            "pp_tps": 15.2,
+            "tg_tps": 21.3,
+            "text_sha": "c1cd44d8a31e"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4159,
+            "total_s": 7.291,
+            "pp_tps": 15.4,
+            "tg_tps": 23.1,
+            "text_sha": "d6c2296f24db"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.4809,
+            "total_s": 7.3363,
+            "pp_tps": 16.0,
+            "tg_tps": 23.4,
+            "text_sha": "3206bf943295"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.7929,
+            "total_s": 7.9183,
+            "pp_tps": 14.5,
+            "tg_tps": 22.2,
+            "text_sha": "a3216cb96edb"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.589,
+            "total_s": 7.5605,
+            "pp_tps": 16.5,
+            "tg_tps": 22.8,
+            "text_sha": "64997cf625e4"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4208,
+            "total_s": 6.8704,
+            "pp_tps": 15.5,
+            "tg_tps": 25.7,
+            "text_sha": "9f98f854d76a"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5184,
+            "total_s": 7.7823,
+            "pp_tps": 15.5,
+            "tg_tps": 21.5,
+            "text_sha": "a8da41905429"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3164,
+            "total_s": 7.2218,
+            "pp_tps": 15.8,
+            "tg_tps": 22.9,
+            "text_sha": "e63da93e56bf"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5526,
+            "total_s": 7.5768,
+            "pp_tps": 13.9,
+            "tg_tps": 24.3,
+            "text_sha": "76916f21a9dc"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7715,
+            "total_s": 7.6986,
+            "pp_tps": 15.5,
+            "tg_tps": 24.0,
+            "text_sha": "0cce6703ac50"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "label": "r6_r3",
+    "exe": "/tmp/r6-build/strata",
+    "pcie_frac": 0.25,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.392,
+        "total_s": 7.9932,
+        "pp_tps": 15.7,
+        "tg_tps": 21.2,
+        "text_sha": "50a8df634427"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 110,
+        "ttft_s": 9.7661,
+        "total_s": 23.9224,
+        "pp_tps": 173.1,
+        "tg_tps": 22.0,
+        "text_sha": "17b1feb0ae3d"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 14.127,
+        "total_s": 28.6721,
+        "pp_tps": 126.9,
+        "tg_tps": 22.1,
+        "text_sha": "781126f6179d"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.5883,
+        "total_s": 36.5194,
+        "pp_tps": 180.8,
+        "tg_tps": 20.3,
+        "text_sha": "f7fcfe4e3628"
+      },
+      "mixed20": {
+        "mean_tg": 23.01,
+        "median_tg": 22.75,
+        "mean_pp": 15.81,
+        "median_ttft": 1.5642,
+        "shas": [
+          "4c98c20743b6",
+          "9fccafb75bc4",
+          "d617a47c6529",
+          "34907e69343d",
+          "1dcb1860caee",
+          "d8695c91b4c4",
+          "8bbe4c905384",
+          "bf8104d3ebb4",
+          "651525e72048",
+          "94fbedb20bfe",
+          "bed8027682f6",
+          "ec0aecd431f2",
+          "a7f94a549777",
+          "4cd7732c58bc",
+          "0ff80d85afa2",
+          "99bdbf157108",
+          "bd6e4a72ce57",
+          "b9d710027496",
+          "0ea9dac149a5",
+          "b55cec481d39"
+        ],
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.6099,
+            "total_s": 7.2854,
+            "pp_tps": 16.5,
+            "tg_tps": 24.5,
+            "text_sha": "4c98c20743b6"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7537,
+            "total_s": 8.1447,
+            "pp_tps": 16.3,
+            "tg_tps": 21.4,
+            "text_sha": "9fccafb75bc4"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7372,
+            "total_s": 7.8752,
+            "pp_tps": 16.0,
+            "tg_tps": 22.6,
+            "text_sha": "d617a47c6529"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5924,
+            "total_s": 8.1141,
+            "pp_tps": 15.5,
+            "tg_tps": 20.6,
+            "text_sha": "34907e69343d"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.0295,
+            "total_s": 7.4208,
+            "pp_tps": 17.0,
+            "tg_tps": 25.9,
+            "text_sha": "1dcb1860caee"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6366,
+            "total_s": 7.6023,
+            "pp_tps": 15.9,
+            "tg_tps": 22.8,
+            "text_sha": "d8695c91b4c4"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.435,
+            "total_s": 7.7944,
+            "pp_tps": 16.1,
+            "tg_tps": 21.0,
+            "text_sha": "8bbe4c905384"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.4984,
+            "total_s": 7.8083,
+            "pp_tps": 15.9,
+            "tg_tps": 21.4,
+            "text_sha": "bf8104d3ebb4"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6397,
+            "total_s": 7.4085,
+            "pp_tps": 15.6,
+            "tg_tps": 24.0,
+            "text_sha": "651525e72048"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6963,
+            "total_s": 6.9046,
+            "pp_tps": 15.6,
+            "tg_tps": 26.6,
+            "text_sha": "94fbedb20bfe"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 124,
+            "ttft_s": 1.4262,
+            "total_s": 7.5916,
+            "pp_tps": 13.9,
+            "tg_tps": 22.2,
+            "text_sha": "bed8027682f6"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.3879,
+            "total_s": 6.9771,
+            "pp_tps": 15.6,
+            "tg_tps": 24.6,
+            "text_sha": "ec0aecd431f2"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5521,
+            "total_s": 7.367,
+            "pp_tps": 15.8,
+            "tg_tps": 23.4,
+            "text_sha": "a7f94a549777"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5149,
+            "total_s": 7.7718,
+            "pp_tps": 15.9,
+            "tg_tps": 21.7,
+            "text_sha": "4cd7732c58bc"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.5687,
+            "total_s": 7.589,
+            "pp_tps": 16.4,
+            "tg_tps": 22.7,
+            "text_sha": "0ff80d85afa2"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4254,
+            "total_s": 6.6854,
+            "pp_tps": 15.6,
+            "tg_tps": 26.8,
+            "text_sha": "99bdbf157108"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4998,
+            "total_s": 8.179,
+            "pp_tps": 15.5,
+            "tg_tps": 19.9,
+            "text_sha": "bd6e4a72ce57"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3103,
+            "total_s": 7.5569,
+            "pp_tps": 15.9,
+            "tg_tps": 21.3,
+            "text_sha": "b9d710027496"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5597,
+            "total_s": 7.4116,
+            "pp_tps": 15.5,
+            "tg_tps": 23.4,
+            "text_sha": "0ea9dac149a5"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7537,
+            "total_s": 7.7514,
+            "pp_tps": 15.8,
+            "tg_tps": 23.4,
+            "text_sha": "b55cec481d39"
+          }
+        ]
+      }
+    }
+  }
+]

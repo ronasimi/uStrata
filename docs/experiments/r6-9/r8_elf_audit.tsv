@@ -1,0 +1,78 @@
+Total gfx1034 kernels audited: 2534
+Kernels with register spills (>0 B scratch): 61
+
+--- TOP SPILLING KERNELS ---
+obj	kernel	wave	vgpr	sgpr	lds	spill_B	occ_w
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1764	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	1576	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	192	1512	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	1476	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1360	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1228	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1200	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	192	1148	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	160	1112	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	952	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	948	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	160	860	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	764	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	192	684	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	160	596	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	540	4
+fused_gr.cu.o	void strata::kernels::	32	256	30	33024	524	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	33024	524	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	33024	492	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	96	468	4
+native_flash_attn.cu.o	strata::kernels::	32	256	42	16640	428	4
+qsa_select.cu.o	void strata::kernels::	32	128	107	32908	428	8
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	400	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	400	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	28896	368	4
+
+--- HOT KERNELS (VGPR / OCCUPANCY / SPILL) ---
+obj	kernel	wave	vgpr	sgpr	lds	spill_B	occ_w
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1764	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	1576	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	192	1512	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	1476	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1360	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1228	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	256	1200	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	192	1148	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	160	1112	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	952	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	224	948	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	160	860	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	764	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	192	684	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	160	596	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	540	4
+fused_gr.cu.o	void strata::kernels::	32	256	30	33024	524	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	33024	524	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	33024	492	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	96	468	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	400	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	400	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	28896	368	4
+fused_gr.cu.o	void strata::kernels::	32	256	30	28896	340	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	28896	332	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	24768	236	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	96	228	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	64	192	4
+fused_gr.cu.o	void strata::kernels::	32	256	30	24768	160	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	24768	160	4
+iq_kernels.cu.o	void strata::kernels::	32	128	62	19712	156	8
+fused_gr.cu.o	void strata::kernels::	32	256	26	96	112	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	20640	104	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	96	72	4
+fused_gr.cu.o	void strata::kernels::	32	256	22	128	68	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	68	4
+iq_kernels.cu.o	void strata::kernels::	32	128	62	15616	68	8
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	56	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	128	56	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	20640	24	4
+fused_gr.cu.o	void strata::kernels::	32	256	26	20640	24	4
+fused_gr.cu.o	void strata::kernels::	32	256	54	16516	16	4
+iq_kernels.cu.o	void strata::kernels::	32	128	62	19712	16	8
+iq_kernels.cu.o	void strata::kernels::	32	128	62	15616	12	8
+fused_gr.cu.o	void strata::kernels::	32	255	47	10324	0	4

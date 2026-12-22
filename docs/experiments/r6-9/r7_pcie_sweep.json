@@ -1,0 +1,1322 @@
+[
+  {
+    "label": "pf_15",
+    "pcie_frac": 0.15,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.5114,
+        "total_s": 8.2121,
+        "pp_tps": 15.6,
+        "tg_tps": 20.4,
+        "text_sha": "cbe9dbb0a8de"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 88,
+        "ttft_s": 9.6372,
+        "total_s": 13.777,
+        "pp_tps": 356.8,
+        "tg_tps": 20.9,
+        "text_sha": "a4c222f0284e"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.7272,
+        "total_s": 28.167,
+        "pp_tps": 129.9,
+        "tg_tps": 21.9,
+        "text_sha": "92d727cedcde"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.3379,
+        "total_s": 36.1943,
+        "pp_tps": 182.8,
+        "tg_tps": 20.2,
+        "text_sha": "efa20ad4e162"
+      },
+      "mixed20": {
+        "mean_tg": 22.37,
+        "median_tg": 22.1,
+        "stdev_tg": 1.48,
+        "mean_pp": 15.21,
+        "median_ttft": 1.698,
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.7391,
+            "total_s": 7.6992,
+            "pp_tps": 15.6,
+            "tg_tps": 23.2,
+            "text_sha": "b5dca0509e5c"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.9102,
+            "total_s": 8.5582,
+            "pp_tps": 15.5,
+            "tg_tps": 20.4,
+            "text_sha": "59f6e87b13a0"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.9386,
+            "total_s": 8.3206,
+            "pp_tps": 15.1,
+            "tg_tps": 21.4,
+            "text_sha": "d701ad93ba78"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.7363,
+            "total_s": 8.4437,
+            "pp_tps": 14.7,
+            "tg_tps": 20.0,
+            "text_sha": "188c2498e0d8"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.1822,
+            "total_s": 7.7,
+            "pp_tps": 16.3,
+            "tg_tps": 25.1,
+            "text_sha": "1dcb1860caee"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.7021,
+            "total_s": 7.5192,
+            "pp_tps": 15.7,
+            "tg_tps": 23.4,
+            "text_sha": "0028b79b652b"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5841,
+            "total_s": 7.61,
+            "pp_tps": 15.2,
+            "tg_tps": 22.5,
+            "text_sha": "b59830fb678c"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.636,
+            "total_s": 8.1443,
+            "pp_tps": 15.2,
+            "tg_tps": 20.5,
+            "text_sha": "cd7ecc7c4813"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.731,
+            "total_s": 7.9806,
+            "pp_tps": 15.3,
+            "tg_tps": 21.6,
+            "text_sha": "afaa8d734e5a"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.7738,
+            "total_s": 7.2372,
+            "pp_tps": 15.2,
+            "tg_tps": 25.0,
+            "text_sha": "fb1cf57f6c9a"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.566,
+            "total_s": 7.7829,
+            "pp_tps": 14.5,
+            "tg_tps": 21.6,
+            "text_sha": "9ec47120952c"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.5437,
+            "total_s": 7.3102,
+            "pp_tps": 14.7,
+            "tg_tps": 23.7,
+            "text_sha": "13fa37ad7edf"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.6137,
+            "total_s": 7.7685,
+            "pp_tps": 15.3,
+            "tg_tps": 21.9,
+            "text_sha": "16cdfc24a638"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6938,
+            "total_s": 7.8018,
+            "pp_tps": 15.1,
+            "tg_tps": 22.3,
+            "text_sha": "5032f5be052e"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.7134,
+            "total_s": 7.771,
+            "pp_tps": 15.8,
+            "tg_tps": 22.4,
+            "text_sha": "64997cf625e4"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.5414,
+            "total_s": 7.1339,
+            "pp_tps": 15.0,
+            "tg_tps": 24.7,
+            "text_sha": "d9f5c49a5f63"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.6589,
+            "total_s": 7.9506,
+            "pp_tps": 14.7,
+            "tg_tps": 21.3,
+            "text_sha": "400692452754"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3981,
+            "total_s": 7.6529,
+            "pp_tps": 15.4,
+            "tg_tps": 21.3,
+            "text_sha": "00aa8fb64664"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.6832,
+            "total_s": 7.558,
+            "pp_tps": 15.0,
+            "tg_tps": 23.2,
+            "text_sha": "4e4d72da68d9"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.9299,
+            "total_s": 8.2142,
+            "pp_tps": 15.0,
+            "tg_tps": 21.9,
+            "text_sha": "272aa8b0b7d7"
+          }
+        ]
+      }
+    },
+    "timing_lines": [
+      "strata serve: KV streaming: 98.29% of 15820 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 25 windows, avg T 2.08, 1.84 tokens/window, 78.35 ms/window = adapt wait 5.19 + verify 66.81 (GPU-reach wait 25.84 + per-layer host 36.73 [plan 0.08 actq 0.14 jobs 0.03 CPU 36.45] + stage 0.01) + commit/emit 0.04 + draft 6.28 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.88 (8.08 entries), VRAM hits 7.90, PCIe 0.66; 19.2 swaps/window",
+      "strata decode adapt overlap: 314 windows took swaps still landing, a layer waited 1.25 ms in all so far",
+      "strata serve: decode expert cache hit rate: 49.4% (7898 hits / 15981 lookups); 659 more read by the GPU over PCIe or from another GPU (4.0% of all 16640 routed)",
+      "strata serve: KV streaming: 97.78% of 19340 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 41 windows, avg T 2.00, 1.56 tokens/window, 76.57 ms/window = adapt wait 5.69 + verify 64.46 (GPU-reach wait 25.46 + per-layer host 34.93 [plan 0.08 actq 0.13 jobs 0.03 CPU 34.66] + stage 0.01) + commit/emit 0.04 + draft 6.35 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.76 (7.65 entries), VRAM hits 7.74, PCIe 0.61; 20.6 swaps/window",
+      "strata decode adapt overlap: 324 windows took swaps still landing, a layer waited 1.29 ms in all so far",
+      "strata serve: decode expert cache hit rate: 50.3% (12700 hits / 25238 lookups); 1002 more read by the GPU over PCIe or from another GPU (3.8% of all 26240 routed)",
+      "strata serve: KV streaming: 98.44% of 16720 block reads hit VRAM, 1.0 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 2.04, 1.77 tokens/window, 78.31 ms/window = adapt wait 5.77 + verify 66.17 (GPU-reach wait 25.64 + per-layer host 36.37 [plan 0.08 actq 0.14 jobs 0.03 CPU 36.09] + stage 0.01) + commit/emit 0.04 + draft 6.31 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 7.01 (7.96 entries), VRAM hits 7.68, PCIe 0.67; 21.5 swaps/window",
+      "strata decode adapt overlap: 331 windows took swaps still landing, a layer waited 1.32 ms in all so far",
+      "strata serve: decode expert cache hit rate: 49.1% (7985 hits / 16267 lookups); 693 more read by the GPU over PCIe or from another GPU (4.1% of all 16960 routed)",
+      "strata serve: KV streaming: 97.83% of 19320 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 34 windows, avg T 2.06, 1.88 tokens/window, 85.59 ms/window = adapt wait 6.16 + verify 73.02 (GPU-reach wait 25.70 + per-layer host 43.13 [plan 0.08 actq 0.14 jobs 0.03 CPU 42.85] + stage 0.01) + commit/emit 0.03 + draft 6.35 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 8.03 (9.63 entries), VRAM hits 6.01, PCIe 0.83; 22.2 swaps/window",
+      "strata decode adapt overlap: 339 windows took swaps still landing, a layer waited 1.35 ms in all so far",
+      "strata serve: decode expert cache hit rate: 38.4% (8171 hits / 21263 lookups); 1137 more read by the GPU over PCIe or from another GPU (5.1% of all 22400 routed)",
+      "strata serve: KV streaming: 98.25% of 15460 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 25 windows, avg T 1.96, 1.84 tokens/window, 73.23 ms/window = adapt wait 4.85 + verify 62.00 (GPU-reach wait 25.34 + per-layer host 32.64 [plan 0.07 actq 0.13 jobs 0.03 CPU 32.38] + stage 0.01) + commit/emit 0.04 + draft 6.30 + adapt join 0.01 + other 0.03; per layer-window: CPU experts 6.34 (7.08 entries), VRAM hits 8.06, PCIe 0.54; 20.7 swaps/window",
+      "strata decode adapt overlap: 345 windows took swaps still landing, a layer waited 1.37 ms in all so far",
+      "strata serve: decode expert cache hit rate: 53.2% (8061 hits / 15145 lookups); 535 more read by the GPU over PCIe or from another GPU (3.4% of all 15680 routed)",
+      "strata serve: KV streaming: 97.63% of 18140 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 33 windows, avg T 2.15, 1.94 tokens/window, 92.09 ms/window = adapt wait 6.51 + verify 79.15 (GPU-reach wait 26.20 + per-layer host 48.60 [plan 0.08 actq 0.14 jobs 0.04 CPU 48.29] + stage 0.01) + commit/emit 0.03 + draft 6.36 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 8.97 (10.90 entries), VRAM hits 5.32, PCIe 0.99; 23.3 swaps/window",
+      "strata decode adapt overlap: 353 windows took swaps still landing, a layer waited 1.41 ms in all so far",
+      "strata serve: decode expert cache hit rate: 32.8% (7028 hits / 21410 lookups); 1310 more read by the GPU over PCIe or from another GPU (5.8% of all 22720 routed)",
+      "strata serve: KV streaming: 98.38% of 17290 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 1.96, 1.77 tokens/window, 75.92 ms/window = adapt wait 5.07 + verify 64.50 (GPU-reach wait 25.28 + per-layer host 35.19 [plan 0.07 actq 0.13 jobs 0.03 CPU 34.93] + stage 0.01) + commit/emit 0.03 + draft 6.28 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.70 (7.74 entries), VRAM hits 7.32, PCIe 0.63; 18.7 swaps/window",
+      "strata decode adapt overlap: 359 windows took swaps still landing, a layer waited 1.43 ms in all so far",
+      "strata serve: decode expert cache hit rate: 48.6% (7614 hits / 15665 lookups); 655 more read by the GPU over PCIe or from another GPU (4.0% of all 16320 routed)",
+      "strata serve: KV streaming: 97.78% of 19840 block reads hit VRAM, 1.8 MiB read from RAM",
+      "strata diag-pool (end): calls 69954 batches 70066 phases 70066 experts 652876 entries 947990 workers 3 host_works 1 numa_slices 0 run_ms 100007.639 wp_before_ms 3.090 phase_ms 99974.757 wp_after_ms 7.054 quant_ms 0.000 worker_busy_ms 292612.965 worker_wake_ms 93682.829 worker_tasks 1659434 host_busy_ms 97625.186 host_tasks 556733"
+    ]
+  },
+  {
+    "label": "pf_20",
+    "pcie_frac": 0.2,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4695,
+        "total_s": 8.6273,
+        "pp_tps": 15.2,
+        "tg_tps": 19.2,
+        "text_sha": "6375c8e3f877"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 108,
+        "ttft_s": 9.751,
+        "total_s": 24.0716,
+        "pp_tps": 172.4,
+        "tg_tps": 21.1,
+        "text_sha": "335d5ce4d54e"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.916,
+        "total_s": 28.6813,
+        "pp_tps": 128.6,
+        "tg_tps": 20.7,
+        "text_sha": "17178dd8118c"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.4198,
+        "total_s": 36.0804,
+        "pp_tps": 181.9,
+        "tg_tps": 21.3,
+        "text_sha": "b207ebdff8e9"
+      },
+      "mixed20": {
+        "mean_tg": 22.86,
+        "median_tg": 22.7,
+        "stdev_tg": 1.48,
+        "mean_pp": 15.44,
+        "median_ttft": 1.6377,
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.6735,
+            "total_s": 7.6206,
+            "pp_tps": 16.2,
+            "tg_tps": 23.1,
+            "text_sha": "06a13f64f2d9"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.863,
+            "total_s": 8.3486,
+            "pp_tps": 15.5,
+            "tg_tps": 21.3,
+            "text_sha": "ec0cd6c318ee"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.8517,
+            "total_s": 8.2326,
+            "pp_tps": 15.6,
+            "tg_tps": 21.4,
+            "text_sha": "d617a47c6529"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6719,
+            "total_s": 8.0499,
+            "pp_tps": 15.1,
+            "tg_tps": 21.2,
+            "text_sha": "e862cb0a1397"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.1726,
+            "total_s": 7.5907,
+            "pp_tps": 16.3,
+            "tg_tps": 25.8,
+            "text_sha": "a4a09b9d06b8"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6412,
+            "total_s": 7.5688,
+            "pp_tps": 16.0,
+            "tg_tps": 22.9,
+            "text_sha": "0028b79b652b"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5085,
+            "total_s": 7.6582,
+            "pp_tps": 15.7,
+            "tg_tps": 21.9,
+            "text_sha": "7744703923d6"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5889,
+            "total_s": 8.0444,
+            "pp_tps": 15.3,
+            "tg_tps": 20.8,
+            "text_sha": "2db3fdf4d10a"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.7118,
+            "total_s": 7.4811,
+            "pp_tps": 15.4,
+            "tg_tps": 23.8,
+            "text_sha": "cd7cb9158dc8"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.7325,
+            "total_s": 7.1123,
+            "pp_tps": 15.5,
+            "tg_tps": 25.5,
+            "text_sha": "08333d39e797"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 124,
+            "ttft_s": 1.538,
+            "total_s": 7.4807,
+            "pp_tps": 14.6,
+            "tg_tps": 22.1,
+            "text_sha": "67ed9c7d6ed3"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4831,
+            "total_s": 7.1809,
+            "pp_tps": 15.0,
+            "tg_tps": 24.1,
+            "text_sha": "d37a460e0c7e"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5766,
+            "total_s": 7.5845,
+            "pp_tps": 15.6,
+            "tg_tps": 22.5,
+            "text_sha": "839dba1eb76e"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6096,
+            "total_s": 7.5653,
+            "pp_tps": 15.4,
+            "tg_tps": 23.1,
+            "text_sha": "6c7a7ebabaca"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.6482,
+            "total_s": 7.4081,
+            "pp_tps": 16.1,
+            "tg_tps": 23.9,
+            "text_sha": "cbffd7a35172"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.5256,
+            "total_s": 7.0882,
+            "pp_tps": 14.9,
+            "tg_tps": 25.0,
+            "text_sha": "99bdbf157108"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.6237,
+            "total_s": 7.9647,
+            "pp_tps": 14.7,
+            "tg_tps": 21.3,
+            "text_sha": "2e0d82ebfafc"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.353,
+            "total_s": 7.1583,
+            "pp_tps": 15.5,
+            "tg_tps": 23.4,
+            "text_sha": "024a3047333c"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.6342,
+            "total_s": 7.6573,
+            "pp_tps": 15.2,
+            "tg_tps": 22.5,
+            "text_sha": "5ef3ee45d962"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.8836,
+            "total_s": 8.2886,
+            "pp_tps": 15.2,
+            "tg_tps": 21.5,
+            "text_sha": "6ea84c7557a4"
+          }
+        ]
+      }
+    },
+    "timing_lines": [
+      "strata serve: KV streaming: 98.35% of 15800 block reads hit VRAM, 1.0 MiB read from RAM",
+      "strata decode timing: 27 windows, avg T 2.11, 1.70 tokens/window, 77.59 ms/window = adapt wait 5.37 + verify 65.88 (GPU-reach wait 26.11 + per-layer host 35.49 [plan 0.08 actq 0.14 jobs 0.03 CPU 35.22] + stage 0.01) + commit/emit 0.03 + draft 6.27 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.72 (7.82 entries), VRAM hits 8.13, PCIe 0.94; 19.6 swaps/window",
+      "strata decode adapt overlap: 308 windows took swaps still landing, a layer waited 1.15 ms in all so far",
+      "strata serve: decode expert cache hit rate: 51.0% (8778 hits / 17221 lookups); 1019 more read by the GPU over PCIe or from another GPU (5.6% of all 18240 routed)",
+      "strata serve: KV streaming: 97.95% of 20930 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 37 windows, avg T 2.03, 1.73 tokens/window, 75.69 ms/window = adapt wait 5.45 + verify 63.80 (GPU-reach wait 25.69 + per-layer host 33.99 [plan 0.08 actq 0.13 jobs 0.03 CPU 33.72] + stage 0.01) + commit/emit 0.04 + draft 6.36 + adapt join 0.01 + other 0.03; per layer-window: CPU experts 6.56 (7.45 entries), VRAM hits 7.87, PCIe 0.89; 22.4 swaps/window",
+      "strata decode adapt overlap: 317 windows took swaps still landing, a layer waited 1.18 ms in all so far",
+      "strata serve: decode expert cache hit rate: 51.4% (11650 hits / 22671 lookups); 1329 more read by the GPU over PCIe or from another GPU (5.5% of all 24000 routed)",
+      "strata serve: KV streaming: 98.29% of 15190 block reads hit VRAM, 1.0 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 1.96, 1.77 tokens/window, 72.84 ms/window = adapt wait 4.98 + verify 61.51 (GPU-reach wait 25.33 + per-layer host 32.15 [plan 0.07 actq 0.13 jobs 0.02 CPU 31.90] + stage 0.01) + commit/emit 0.03 + draft 6.28 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.25 (7.05 entries), VRAM hits 7.81, PCIe 0.83; 18.6 swaps/window",
+      "strata decode adapt overlap: 323 windows took swaps still landing, a layer waited 1.20 ms in all so far",
+      "strata serve: decode expert cache hit rate: 52.5% (8118 hits / 15453 lookups); 867 more read by the GPU over PCIe or from another GPU (5.3% of all 16320 routed)",
+      "strata serve: KV streaming: 97.74% of 18560 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 35 windows, avg T 2.09, 1.83 tokens/window, 83.97 ms/window = adapt wait 6.94 + verify 70.66 (GPU-reach wait 25.98 + per-layer host 40.45 [plan 0.08 actq 0.14 jobs 0.03 CPU 40.17] + stage 0.01) + commit/emit 0.05 + draft 6.30 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 7.41 (9.16 entries), VRAM hits 6.42, PCIe 1.11; 24.3 swaps/window",
+      "strata decode adapt overlap: 332 windows took swaps still landing, a layer waited 1.24 ms in all so far",
+      "strata serve: decode expert cache hit rate: 41.2% (8986 hits / 21804 lookups); 1556 more read by the GPU over PCIe or from another GPU (6.7% of all 23360 routed)",
+      "strata serve: KV streaming: 98.35% of 16320 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 27 windows, avg T 1.96, 1.70 tokens/window, 72.07 ms/window = adapt wait 4.57 + verify 61.14 (GPU-reach wait 25.28 + per-layer host 31.84 [plan 0.07 actq 0.13 jobs 0.02 CPU 31.58] + stage 0.01) + commit/emit 0.04 + draft 6.28 + adapt join 0.01 + other 0.03; per layer-window: CPU experts 6.14 (6.96 entries), VRAM hits 7.97, PCIe 0.77; 19.7 swaps/window",
+      "strata decode adapt overlap: 338 windows took swaps still landing, a layer waited 1.26 ms in all so far",
+      "strata serve: decode expert cache hit rate: 53.4% (8610 hits / 16128 lookups); 832 more read by the GPU over PCIe or from another GPU (4.9% of all 16960 routed)",
+      "strata serve: KV streaming: 97.82% of 19720 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 34 windows, avg T 2.21, 1.88 tokens/window, 91.02 ms/window = adapt wait 6.35 + verify 78.24 (GPU-reach wait 26.61 + per-layer host 47.19 [plan 0.08 actq 0.15 jobs 0.03 CPU 46.88] + stage 0.01) + commit/emit 0.04 + draft 6.36 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 8.57 (10.72 entries), VRAM hits 5.53, PCIe 1.39; 22.6 swaps/window",
+      "strata decode adapt overlap: 346 windows took swaps still landing, a layer waited 1.30 ms in all so far",
+      "strata serve: decode expert cache hit rate: 34.0% (7518 hits / 22102 lookups); 1898 more read by the GPU over PCIe or from another GPU (7.9% of all 24000 routed)",
+      "strata serve: KV streaming: 98.48% of 18390 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 2.04, 1.77 tokens/window, 77.61 ms/window = adapt wait 5.58 + verify 65.66 (GPU-reach wait 25.71 + per-layer host 35.79 [plan 0.08 actq 0.13 jobs 0.03 CPU 35.52] + stage 0.01) + commit/emit 0.05 + draft 6.29 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.76 (7.93 entries), VRAM hits 7.43, PCIe 0.94; 24.1 swaps/window",
+      "strata decode adapt overlap: 352 windows took swaps still landing, a layer waited 1.32 ms in all so far",
+      "strata serve: decode expert cache hit rate: 48.4% (7726 hits / 15975 lookups); 985 more read by the GPU over PCIe or from another GPU (5.8% of all 16960 routed)",
+      "strata serve: KV streaming: 97.86% of 20560 block reads hit VRAM, 1.8 MiB read from RAM",
+      "strata diag-pool (end): calls 69533 batches 69631 phases 69631 experts 627707 entries 920032 workers 3 host_works 1 numa_slices 0 run_ms 97151.591 wp_before_ms 3.235 phase_ms 97121.043 wp_after_ms 6.545 quant_ms 0.000 worker_busy_ms 284014.439 worker_wake_ms 96106.217 worker_tasks 1688603 host_busy_ms 94746.267 host_tasks 562524"
+    ]
+  },
+  {
+    "label": "pf_25",
+    "pcie_frac": 0.25,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4019,
+        "total_s": 7.8068,
+        "pp_tps": 16.4,
+        "tg_tps": 21.5,
+        "text_sha": "d553528362c9"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 108,
+        "ttft_s": 9.6594,
+        "total_s": 23.9026,
+        "pp_tps": 173.9,
+        "tg_tps": 21.1,
+        "text_sha": "0d47ef2cd04c"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.7882,
+        "total_s": 28.1157,
+        "pp_tps": 129.2,
+        "tg_tps": 22.7,
+        "text_sha": "1ae2fe680e32"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.3286,
+        "total_s": 35.5656,
+        "pp_tps": 183.2,
+        "tg_tps": 22.6,
+        "text_sha": "7f6121826632"
+      },
+      "mixed20": {
+        "mean_tg": 23.55,
+        "median_tg": 23.15,
+        "stdev_tg": 1.66,
+        "mean_pp": 15.65,
+        "median_ttft": 1.5737,
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.5962,
+            "total_s": 7.4266,
+            "pp_tps": 16.6,
+            "tg_tps": 23.7,
+            "text_sha": "12d01423cf2a"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7694,
+            "total_s": 8.1101,
+            "pp_tps": 16.2,
+            "tg_tps": 21.7,
+            "text_sha": "64a391dd6f4b"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7657,
+            "total_s": 7.8246,
+            "pp_tps": 16.0,
+            "tg_tps": 22.8,
+            "text_sha": "74dcb6badadf"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5962,
+            "total_s": 7.911,
+            "pp_tps": 15.5,
+            "tg_tps": 21.5,
+            "text_sha": "188c2498e0d8"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 2.0278,
+            "total_s": 7.3426,
+            "pp_tps": 17.0,
+            "tg_tps": 26.4,
+            "text_sha": "1dcb1860caee"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5696,
+            "total_s": 7.479,
+            "pp_tps": 16.4,
+            "tg_tps": 23.0,
+            "text_sha": "3f8d13f7b96f"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4345,
+            "total_s": 7.4312,
+            "pp_tps": 16.2,
+            "tg_tps": 22.5,
+            "text_sha": "179dc624a250"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5474,
+            "total_s": 7.6038,
+            "pp_tps": 15.5,
+            "tg_tps": 22.5,
+            "text_sha": "08257c28c266"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6347,
+            "total_s": 7.3981,
+            "pp_tps": 15.6,
+            "tg_tps": 24.1,
+            "text_sha": "6769b6858ca2"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6387,
+            "total_s": 6.8085,
+            "pp_tps": 16.0,
+            "tg_tps": 26.8,
+            "text_sha": "2e88ac667b7d"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 124,
+            "ttft_s": 1.4512,
+            "total_s": 7.5152,
+            "pp_tps": 15.1,
+            "tg_tps": 21.5,
+            "text_sha": "245c4e0e6417"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.3968,
+            "total_s": 7.0579,
+            "pp_tps": 15.5,
+            "tg_tps": 24.3,
+            "text_sha": "55ce81fe20b2"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.489,
+            "total_s": 8.3394,
+            "pp_tps": 11.3,
+            "tg_tps": 23.9,
+            "text_sha": "cd1e99315090"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5506,
+            "total_s": 7.5178,
+            "pp_tps": 15.7,
+            "tg_tps": 23.0,
+            "text_sha": "4ddd53be3182"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.5817,
+            "total_s": 7.5596,
+            "pp_tps": 16.6,
+            "tg_tps": 22.8,
+            "text_sha": "4b8592a88641"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4422,
+            "total_s": 6.7166,
+            "pp_tps": 15.2,
+            "tg_tps": 27.0,
+            "text_sha": "9f98f854d76a"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5189,
+            "total_s": 7.7263,
+            "pp_tps": 15.6,
+            "tg_tps": 21.6,
+            "text_sha": "b115ac5f308b"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3038,
+            "total_s": 7.1041,
+            "pp_tps": 16.0,
+            "tg_tps": 23.3,
+            "text_sha": "499f51f1ef0c"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5779,
+            "total_s": 7.2973,
+            "pp_tps": 15.3,
+            "tg_tps": 24.2,
+            "text_sha": "fc896cef68ee"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7823,
+            "total_s": 7.5845,
+            "pp_tps": 15.8,
+            "tg_tps": 24.3,
+            "text_sha": "f030f9708a39"
+          }
+        ]
+      }
+    },
+    "timing_lines": [
+      "strata serve: KV streaming: 98.40% of 16840 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 23 windows, avg T 2.30, 2.00 tokens/window, 83.17 ms/window = adapt wait 6.02 + verify 70.79 (GPU-reach wait 29.47 + per-layer host 36.68 [plan 0.09 actq 0.17 jobs 0.03 CPU 36.36] + stage 0.01) + commit/emit 0.04 + draft 6.29 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.90 (8.27 entries), VRAM hits 8.35, PCIe 1.81; 22.3 swaps/window",
+      "strata decode adapt overlap: 303 windows took swaps still landing, a layer waited 1.12 ms in all so far",
+      "strata serve: decode expert cache hit rate: 50.2% (7680 hits / 15286 lookups); 1674 more read by the GPU over PCIe or from another GPU (9.9% of all 16960 routed)",
+      "strata serve: KV streaming: 97.86% of 19670 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 38 windows, avg T 2.03, 1.68 tokens/window, 75.70 ms/window = adapt wait 5.79 + verify 63.51 (GPU-reach wait 27.94 + per-layer host 31.42 [plan 0.07 actq 0.14 jobs 0.02 CPU 31.15] + stage 0.01) + commit/emit 0.04 + draft 6.34 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.05 (7.07 entries), VRAM hits 7.62, PCIe 1.51; 21.1 swaps/window",
+      "strata decode adapt overlap: 312 windows took swaps still landing, a layer waited 1.15 ms in all so far",
+      "strata serve: decode expert cache hit rate: 51.9% (11576 hits / 22315 lookups); 2325 more read by the GPU over PCIe or from another GPU (9.4% of all 24640 routed)",
+      "strata serve: KV streaming: 98.36% of 15870 block reads hit VRAM, 1.0 MiB read from RAM",
+      "strata decode timing: 25 windows, avg T 1.96, 1.84 tokens/window, 73.45 ms/window = adapt wait 4.43 + verify 61.99 (GPU-reach wait 27.30 + per-layer host 30.65 [plan 0.07 actq 0.13 jobs 0.02 CPU 30.40] + stage 0.01) + commit/emit 0.05 + draft 6.93 + adapt join 0.02 + other 0.03; per layer-window: CPU experts 5.87 (6.92 entries), VRAM hits 7.32, PCIe 1.43; 23.0 swaps/window",
+      "strata decode adapt overlap: 318 windows took swaps still landing, a layer waited 1.17 ms in all so far",
+      "strata serve: decode expert cache hit rate: 51.4% (7319 hits / 14242 lookups); 1438 more read by the GPU over PCIe or from another GPU (9.2% of all 15680 routed)",
+      "strata serve: KV streaming: 97.62% of 17680 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 31 windows, avg T 2.23, 2.06 tokens/window, 87.25 ms/window = adapt wait 5.99 + verify 74.85 (GPU-reach wait 28.24 + per-layer host 42.11 [plan 0.08 actq 0.15 jobs 0.03 CPU 41.81] + stage 0.01) + commit/emit 0.03 + draft 6.35 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 7.66 (9.79 entries), VRAM hits 5.89, PCIe 2.06; 21.7 swaps/window",
+      "strata decode adapt overlap: 325 windows took swaps still landing, a layer waited 1.20 ms in all so far",
+      "strata serve: decode expert cache hit rate: 37.6% (7308 hits / 19443 lookups); 2637 more read by the GPU over PCIe or from another GPU (11.9% of all 22080 routed)",
+      "strata serve: KV streaming: 98.25% of 15420 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 25 windows, avg T 2.04, 1.84 tokens/window, 73.55 ms/window = adapt wait 5.09 + verify 62.09 (GPU-reach wait 28.45 + per-layer host 29.46 [plan 0.08 actq 0.14 jobs 0.02 CPU 29.19] + stage 0.01) + commit/emit 0.04 + draft 6.28 + adapt join 0.01 + other 0.03; per layer-window: CPU experts 5.74 (6.55 entries), VRAM hits 8.35, PCIe 1.41; 20.9 swaps/window",
+      "strata decode adapt overlap: 331 windows took swaps still landing, a layer waited 1.23 ms in all so far",
+      "strata serve: decode expert cache hit rate: 56.0% (8348 hits / 14894 lookups); 1426 more read by the GPU over PCIe or from another GPU (8.7% of all 16320 routed)",
+      "strata serve: KV streaming: 97.73% of 18920 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 30 windows, avg T 2.30, 2.13 tokens/window, 91.50 ms/window = adapt wait 6.28 + verify 78.81 (GPU-reach wait 28.44 + per-layer host 45.75 [plan 0.08 actq 0.16 jobs 0.03 CPU 45.44] + stage 0.01) + commit/emit 0.03 + draft 6.34 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 8.44 (10.57 entries), VRAM hits 5.50, PCIe 2.30; 22.4 swaps/window",
+      "strata decode adapt overlap: 338 windows took swaps still landing, a layer waited 1.26 ms in all so far",
+      "strata serve: decode expert cache hit rate: 34.2% (6595 hits / 19278 lookups); 2802 more read by the GPU over PCIe or from another GPU (12.7% of all 22080 routed)",
+      "strata serve: KV streaming: 98.36% of 17040 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 24 windows, avg T 1.96, 1.92 tokens/window, 74.58 ms/window = adapt wait 5.60 + verify 62.63 (GPU-reach wait 27.80 + per-layer host 30.78 [plan 0.07 actq 0.13 jobs 0.02 CPU 30.53] + stage 0.01) + commit/emit 0.04 + draft 6.27 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 5.95 (6.83 entries), VRAM hits 7.35, PCIe 1.48; 20.4 swaps/window",
+      "strata decode adapt overlap: 344 windows took swaps still landing, a layer waited 1.28 ms in all so far",
+      "strata serve: decode expert cache hit rate: 51.8% (7057 hits / 13611 lookups); 1429 more read by the GPU over PCIe or from another GPU (9.5% of all 15040 routed)",
+      "strata serve: KV streaming: 97.57% of 18120 block reads hit VRAM, 1.8 MiB read from RAM",
+      "strata diag-pool (end): calls 67279 batches 67386 phases 67386 experts 582142 entries 880832 workers 3 host_works 1 numa_slices 0 run_ms 91145.428 wp_before_ms 2.954 phase_ms 91117.790 wp_after_ms 6.035 quant_ms 0.000 worker_busy_ms 266238.898 worker_wake_ms 97268.261 worker_tasks 1567599 host_busy_ms 88765.426 host_tasks 523247"
+    ]
+  },
+  {
+    "label": "pf_30",
+    "pcie_frac": 0.3,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4136,
+        "total_s": 7.9901,
+        "pp_tps": 16.2,
+        "tg_tps": 20.9,
+        "text_sha": "3bc709f0c4b1"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 78,
+        "ttft_s": 9.697,
+        "total_s": 13.4173,
+        "pp_tps": 354.5,
+        "tg_tps": 20.6,
+        "text_sha": "166646435c34"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.7758,
+        "total_s": 28.2946,
+        "pp_tps": 129.1,
+        "tg_tps": 22.0,
+        "text_sha": "ac37235d9b00"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.3354,
+        "total_s": 36.0577,
+        "pp_tps": 182.6,
+        "tg_tps": 20.9,
+        "text_sha": "e867433af116"
+      },
+      "mixed20": {
+        "mean_tg": 22.73,
+        "median_tg": 22.35,
+        "stdev_tg": 1.74,
+        "mean_pp": 15.96,
+        "median_ttft": 1.5747,
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.6001,
+            "total_s": 7.6364,
+            "pp_tps": 16.6,
+            "tg_tps": 22.7,
+            "text_sha": "b16ac4e411d5"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7547,
+            "total_s": 8.0295,
+            "pp_tps": 16.3,
+            "tg_tps": 21.9,
+            "text_sha": "edb628c70f00"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.744,
+            "total_s": 7.9677,
+            "pp_tps": 16.1,
+            "tg_tps": 22.1,
+            "text_sha": "e80d11fd5378"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5933,
+            "total_s": 8.0397,
+            "pp_tps": 15.5,
+            "tg_tps": 20.9,
+            "text_sha": "4c5f43cceee0"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 1.9894,
+            "total_s": 7.3571,
+            "pp_tps": 17.3,
+            "tg_tps": 26.1,
+            "text_sha": "1dcb1860caee"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.6404,
+            "total_s": 7.7005,
+            "pp_tps": 16.0,
+            "tg_tps": 22.3,
+            "text_sha": "d8695c91b4c4"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4134,
+            "total_s": 7.6154,
+            "pp_tps": 16.3,
+            "tg_tps": 21.6,
+            "text_sha": "bde68647995a"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5275,
+            "total_s": 8.056,
+            "pp_tps": 15.7,
+            "tg_tps": 20.5,
+            "text_sha": "d4892d006691"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5858,
+            "total_s": 7.4727,
+            "pp_tps": 16.0,
+            "tg_tps": 23.4,
+            "text_sha": "acaf857c808b"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.6268,
+            "total_s": 6.9735,
+            "pp_tps": 16.1,
+            "tg_tps": 25.6,
+            "text_sha": "ca636d29bf24"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4405,
+            "total_s": 7.6038,
+            "pp_tps": 15.2,
+            "tg_tps": 21.9,
+            "text_sha": "9ec47120952c"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.4139,
+            "total_s": 7.0636,
+            "pp_tps": 15.4,
+            "tg_tps": 24.3,
+            "text_sha": "d37a460e0c7e"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.4783,
+            "total_s": 7.5301,
+            "pp_tps": 16.1,
+            "tg_tps": 22.4,
+            "text_sha": "a4efee0039b0"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.542,
+            "total_s": 7.9676,
+            "pp_tps": 15.6,
+            "tg_tps": 21.2,
+            "text_sha": "8351f982c334"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.5678,
+            "total_s": 7.564,
+            "pp_tps": 16.6,
+            "tg_tps": 22.7,
+            "text_sha": "1c382f833160"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4132,
+            "total_s": 6.7507,
+            "pp_tps": 15.7,
+            "tg_tps": 26.2,
+            "text_sha": "99bdbf157108"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5243,
+            "total_s": 8.185,
+            "pp_tps": 15.5,
+            "tg_tps": 19.9,
+            "text_sha": "ad0bcce3f611"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3223,
+            "total_s": 7.3586,
+            "pp_tps": 15.8,
+            "tg_tps": 22.2,
+            "text_sha": "a9a1b88f8528"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5815,
+            "total_s": 7.3865,
+            "pp_tps": 15.5,
+            "tg_tps": 23.6,
+            "text_sha": "5feef3f98666"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7607,
+            "total_s": 7.8327,
+            "pp_tps": 15.8,
+            "tg_tps": 23.0,
+            "text_sha": "269682f4c1c3"
+          }
+        ]
+      }
+    },
+    "timing_lines": [
+      "strata serve: KV streaming: 98.45% of 17400 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 29 windows, avg T 1.97, 1.59 tokens/window, 77.82 ms/window = adapt wait 5.89 + verify 65.56 (GPU-reach wait 29.77 + per-layer host 31.60 [plan 0.07 actq 0.14 jobs 0.02 CPU 31.33] + stage 0.01) + commit/emit 0.03 + draft 6.30 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 5.86 (7.03 entries), VRAM hits 6.80, PCIe 1.88; 21.7 swaps/window",
+      "strata decode adapt overlap: 311 windows took swaps still landing, a layer waited 0.96 ms in all so far",
+      "strata serve: decode expert cache hit rate: 49.2% (7889 hits / 16046 lookups); 2194 more read by the GPU over PCIe or from another GPU (12.0% of all 18240 routed)",
+      "strata serve: KV streaming: 97.95% of 20950 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 39 windows, avg T 2.03, 1.64 tokens/window, 77.62 ms/window = adapt wait 6.22 + verify 64.97 (GPU-reach wait 30.41 + per-layer host 30.25 [plan 0.07 actq 0.15 jobs 0.02 CPU 29.97] + stage 0.01) + commit/emit 0.04 + draft 6.35 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 5.73 (6.68 entries), VRAM hits 7.71, PCIe 1.80; 22.5 swaps/window",
+      "strata decode adapt overlap: 321 windows took swaps still landing, a layer waited 0.99 ms in all so far",
+      "strata serve: decode expert cache hit rate: 53.6% (12024 hits / 22452 lookups); 2828 more read by the GPU over PCIe or from another GPU (11.2% of all 25280 routed)",
+      "strata serve: KV streaming: 98.38% of 16080 block reads hit VRAM, 1.0 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 1.96, 1.77 tokens/window, 73.75 ms/window = adapt wait 4.98 + verify 62.39 (GPU-reach wait 29.94 + per-layer host 28.26 [plan 0.07 actq 0.14 jobs 0.02 CPU 27.99] + stage 0.01) + commit/emit 0.04 + draft 6.28 + adapt join 0.02 + other 0.04; per layer-window: CPU experts 5.38 (6.22 entries), VRAM hits 7.82, PCIe 1.64; 22.2 swaps/window",
+      "strata decode adapt overlap: 327 windows took swaps still landing, a layer waited 1.01 ms in all so far",
+      "strata serve: decode expert cache hit rate: 55.7% (8132 hits / 14604 lookups); 1716 more read by the GPU over PCIe or from another GPU (10.5% of all 16320 routed)",
+      "strata serve: KV streaming: 97.70% of 18280 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 31 windows, avg T 2.23, 2.06 tokens/window, 88.62 ms/window = adapt wait 5.98 + verify 76.22 (GPU-reach wait 30.97 + per-layer host 40.66 [plan 0.08 actq 0.17 jobs 0.03 CPU 40.35] + stage 0.01) + commit/emit 0.03 + draft 6.35 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 7.20 (9.30 entries), VRAM hits 5.94, PCIe 2.45; 21.5 swaps/window",
+      "strata decode adapt overlap: 334 windows took swaps still landing, a layer waited 1.03 ms in all so far",
+      "strata serve: decode expert cache hit rate: 39.0% (7365 hits / 18896 lookups); 3184 more read by the GPU over PCIe or from another GPU (14.4% of all 22080 routed)",
+      "strata serve: KV streaming: 98.24% of 15320 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 2.04, 1.77 tokens/window, 73.84 ms/window = adapt wait 5.27 + verify 62.24 (GPU-reach wait 30.90 + per-layer host 27.01 [plan 0.08 actq 0.16 jobs 0.02 CPU 26.72] + stage 0.01) + commit/emit 0.05 + draft 6.24 + adapt join 0.00 + other 0.04; per layer-window: CPU experts 5.13 (5.91 entries), VRAM hits 8.83, PCIe 1.55; 20.0 swaps/window",
+      "strata decode adapt overlap: 341 windows took swaps still landing, a layer waited 1.05 ms in all so far",
+      "strata serve: decode expert cache hit rate: 59.9% (9186 hits / 15328 lookups); 1632 more read by the GPU over PCIe or from another GPU (9.6% of all 16960 routed)",
+      "strata serve: KV streaming: 97.83% of 19820 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 30 windows, avg T 2.30, 2.13 tokens/window, 92.67 ms/window = adapt wait 5.43 + verify 79.90 (GPU-reach wait 31.53 + per-layer host 43.65 [plan 0.08 actq 0.19 jobs 0.03 CPU 43.31] + stage 0.01) + commit/emit 0.05 + draft 7.26 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 7.87 (9.91 entries), VRAM hits 5.68, PCIe 2.74; 22.4 swaps/window",
+      "strata decode adapt overlap: 348 windows took swaps still landing, a layer waited 1.07 ms in all so far",
+      "strata serve: decode expert cache hit rate: 36.5% (6820 hits / 18707 lookups); 3373 more read by the GPU over PCIe or from another GPU (15.3% of all 22080 routed)",
+      "strata serve: KV streaming: 98.36% of 17030 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 2.04, 1.77 tokens/window, 77.26 ms/window = adapt wait 4.87 + verify 64.94 (GPU-reach wait 30.51 + per-layer host 30.05 [plan 0.08 actq 0.15 jobs 0.02 CPU 29.76] + stage 0.01) + commit/emit 0.05 + draft 7.36 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 5.66 (6.62 entries), VRAM hits 7.90, PCIe 1.76; 21.6 swaps/window",
+      "strata decode adapt overlap: 355 windows took swaps still landing, a layer waited 1.10 ms in all so far",
+      "strata serve: decode expert cache hit rate: 54.4% (8216 hits / 15103 lookups); 1857 more read by the GPU over PCIe or from another GPU (10.9% of all 16960 routed)",
+      "strata serve: KV streaming: 97.85% of 20510 block reads hit VRAM, 1.8 MiB read from RAM",
+      "strata diag-pool (end): calls 68647 batches 68749 phases 68749 experts 557374 entries 848981 workers 3 host_works 1 numa_slices 0 run_ms 89013.324 wp_before_ms 3.376 phase_ms 88984.370 wp_after_ms 5.852 quant_ms 0.000 worker_busy_ms 259828.740 worker_wake_ms 95573.872 worker_tasks 1603643 host_busy_ms 86715.542 host_tasks 535431"
+    ]
+  },
+  {
+    "label": "pf_35",
+    "pcie_frac": 0.35,
+    "adapt_swaps": 96,
+    "runs": {
+      "short": {
+        "prompt_tokens": 44,
+        "completion_tokens": 128,
+        "ttft_s": 1.4438,
+        "total_s": 8.599,
+        "pp_tps": 15.4,
+        "tg_tps": 19.2,
+        "text_sha": "493c61e61522"
+      },
+      "R0_4k": {
+        "prompt_tokens": 3413,
+        "completion_tokens": 86,
+        "ttft_s": 9.7627,
+        "total_s": 13.6753,
+        "pp_tps": 352.1,
+        "tg_tps": 21.6,
+        "text_sha": "aee4503785b4"
+      },
+      "R1_4k": {
+        "prompt_tokens": 3005,
+        "completion_tokens": 128,
+        "ttft_s": 13.7863,
+        "total_s": 28.4161,
+        "pp_tps": 129.3,
+        "tg_tps": 21.3,
+        "text_sha": "9d8a0245e8f1"
+      },
+      "R2_4k": {
+        "prompt_tokens": 5620,
+        "completion_tokens": 128,
+        "ttft_s": 15.4273,
+        "total_s": 36.6004,
+        "pp_tps": 182.3,
+        "tg_tps": 19.1,
+        "text_sha": "f7fcfe4e3628"
+      },
+      "mixed20": {
+        "mean_tg": 21.84,
+        "median_tg": 21.1,
+        "stdev_tg": 1.8,
+        "mean_pp": 16.66,
+        "median_ttft": 1.5645,
+        "items": [
+          {
+            "prompt_tokens": 46,
+            "completion_tokens": 128,
+            "ttft_s": 1.5974,
+            "total_s": 7.1995,
+            "pp_tps": 29.8,
+            "tg_tps": 22.6,
+            "text_sha": "b5311a9988db"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 128,
+            "ttft_s": 1.7784,
+            "total_s": 8.5245,
+            "pp_tps": 16.1,
+            "tg_tps": 20.1,
+            "text_sha": "5f9f7a5f4d85"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.7555,
+            "total_s": 8.2871,
+            "pp_tps": 16.1,
+            "tg_tps": 20.8,
+            "text_sha": "74dcb6badadf"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5856,
+            "total_s": 8.3497,
+            "pp_tps": 15.7,
+            "tg_tps": 19.6,
+            "text_sha": "cb5dc2f528da"
+          },
+          {
+            "prompt_tokens": 54,
+            "completion_tokens": 128,
+            "ttft_s": 1.9882,
+            "total_s": 7.4977,
+            "pp_tps": 17.1,
+            "tg_tps": 25.4,
+            "text_sha": "a4a09b9d06b8"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5698,
+            "total_s": 7.8665,
+            "pp_tps": 16.5,
+            "tg_tps": 21.2,
+            "text_sha": "4a865a0bf69c"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.4216,
+            "total_s": 7.7543,
+            "pp_tps": 16.4,
+            "tg_tps": 21.0,
+            "text_sha": "736c76d92d20"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5137,
+            "total_s": 8.1431,
+            "pp_tps": 15.7,
+            "tg_tps": 20.1,
+            "text_sha": "5cac78bb2eb1"
+          },
+          {
+            "prompt_tokens": 44,
+            "completion_tokens": 128,
+            "ttft_s": 1.5721,
+            "total_s": 7.4283,
+            "pp_tps": 16.2,
+            "tg_tps": 23.4,
+            "text_sha": "7a98de4e4678"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5954,
+            "total_s": 7.1748,
+            "pp_tps": 16.0,
+            "tg_tps": 24.5,
+            "text_sha": "6de224b8dc5f"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 124,
+            "ttft_s": 1.4474,
+            "total_s": 7.8719,
+            "pp_tps": 15.2,
+            "tg_tps": 20.0,
+            "text_sha": "ab25cff1b365"
+          },
+          {
+            "prompt_tokens": 39,
+            "completion_tokens": 128,
+            "ttft_s": 1.3927,
+            "total_s": 7.2044,
+            "pp_tps": 15.7,
+            "tg_tps": 23.4,
+            "text_sha": "d37a460e0c7e"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.4806,
+            "total_s": 7.5394,
+            "pp_tps": 16.3,
+            "tg_tps": 22.2,
+            "text_sha": "8ed207d51a4b"
+          },
+          {
+            "prompt_tokens": 43,
+            "completion_tokens": 128,
+            "ttft_s": 1.5592,
+            "total_s": 7.9922,
+            "pp_tps": 15.7,
+            "tg_tps": 21.0,
+            "text_sha": "0d3026da08f2"
+          },
+          {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "ttft_s": 1.608,
+            "total_s": 8.0118,
+            "pp_tps": 16.5,
+            "tg_tps": 20.8,
+            "text_sha": "c9308f130fc3"
+          },
+          {
+            "prompt_tokens": 40,
+            "completion_tokens": 128,
+            "ttft_s": 1.4516,
+            "total_s": 6.9556,
+            "pp_tps": 15.4,
+            "tg_tps": 25.3,
+            "text_sha": "c4cb8dd9d2b5"
+          },
+          {
+            "prompt_tokens": 41,
+            "completion_tokens": 128,
+            "ttft_s": 1.5158,
+            "total_s": 8.1597,
+            "pp_tps": 15.7,
+            "tg_tps": 19.9,
+            "text_sha": "c45163448a66"
+          },
+          {
+            "prompt_tokens": 38,
+            "completion_tokens": 128,
+            "ttft_s": 1.3329,
+            "total_s": 7.4655,
+            "pp_tps": 15.7,
+            "tg_tps": 21.9,
+            "text_sha": "87286129d648"
+          },
+          {
+            "prompt_tokens": 42,
+            "completion_tokens": 128,
+            "ttft_s": 1.5335,
+            "total_s": 7.4881,
+            "pp_tps": 15.7,
+            "tg_tps": 22.9,
+            "text_sha": "c18c8b588891"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 128,
+            "ttft_s": 1.775,
+            "total_s": 8.3262,
+            "pp_tps": 15.8,
+            "tg_tps": 20.8,
+            "text_sha": "4ecbbae2c3a4"
+          }
+        ]
+      }
+    },
+    "timing_lines": [
+      "strata serve: KV streaming: 98.41% of 16310 block reads hit VRAM, 1.0 MiB read from RAM",
+      "strata decode timing: 28 windows, avg T 2.04, 1.64 tokens/window, 80.11 ms/window = adapt wait 5.21 + verify 67.66 (GPU-reach wait 35.24 + per-layer host 27.83 [plan 0.08 actq 0.22 jobs 0.02 CPU 27.49] + stage 0.01) + commit/emit 0.04 + draft 7.17 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 5.16 (6.35 entries), VRAM hits 7.81, PCIe 2.10; 22.2 swaps/window",
+      "strata decode adapt overlap: 311 windows took swaps still landing, a layer waited 0.93 ms in all so far",
+      "strata serve: decode expert cache hit rate: 55.1% (8744 hits / 15855 lookups); 2385 more read by the GPU over PCIe or from another GPU (13.1% of all 18240 routed)",
+      "strata serve: KV streaming: 97.96% of 21120 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 38 windows, avg T 2.03, 1.68 tokens/window, 81.03 ms/window = adapt wait 6.33 + verify 68.30 (GPU-reach wait 35.71 + per-layer host 28.03 [plan 0.08 actq 0.22 jobs 0.02 CPU 27.68] + stage 0.01) + commit/emit 0.04 + draft 6.33 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 5.33 (6.30 entries), VRAM hits 7.71, PCIe 2.16; 22.6 swaps/window",
+      "strata decode adapt overlap: 321 windows took swaps still landing, a layer waited 0.95 ms in all so far",
+      "strata serve: decode expert cache hit rate: 55.0% (11725 hits / 21303 lookups); 3337 more read by the GPU over PCIe or from another GPU (13.5% of all 24640 routed)",
+      "strata serve: KV streaming: 98.36% of 15870 block reads hit VRAM, 1.0 MiB read from RAM",
+      "strata decode timing: 25 windows, avg T 1.96, 1.84 tokens/window, 78.13 ms/window = adapt wait 5.35 + verify 66.42 (GPU-reach wait 35.05 + per-layer host 26.92 [plan 0.07 actq 0.21 jobs 0.02 CPU 26.59] + stage 0.01) + commit/emit 0.04 + draft 6.29 + adapt join 0.00 + other 0.04; per layer-window: CPU experts 5.18 (6.04 entries), VRAM hits 7.56, PCIe 2.06; 20.0 swaps/window",
+      "strata decode adapt overlap: 327 windows took swaps still landing, a layer waited 0.97 ms in all so far",
+      "strata serve: decode expert cache hit rate: 55.6% (7557 hits / 13600 lookups); 2080 more read by the GPU over PCIe or from another GPU (13.3% of all 15680 routed)",
+      "strata serve: KV streaming: 97.64% of 17760 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 31 windows, avg T 2.23, 2.06 tokens/window, 92.08 ms/window = adapt wait 6.98 + verify 78.67 (GPU-reach wait 36.87 + per-layer host 36.83 [plan 0.08 actq 0.25 jobs 0.03 CPU 36.43] + stage 0.01) + commit/emit 0.04 + draft 6.36 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 6.61 (8.50 entries), VRAM hits 6.33, PCIe 2.83; 24.8 swaps/window",
+      "strata decode adapt overlap: 335 windows took swaps still landing, a layer waited 1.00 ms in all so far",
+      "strata serve: decode expert cache hit rate: 42.7% (7851 hits / 18386 lookups); 3694 more read by the GPU over PCIe or from another GPU (16.7% of all 22080 routed)",
+      "strata serve: KV streaming: 98.25% of 15430 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 25 windows, avg T 2.04, 1.84 tokens/window, 78.11 ms/window = adapt wait 4.73 + verify 67.02 (GPU-reach wait 36.25 + per-layer host 26.15 [plan 0.08 actq 0.23 jobs 0.02 CPU 25.80] + stage 0.01) + commit/emit 0.04 + draft 6.28 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 4.99 (5.80 entries), VRAM hits 8.48, PCIe 2.01; 18.0 swaps/window",
+      "strata decode adapt overlap: 341 windows took swaps still landing, a layer waited 1.01 ms in all so far",
+      "strata serve: decode expert cache hit rate: 59.4% (8482 hits / 14283 lookups); 2037 more read by the GPU over PCIe or from another GPU (12.5% of all 16320 routed)",
+      "strata serve: KV streaming: 97.74% of 19020 block reads hit VRAM, 1.7 MiB read from RAM",
+      "strata decode timing: 34 windows, avg T 2.21, 1.88 tokens/window, 92.61 ms/window = adapt wait 6.41 + verify 79.79 (GPU-reach wait 36.67 + per-layer host 38.11 [plan 0.08 actq 0.25 jobs 0.03 CPU 37.72] + stage 0.01) + commit/emit 0.04 + draft 6.33 + adapt join 0.01 + other 0.03; per layer-window: CPU experts 6.87 (8.84 entries), VRAM hits 5.76, PCIe 2.96; 25.4 swaps/window",
+      "strata decode adapt overlap: 349 windows took swaps still landing, a layer waited 1.04 ms in all so far",
+      "strata serve: decode expert cache hit rate: 39.4% (7833 hits / 19860 lookups); 4140 more read by the GPU over PCIe or from another GPU (17.2% of all 24000 routed)",
+      "strata serve: KV streaming: 98.48% of 18390 block reads hit VRAM, 1.1 MiB read from RAM",
+      "strata decode timing: 26 windows, avg T 2.04, 1.77 tokens/window, 81.88 ms/window = adapt wait 5.60 + verify 69.93 (GPU-reach wait 36.15 + per-layer host 29.21 [plan 0.08 actq 0.23 jobs 0.02 CPU 28.86] + stage 0.01) + commit/emit 0.04 + draft 6.28 + adapt join 0.00 + other 0.03; per layer-window: CPU experts 5.50 (6.57 entries), VRAM hits 7.42, PCIe 2.26; 20.8 swaps/window",
+      "strata decode adapt overlap: 355 windows took swaps still landing, a layer waited 1.06 ms in all so far",
+      "strata serve: decode expert cache hit rate: 53.0% (7722 hits / 14558 lookups); 2402 more read by the GPU over PCIe or from another GPU (14.2% of all 16960 routed)",
+      "strata serve: KV streaming: 97.86% of 20530 block reads hit VRAM, 1.8 MiB read from RAM",
+      "strata diag-pool (end): calls 68818 batches 68929 phases 68929 experts 525332 entries 812380 workers 3 host_works 1 numa_slices 0 run_ms 83045.781 wp_before_ms 3.448 phase_ms 83017.887 wp_after_ms 5.780 quant_ms 0.000 worker_busy_ms 242377.287 worker_wake_ms 92574.535 worker_tasks 1545978 host_busy_ms 80760.216 host_tasks 514925"
+    ]
+  }
+]
