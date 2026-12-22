@@ -504,10 +504,8 @@ def expert_layout(model: Model, src: pathlib.Path):
         if any(t.expected_bytes() is None or len(t.shape) != 3 or int(t.shape[2]) != n_expert for t in ts):
             return "layer %d: an expert tensor is not [*, *, %d] of whole blocks" % (l, n_expert)
         per = [t.expected_bytes() // n_expert for t in ts]
-        if per[0] != per[1] or ts[0].type_name != ts[1].type_name:
-            return "layer %d: gate and up differ in type" % l
         blob = per[0] + per[1] + per[2]
-        nvfp4 = ts[0].type_name == "NVFP4" or ts[2].type_name == "NVFP4"
+        nvfp4 = ts[0].type_name == "NVFP4" or ts[1].type_name == "NVFP4" or ts[2].type_name == "NVFP4"
         if nvfp4:
             # NVFP4 (ModelOpt) carries one F32 weight_scale_2 per expert and projection, which the block format has
             # no room for. Each blob gets a 16-byte tail {s_gate, s_up, s_down, 0} so every consumer that already
@@ -517,16 +515,17 @@ def expert_layout(model: Model, src: pathlib.Path):
             if any(t.type_name == "NVFP4" and "blk.%d.ffn_%s_exps.scale" % (l, r) not in T for t, r in zip(ts, ROLES)):
                 return "layer %d: NVFP4 experts without their .scale tensors" % l
             blob += NVFP4_TAIL
+        gu_col = "%d" % ts[0].type_id if ts[0].type_id == ts[1].type_id else "%d/%d" % (ts[0].type_id, ts[1].type_id)
         layout.append((l, ts[0].type_id, ts[2].type_id, offset, blob, ts))
         ws = [model.where[n] for n in names]
         files = ["" if w[3] == src else w[3].name for w in ws]
         column = files[0] if len(set(files)) == 1 else ",".join(files)
         n_split += len(set(files)) != 1
         if nvfp4:   # no GGUF offsets: experts.bin is the only source that carries the scale tails
-            lines.append("%d %d %d %d %d" % (l, ts[0].type_id, ts[2].type_id, offset, blob))
+            lines.append("%d %s %d %d %d" % (l, gu_col, ts[2].type_id, offset, blob))
             offset += blob * n_expert
             continue
-        line = "%d %d %d %d %d %d %d %d" % (l, ts[0].type_id, ts[2].type_id, offset, blob,
+        line = "%d %s %d %d %d %d %d %d" % (l, gu_col, ts[2].type_id, offset, blob,
                                             *[w[0].data_start + w[1].offset for w in ws])
         lines.append(line + ("" if not column else " " + column))
         offset += blob * n_expert

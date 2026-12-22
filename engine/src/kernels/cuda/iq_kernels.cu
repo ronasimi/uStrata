@@ -858,6 +858,31 @@ template<> struct Fmt<29> { static constexpr int qk = 256, ipb = 8, step = 1;
     __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_iq1_m_q8_1(v, y, kbx, iqs); } };
 template<> struct Fmt<42> { static constexpr int qk = 64, ipb = 2, step = 1;
     __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_q2_0_q8_1(v, y, kbx, iqs); } };
+__device__ __forceinline__ float vec_dot_q2_K_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
+                                                   const int kbx, const int iqs) {
+    const block_q2_K* bq2_K = (const block_q2_K*) vbq + kbx;
+    const int bq8_offset = 4 * (iqs / 8);
+    const uint8_t* scales = bq2_K->scales + (iqs - iqs % 8 + (iqs % 8) / 4);
+    const int v = reinterpret_cast<const int*>(bq2_K->qs)[iqs];
+    float sumf_d = 0.0f, sumf_m = 0.0f;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const int u = reinterpret_cast<const int*>(bq8_1[bq8_offset + i].qs)[iqs % 8];
+        const float d8 = __low2float(bq8_1[bq8_offset + i].ds);
+        const int sc = scales[2 * i];
+        const int vi = (v >> (2 * i)) & 0x03030303;
+        sumf_d += d8 * (ggml_cuda_dp4a(vi, u, 0) * (sc & 0xF));
+        int m = sc >> 4;
+        m |= m << 8;
+        m |= m << 16;
+        sumf_m += d8 * ggml_cuda_dp4a(m, u, 0);
+    }
+    const float2 dm = __half22float2(bq2_K->dm);
+    return dm.x * sumf_d - dm.y * sumf_m;
+}
+
+template<> struct Fmt<10> { static constexpr int qk = 256, ipb = 16, step = 1;
+    __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_q2_K_q8_1(v, y, kbx, iqs); } };
 template<> struct Fmt<12> { static constexpr int qk = 256, ipb = QI4_K / VDR_Q4_K, step = VDR_Q4_K;
     __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_q4_K_q8_1(v, y, kbx, iqs); } };
 template<> struct Fmt<13> { static constexpr int qk = 256, ipb = QI5_K / VDR_Q5_K, step = VDR_Q5_K;
@@ -900,9 +925,9 @@ STRATA_TQP_FMT(149)
 // Q4_K as well: heretic's down experts are Q4_K; without 12 here d_qk(12)=0 and STRATA_DOWN reaches its exit(1)
 // IQ2_XXS / IQ2_XS / IQ2_S / IQ3_XXS / IQ3_S downs: Qwen4-35B-A3B GSQ-RCO (FF 512 = two 256-blocks a row; d_qk then guards n_ff % 256)
 #ifdef STRATA_Q6K_EXPERTS
-#define STRATA_D_FMTS(X) X(20) X(16) X(17) X(22) X(18) X(21) X(23) X(42) X(19) X(7) X(6) X(12) X(2) X(3) X(8) X(13) X(14) X(40) X(144) X(146) X(147) X(148) X(149)
+#define STRATA_D_FMTS(X) X(20) X(16) X(17) X(22) X(18) X(21) X(23) X(42) X(19) X(7) X(6) X(10) X(12) X(2) X(3) X(8) X(13) X(14) X(40) X(144) X(146) X(147) X(148) X(149)
 #else
-#define STRATA_D_FMTS(X) X(20) X(16) X(17) X(22) X(18) X(21) X(23) X(42) X(19) X(7) X(6) X(12) X(2) X(3) X(8) X(13) X(40) X(144) X(146) X(147) X(148) X(149)
+#define STRATA_D_FMTS(X) X(20) X(16) X(17) X(22) X(18) X(21) X(23) X(42) X(19) X(7) X(6) X(10) X(12) X(2) X(3) X(8) X(13) X(40) X(144) X(146) X(147) X(148) X(149)
 #endif
 #define STRATA_MMVQ_FMTS(X) X(16) X(17) X(18) X(20) X(21) X(22) X(23) X(29) X(19) X(42) X(12) X(13) X(7) X(6) X(2) X(3) X(8) X(40) X(144) X(145) X(146) X(147) X(148) X(149)
 template<> struct Fmt<40> { static constexpr int qk = 64, ipb = 2, step = 4;     // NVFP4: 2 calls of 32 values
@@ -2047,6 +2072,37 @@ __global__ void __launch_bounds__(256) native_gu_kernel(const unsigned long long
         for (int e = e0; e < e1; ++e) {
             const float s = row_dot<TG>(wr, xq + (size_t) ent_tok[e] * xb, nb, lane);
             if (lane == 0) (is_up ? up : gate)[(size_t) e * L.n_ff + r] = s * scale;
+        }
+    }
+}
+
+// Single-half gate or up kernel for layers with heterogeneous gate_type != up_type (e.g. QUASAR-QAT IQ2_S).
+template<int TG, bool IS_UP>
+__global__ void __launch_bounds__(256) native_gu_half_kernel(const unsigned long long* __restrict__ grp_ptr,
+                                                             const int32_t* __restrict__ grp_start,
+                                                             const int32_t* __restrict__ n_groups,
+                                                             const int32_t* __restrict__ ent_tok,
+                                                             const block_q8_1* __restrict__ xq, NativeExpertLayout L,
+                                                             float* __restrict__ dst) {
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int r = blockIdx.x * GU_ROWS + warp;
+    if (r >= L.n_ff) return;
+    const size_t row_bytes = IS_UP ? L.up_row : L.gu_row;
+    const size_t off = (IS_UP ? L.up_off : 0) + (size_t) r * row_bytes;
+    const int nb = (int) (L.n_embd / Fmt<TG>::qk), xb = (int) (L.n_embd / 32);
+    const int ng = *n_groups;
+    for (int g = blockIdx.y; g < ng; g += gridDim.y) {
+        const uint8_t* blob = (const uint8_t*) grp_ptr[g];
+        const uint8_t* wr = blob + off;
+        float scale = 1.0f;
+        if (L.tail_off) {
+            const float* tail = (const float*) (blob + L.tail_off);
+            scale = IS_UP ? tail[1] : tail[0];
+        }
+        const int e0 = grp_start[g], e1 = grp_start[g + 1];
+        for (int e = e0; e < e1; ++e) {
+            const float s = row_dot<TG>(wr, xq + (size_t) ent_tok[e] * xb, nb, lane);
+            if (lane == 0) dst[(size_t) e * L.n_ff + r] = s * scale;
         }
     }
 }
@@ -3528,13 +3584,13 @@ __global__ void dequant_flat_kernel(int ty, const void* __restrict__ vx, dst_t* 
     }
 }
 // gate/up: superblock i of a role matrix (n_embd/256 per row) -> interleaved row 2r + parity
-__global__ void dequant_gu_kernel(int ty, const void* __restrict__ gate, const void* __restrict__ up, int64_t per_row,
+__global__ void dequant_gu_kernel(int gate_ty, int up_ty, const void* __restrict__ gate, const void* __restrict__ up, int64_t per_row,
                                   __half* __restrict__ y, const float* __restrict__ tail) {
     const int64_t i = blockIdx.x;
     const int parity = blockIdx.y;
     const int64_t r = i / per_row, c = i % per_row;
     __half* dst = y + ((2 * r + parity) * per_row + c) * QK_K;
-    dq_dispatch<__half>(ty, parity ? up : gate, i, dst, threadIdx.x);
+    dq_dispatch<__half>(parity ? up_ty : gate_ty, parity ? up : gate, i, dst, threadIdx.x);
     if (tail != nullptr) {        // NVFP4: gate * s_gate, up * s_up (s_down on the down output: FP16 would underflow)
         __syncwarp();
         const float sc = parity ? tail[1] : tail[0];
@@ -3547,7 +3603,7 @@ __global__ void dequant_gu_kernel(int ty, const void* __restrict__ gate, const v
 
 // the types dq_dispatch dequantizes
 bool is_iq(int t) {
-    return t == 16 || t == 17 || t == 18 || t == 20 || t == 21 || t == 22 || t == 23 || t == 29 || t == 19 || t == 42 || t == 11 ||
+    return t == 16 || t == 17 || t == 18 || t == 20 || t == 21 || t == 22 || t == 23 || t == 29 || t == 19 || t == 42 || t == 10 || t == 11 ||
 #ifdef STRATA_Q6K_EXPERTS
            t == 12 || t == 13 || t == 14 || t == 7 || t == 6 || t == 2 || t == 3 || t == 8 || t == 40 || t == 144 || t == 145 || t == 146 || t == 147 || t == 148 || t == 149;
 #else
@@ -5636,12 +5692,16 @@ void iq_dequant_f32(int t, const void* src, int64_t n, float* dst, void* stream)
     check("iq_dequant_f32");
 }
 
-void iq_dequant_gu_f16(int t, const void* gate, const void* up, int64_t n_ff, int64_t n_embd, uint16_t* dst, void* stream,
+void iq_dequant_gu_f16(int gate_t, int up_t, const void* gate, const void* up, int64_t n_ff, int64_t n_embd, uint16_t* dst, void* stream,
                        const float* tail) {
+    if (up_t < 0) up_t = gate_t;
     // checked like the other entry points: an unknown type used to leave `dst` unwritten, a wrong prompt and no error
-    if (n_embd % 256 != 0 || !is_iq(t)) { std::fprintf(stderr, "iq_dequant_gu_f16: type %d / %lld\n", t, (long long) n_embd); std::exit(1); }
+    if (n_embd % 256 != 0 || !is_iq(gate_t) || !is_iq(up_t)) {
+        std::fprintf(stderr, "iq_dequant_gu_f16: types %d/%d / %lld\n", gate_t, up_t, (long long) n_embd);
+        std::exit(1);
+    }
     const int64_t per_row = n_embd / 256;
-    dequant_gu_kernel<<<dim3((unsigned) (n_ff * per_row), 2), 32, 0, (cudaStream_t) stream>>>(t, gate, up, per_row,
+    dequant_gu_kernel<<<dim3((unsigned) (n_ff * per_row), 2), 32, 0, (cudaStream_t) stream>>>(gate_t, up_t, gate, up, per_row,
                                                                                            (__half*) dst, tail);
     check("iq_dequant_gu_f16");
 }
@@ -5703,27 +5763,33 @@ const float* hadamard_device_signs(const float* host, int width) {
     return d;
 }
 
-bool native_expert_supported(int gu_type, int d_type, int64_t n_embd, int64_t n_ff) noexcept {
-    const int qg = gu_qk(gu_type), qd = d_qk(d_type);
+bool native_expert_supported(int gu_type, int up_type, int d_type, int64_t n_embd, int64_t n_ff) noexcept {
+    if (up_type < 0) up_type = gu_type;
+    const int qg = gu_qk(gu_type), qu = gu_qk(up_type), qd = d_qk(d_type);
     // a type without row bytes would make every row (and the up/down offsets) 0: refused, not run wrong
-    return qg > 0 && qd > 0 && iq_row_bytes(gu_type, n_embd) > 0 && iq_row_bytes(d_type, n_ff) > 0 && is_iq(gu_type) && is_iq(d_type) && n_embd % qg == 0 && n_ff % qd == 0 &&
+    return qg > 0 && qu > 0 && qd > 0 && iq_row_bytes(gu_type, n_embd) > 0 && iq_row_bytes(up_type, n_embd) > 0 &&
+           iq_row_bytes(d_type, n_ff) > 0 && is_iq(gu_type) && is_iq(up_type) && is_iq(d_type) &&
+           n_embd % qg == 0 && n_embd % qu == 0 && n_ff % qd == 0 &&
            n_embd % 256 == 0 && (n_ff * n_embd) % 256 == 0;
 }
 
-NativeExpertLayout native_expert_layout(int gu_type, int d_type, int64_t n_embd, int64_t n_ff) {
+NativeExpertLayout native_expert_layout(int gu_type, int up_type, int d_type, int64_t n_embd, int64_t n_ff) {
+    if (up_type < 0) up_type = gu_type;
     NativeExpertLayout L;
     L.gu_type = gu_type;
+    L.up_type = up_type;
     L.d_type = d_type;
     L.n_embd = n_embd;
     L.n_ff = n_ff;
     L.gu_row = iq_row_bytes(gu_type, n_embd);
+    L.up_row = iq_row_bytes(up_type, n_embd);
     L.d_row = iq_row_bytes(d_type, n_ff);
     L.up_off = (size_t) n_ff * L.gu_row;
-    L.down_off = 2 * L.up_off;
+    L.down_off = L.up_off + (size_t) n_ff * L.up_row;
     L.bytes = L.down_off + (size_t) n_embd * L.d_row;
     // NVFP4: {s_gate, s_up, s_down, 0} after down (tools/iq_pack.py) whenever any projection is NVFP4; a mixed
     // expert's other projection has 1.0 there, so the kernels below multiply by it unconditionally
-    if (gu_type == 40 || d_type == 40) {
+    if (gu_type == 40 || up_type == 40 || d_type == 40) {
         L.tail_off = L.bytes;
         L.bytes += 16;
     }
@@ -7014,8 +7080,44 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         check("native_expert_grouped (v2k)");
         return;
     }
+    const bool split_gu = L.up_type >= 0 && L.up_type != L.gu_type;
     const bool v1 = g_grouped_v1;
     const int64_t gy = (v1 || grid_groups <= 0 || grid_groups > cap_groups) ? cap_groups : grid_groups;
+#if STRATA_EXP_LAYOUTS
+#if defined(STRATA_HIP_GFX906)
+    const int em0 = exp_mode();
+#else
+    const int em0 = (grid_groups > 0 && grid_groups < cap_groups) ? 0 : exp_mode();
+#endif
+#endif
+    if (split_gu && g_exp_phase != 2) {
+        // Heterogeneous gate != up quant types: run gate and up separately into scratch, then reuse SwiGLU + down.
+        const dim3 gh((unsigned) ((L.n_ff + GU_ROWS - 1) / GU_ROWS), (unsigned) gy);
+        switch (L.gu_type) {
+#define STRATA_GH(T) case T: native_gu_half_kernel<T, false><<<gh, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate); break;
+            STRATA_GU_FMTS(STRATA_GH)
+#undef STRATA_GH
+            default: std::fprintf(stderr, "native_expert_grouped: gate type %d\n", L.gu_type); std::exit(1);
+        }
+        switch (L.up_type) {
+#define STRATA_UH(T) case T: native_gu_half_kernel<T, true><<<gh, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, up); break;
+            STRATA_GU_FMTS(STRATA_UH)
+#undef STRATA_UH
+            default: std::fprintf(stderr, "native_expert_grouped: up type %d\n", L.up_type); std::exit(1);
+        }
+        check("native_expert_grouped/split_gu");
+        if (g_exp_phase == 3) return;
+        const long long nh = (long long) cap_entries * L.n_ff;
+        if (v1 || L.had_block > 0) {
+            swiglu_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, h, nh);
+            if (L.had_block > 0) hadamard_rows(h, h, cap_entries, L.n_ff, L.had_block, L.d_signs, s);
+            quantize_q8_1_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(h, hq, nh);
+        } else {
+            swiglu_q8_1_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, grp_start, n_groups, (int) L.n_ff, hq);
+        }
+        check("native_expert_grouped/split_swiglu");
+    }
+    if (!split_gu) {
     // gu_sub16_rows: launch_gu takes the 16-row (16-lane) kernel only for a split format whose rows have exactly 80 calls
     // (native_gu_multi_kernel: xb == 80 && nb * ipb == 80); every other row shape runs its full-warp rows, 8 a block, in
     // ONE pass over blockIdx.x, so a 16-row grid there computed only rows 0 .. n_ff - 1 (the gate) and never the up rows.
@@ -7026,15 +7128,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                                gu_calls(L.gu_type, L.n_embd) == 80;
     const int gu_rows = gu_sub16_rows ? 16 : GU_ROWS;
     const dim3 ggu((unsigned) ((2 * L.n_ff + gu_rows - 1) / gu_rows), (unsigned) gy);
-#if STRATA_EXP_LAYOUTS
-#if defined(STRATA_HIP_GFX906)
-    const int em0 = exp_mode();
-#else
-    // CUDA: the AMD layouts launch a block row per possible group, so a call that strides (a verify window's PCIe
-    // call, grid_groups 1..cap) keeps the CUDA layout: V100, 0 groups 11.3 vs 6.5 us, 1 group of 2 29.6 vs 21.3
-    const int em0 = (grid_groups > 0 && grid_groups < cap_groups) ? 0 : exp_mode();
-#endif
-#endif
 #if STRATA_EXP_LAYOUTS
     const bool fused_gu = !nib_layout(L) && em0 == 8 &&
                           ((kExpLds16 && L.gu_type == 16) || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 21 ||
@@ -7155,6 +7248,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     }
     check("native_expert_grouped/swiglu");
     }
+    } // end if (!split_gu)
     if (g_exp_phase == 1) return;
     const bool tq_sub8 = (L.d_type == 144 || L.d_type == 146) && !g_old_kernels && !g_no_sub16_gu && L.n_ff == 640 && (tq_stage_on() || tq_sub8_on());   // the trellis down rows as 8-lane rows
     const int d_rows = (!g_old_kernels && !g_no_sub16_gu && L.n_ff == 640) ? (L.d_type == 20 || L.d_type == 40 || tq_sub8 ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;

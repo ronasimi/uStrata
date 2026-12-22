@@ -2,6 +2,20 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.13.2] - 2026-12-22 (Heterogeneous `gate != up` MoE Quantization, GPU `Q2_K` Down Experts, QUASAR-QAT `IQ2_S` + BF16 PLE & Rounds 6–9 Closeout)
+
+### Added
+- **Native heterogeneous `gate_type != up_type` MoE expert support (`terminal/tools/iq_pack.py`, `engine/include/strata/kernels/cpu/native_expert.hpp`, `engine/src/kernels/cpu/{expert_layout,native_expert}.cpp`, `engine/src/core/{expert_source,verify}.cpp`, `engine/include/strata/kernels/iq_kernels.hpp`, `engine/src/kernels/cuda/iq_kernels.cu`, `engine/src/prefill/prefill.cpp`, `engine/src/program/generate.cpp`):**
+  - Allows per-layer mixed `ffn_gate_exps` / `ffn_up_exps` quant types (e.g. `IQ2_XS` gate + `IQ2_S` up, `IQ2_S` gate + `IQ3_XXS` up in QUASAR-QAT `IQ2_S` GGUFs) via backward-compatible `gt/ut` encoding in `native_experts.txt`.
+  - Adds split-half AVX2 CPU execution in `native_gu_rows_impl`, split-half GPU decode `native_gu_half_kernel<TY, IS_UP>` feeding existing SwiGLU+Q8_1/down kernels, and per-half `dequant_gu_kernel(gate_ty, up_ty)` for FP16 prefill.
+- **Native GPU `Q2_K` (ggml type 10) down-expert support (`engine/src/kernels/cuda/iq_kernels.cu`):** Ported `vec_dot_q2_K_q8_1` (`Fmt<10>`) into `STRATA_D_FMTS` and `is_iq` for QUASAR-QAT layers using `Q2_K` down projections.
+- **Rounds 6–9 `gfx1034`/Haswell Optimization Reports & Raw Artifacts (`docs/experiments/gfx1034-round{6,7,8,9}-2026.md`, `docs/experiments/r6-9/`):**
+  - Documented Haswell Port-5 AVX2 micro-optimizations (Round 6: `-5.2%` to `-17.0%` L3-cached cycles, reverted at `-0.35%` E2E due to 4-thread cold-DDR3 fill-buffer saturation), `--pcie-frac 0.25` concave optimum re-verification (Round 7), full 2,534-kernel `gfx1034` HSACO ELF + `STRATA_VERIFY_PROFILE` GPU audit (Round 8), and 7-run `mixed-20` + `run_eval.py` integrated validation (Round 9).
+
+### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, 40.96 GB Lossless BF16 PLE, 0 GPU/KFD faults)
+- **`qwen4-quasar` (`QUASAR-QAT/Qwen4-35B-A3B-GGUF` `IQ2_S` + BF16 PLE):** `nll_short` PPL **`6.964`** (`-5.6%` vs `GSQ-RCO-IQ2_S` `7.376`), `nll_long3264` PPL `1.00045`, `0` non-finite logits, `100%` 4k–32k NIAH, `vision` PASS, `20.00 TG` short / `300.0 PP` & `22.50 TG` 4.2k.
+- **`qwen4-swift-quasar` (`QUASAR-QAT/Swift-Qwen4-35B-A3B-GGUF` `IQ2_S` + BF16 PLE):** `nll_short` PPL **`6.665`** (`-9.6%` vs `Swift-Qwen4 GSQ-RCO-IQ2_S` `7.376`), `nll_long3264` PPL `1.00091`, `0` non-finite logits, `100%` 4k–32k NIAH, `vision` PASS, `20.10 TG` short / `310.8 PP` & `21.60 TG` 4.2k.
+
 ## [0.13.1] - 2026-12-22 (`gfx1034` Wave32 HIP QSA Prompt Attention, FP16-Out Prefill, VMM Settle & Causal DFlash2/Pruned MTP)
 
 ### Added

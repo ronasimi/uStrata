@@ -404,6 +404,7 @@ inline bool layers_all_fused_only() {
     if (!mmq::built()) return false;
 #endif
     for (const auto& f : lay.fmt) {
+        if (f.up_type >= 0 && f.up_type != f.gu_type) return false;
         if (mmq::fits(f.gu_type, kFF2) && mmq::fits(f.d_type, N)) return false;   // a layer on MMQ
         if (!fused::native_supported(f.gu_type, f.d_type)) return false;           // a layer on the FP16 path at every size
     }
@@ -806,7 +807,7 @@ inline bool fused_ring() {
     if (known != 0) return known == 1;
     bool all = !lay.fmt.empty();
     for (const auto& f : lay.fmt)
-        if (!fused::native_supported(f.gu_type, f.d_type)) { all = false; break; }
+        if ((f.up_type >= 0 && f.up_type != f.gu_type) || !fused::native_supported(f.gu_type, f.d_type)) { all = false; break; }
     per_dev[dev].store(all ? 1 : 2, std::memory_order_relaxed);
     return all;
 }
@@ -3394,7 +3395,7 @@ bool peer_layer_i8_ok(int64_t l) {
     if (!lay.native || l < 0 || (size_t) l >= lay.fmt.size()) return false;
     const auto& f = lay.fmt[(size_t) l];
     if (f.tail_off || f.had_gu || f.had_d || f.n_embd != N || f.n_ff != kFF) return false;
-    const auto L = strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+    const auto L = strata::kernels::native_expert_layout(f.gu_type, f.up_type, f.d_type, f.n_embd, f.n_ff);
     return L.up_off == f.up_off && L.down_off == f.down_off && L.bytes == f.bytes &&
            strata::kernels::native_expert_i8_prompt(L, (int64_t) 1 << 20);
 }
@@ -6487,7 +6488,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #endif
                             true) {
                             const auto& f = lay.fmt[(size_t) l];
-                            i8_L = strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                            i8_L = strata::kernels::native_expert_layout(f.gu_type, f.up_type, f.d_type, f.n_embd, f.n_ff);
                             const int64_t i8_experts = (int64_t) order.size() + (int64_t) order_peer.size();
                             const int64_t i8_rows = rows_local + rows_peer;
                             const int64_t i8_groups = (i8_experts + MMQ_GROUP - 1) / MMQ_GROUP;
@@ -6510,7 +6511,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 }
                                 const bool peer_fit = order_peer.empty() ||
                                                       (m.pp && strata::kernels::native_expert_scratch_bytes(peer_max_rows, kFF) <= (size_t) m.pp->G * (size_t) kFF2 * sizeof(float));
-                                if (strata::kernels::native_expert_supported(f.gu_type, f.d_type, f.n_embd, f.n_ff) &&
+                                if (strata::kernels::native_expert_supported(f.gu_type, f.up_type, f.d_type, f.n_embd, f.n_ff) &&
                                     (order.empty() || strata::kernels::native_expert_scratch_bytes(max_rows, kFF) <= (size_t) rows_local * (size_t) kFF2 * sizeof(float)) &&
                                     peer_fit)
                                     i8_few = true;
@@ -7581,7 +7582,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                             }
                                             auto* p = reinterpret_cast<FewPlan*>(m.fr_rec);
                                             fewrows_plan(p, batch, (int) fo0, m.cs);
-                                            const auto fl = strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                                            const auto fl = strata::kernels::native_expert_layout(f.gu_type, f.up_type, f.d_type, f.n_embd, f.n_ff);
                                             pt.mark(kPfGemmGU, cs);
                                             strata::kernels::native_expert_grouped(fl, p->batch.ptr, p->batch.start, &p->batch.count,
                                                 p->dst, m.src_dev + fo0, batch.count, batch.start[batch.count], m.fr_xq,
@@ -7602,7 +7603,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     uint8_t* rec = m.fr_rec + j * kFewRowsRecBytes;
                                     fewrows_record(rec, blob_dev, (int) fne, (int) fo0, m.cs);
                                     const strata::kernels::NativeExpertLayout FL =
-                                        strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                                        strata::kernels::native_expert_layout(f.gu_type, f.up_type, f.d_type, f.n_embd, f.n_ff);
                                     pt.mark(kPfGemmGU, cs);
                                     strata::kernels::native_expert_grouped(FL, (const unsigned long long*) rec, (const int32_t*) (rec + 8),
                                                                            (const int32_t*) (rec + 16), (const int32_t*) (rec + 24),
@@ -7620,7 +7621,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             if (lay.native) {
                                 // plan v0.3 P6: a native pack's layer, dequantized by llama.cpp's own formulas
                                 const auto& f = lay.fmt[(size_t) l];
-                                strata::kernels::iq_dequant_gu_f16(f.gu_type, blob_dev, blob_dev + f.up_off, f.n_ff, f.n_embd,
+                                strata::kernels::iq_dequant_gu_f16(f.gu_type, f.up_type, blob_dev, blob_dev + f.up_off, f.n_ff, f.n_embd,
                                                                    m.dq_gu[q], m.cs,
                                                                    f.tail_off ? (const float*) (blob_dev + f.tail_off) : nullptr);
                                 strata::kernels::iq_dequant_f16(f.d_type, blob_dev + f.down_off, f.n_embd * f.n_ff, m.dq_d[q], m.cs,
@@ -8311,7 +8312,7 @@ bool lm_fused_layer(int64_t l, bool group_scratch) {
     if (group_scratch || !lay.native || l < 0 || l >= (int64_t) mp.layer.size() || l >= (int64_t) lay.fmt.size()) return false;
     if (!mp.layer[(size_t) l] && !(!mmq::built() && mp.any && mp.fo[(size_t) l])) return false;
     const auto& f = lay.fmt[(size_t) l];
-    if (f.had_gu || f.had_d || f.tail_off) return false;
+    if (f.had_gu || f.had_d || f.tail_off || (f.up_type >= 0 && f.up_type != f.gu_type)) return false;
     return fused::native_supported(f.gu_type, f.d_type);
 #endif
 }
@@ -9062,7 +9063,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                     dq = (dq + 1) % DQ;
                     if (lay.native) {
                         const auto& f = lay.fmt[(size_t) l];
-                        strata::kernels::iq_dequant_gu_f16(f.gu_type, blob_dev, blob_dev + f.up_off, f.n_ff, f.n_embd,
+                        strata::kernels::iq_dequant_gu_f16(f.gu_type, f.up_type, blob_dev, blob_dev + f.up_off, f.n_ff, f.n_embd,
                                                            m.dq_gu[dq], cs, nullptr);
                         strata::kernels::iq_dequant_f16(f.d_type, blob_dev + f.down_off, f.n_embd * f.n_ff, m.dq_d[dq], cs,
                                                         nullptr);

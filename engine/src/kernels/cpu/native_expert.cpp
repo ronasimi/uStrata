@@ -359,20 +359,29 @@ bool kq512_ok(int type) {
 }
 }  // namespace
 
-bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt& f, std::string& err) {
+bool native_fmt(int gu_type, int up_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt& f, std::string& err) {
     init_once();
+    if (up_type < 0) up_type = gu_type;
     // The trellis types (Gyro, ggml types 144-146) are not in a ggml built from upstream (and an upstream ggml indexes its
     // type table by the id, so asking it about 144 reads past the table): their geometry and activation format (Q8_0)
     // are known here, and their rows run on tq_cpu.hpp.
-    const bool tq_g = tq_supported(gu_type), tq_d = tq_supported(d_type);
+    const bool tq_g = tq_supported(gu_type), tq_u = tq_supported(up_type), tq_d = tq_supported(d_type);
     const Tr tg = tq_g ? Tr{} : traits(gu_type);
+    const Tr tu = tq_u ? Tr{} : traits(up_type);
     const Tr td = tq_d ? Tr{} : traits(d_type);
-    if ((!tq_g && !tg.has_dot()) || (!tq_d && !td.has_dot())) {
-        err = "native experts: " STRATA_POOL_LIB " has no dot product for type " + std::to_string(!tq_g && !tg.has_dot() ? gu_type : d_type);
+    if ((!tq_g && !tg.has_dot()) || (!tq_u && !tu.has_dot()) || (!tq_d && !td.has_dot())) {
+        const int bad = (!tq_g && !tg.has_dot()) ? gu_type : (!tq_u && !tu.has_dot()) ? up_type : d_type;
+        err = "native experts: " STRATA_POOL_LIB " has no dot product for type " + std::to_string(bad);
         return false;
     }
     const int vdt_g = tq_g ? kTQ8_0 : tg.vec_dot_type;
+    const int vdt_u = tq_u ? kTQ8_0 : tu.vec_dot_type;
     const int vdt_d = tq_d ? kTQ8_0 : td.vec_dot_type;
+    if (vdt_u != vdt_g) {
+        err = "native experts: gate type " + std::to_string(gu_type) + " and up type " + std::to_string(up_type) +
+              " require different activation formats";
+        return false;
+    }
     const Tr ag = traits(vdt_g);
     const Tr ad = traits(vdt_d);
     if (!ag.has_from_float() || !ad.has_from_float()) {
@@ -380,21 +389,24 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
         return false;
     }
     if ((tq_g ? n_embd % kTqBlock : n_embd % blck_size_of(gu_type)) ||
+        (tq_u ? n_embd % kTqBlock : n_embd % blck_size_of(up_type)) ||
         (tq_d ? n_ff % kTqBlock : n_ff % blck_size_of(d_type)) ||
         n_embd % blck_size_of(vdt_g) || n_ff % blck_size_of(vdt_d)) {
         err = "native experts: expert geometry is not whole blocks";
         return false;
     }
     f.gu_type = gu_type;
+    f.up_type = up_type;
     f.d_type = d_type;
     f.gu_act = (int) vdt_g;
     f.d_act = (int) vdt_d;
     f.n_embd = n_embd;
     f.n_ff = n_ff;
     f.gu_row = tq_g ? (size_t) (n_embd / kTqBlock) * tq_block_bytes(gu_type) : row_size_of(gu_type, n_embd);
+    f.up_row = tq_u ? (size_t) (n_embd / kTqBlock) * tq_block_bytes(up_type) : row_size_of(up_type, n_embd);
     f.d_row = tq_d ? (size_t) (n_ff / kTqBlock) * tq_block_bytes(d_type) : row_size_of(d_type, n_ff);
     f.up_off = f.gu_row * (size_t) n_ff;
-    f.down_off = 2 * f.up_off;
+    f.down_off = f.up_off + f.up_row * (size_t) n_ff;
     f.bytes = f.down_off + f.d_row * (size_t) n_embd;
     // NVFP4 in any projection: one scale tail per blob; a mixed expert (e.g. NVFP4 gate/up + Q8_0 down) has 1.0 for
     // the other projection's scale (tools/iq_pack.py), so every path below multiplies by the tail unconditionally
@@ -649,6 +661,39 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
             iq512_fused_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, (int) f.n_embd, act, nt, ff, r0, r1);
             return;
         }
+    }
+    const bool split_gu = f.up_type >= 0 && f.up_type != f.gu_type;
+    if (split_gu) {
+        // Heterogeneous gate != up quant types (e.g. QUASAR-QAT IQ2_XS gate + IQ2_S up): run each half with its own
+        // fast AVX2 kernel (or scalar dot fallback) and fuse SiLU(g) * u.
+        const int n = (int) f.n_embd;
+        const int nr = r1 - r0;
+        static thread_local std::vector<float> gbuf, ubuf;
+        gbuf.resize((size_t) nt * (size_t) nr);
+        ubuf.resize((size_t) nt * (size_t) nr);
+        std::vector<float*> gp((size_t) nt), up((size_t) nt);
+        for (int t = 0; t < nt; ++t) {
+            gp[(size_t) t] = gbuf.data() + (size_t) t * (size_t) nr - r0;
+            up[(size_t) t] = ubuf.data() + (size_t) t * (size_t) nr - r0;
+        }
+        auto run_half = [&](int ty, const uint8_t* w, size_t rb, float* const* dst) {
+            if (avx2 && iq256_supported(ty) && Arithmetic == NativeArithmetic::Default) {
+                iq256_rows(ty, w, rb, n, act, nt, dst, r0, r1);
+            } else {
+                const Tr d = traits(ty);
+                for (int r = r0; r < r1; ++r)
+                    for (int t = 0; t < nt; ++t)
+                        d.dot(n, &dst[t][r], w + (size_t) r * rb, act[t]);
+            }
+        };
+        run_half(f.gu_type, blob, f.gu_row, gp.data());
+        run_half(f.up_type, blob + f.up_off, f.up_row, up.data());
+        for (int t = 0; t < nt; ++t)
+            for (int r = r0; r < r1; ++r) {
+                const float g = gp[(size_t) t][r];
+                ff[t][r] = (g / (1.f + std::exp(-g))) * up[(size_t) t][r];
+            }
+        return;
     }
     const int mt_min = native_gu_mt_min(f.gu_type);   // #152
     const bool singleton_iq = Arithmetic == NativeArithmetic::WindowInvariant && mt_min > 1;
