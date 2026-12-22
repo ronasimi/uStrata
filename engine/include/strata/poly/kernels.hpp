@@ -614,4 +614,29 @@ void dsv4_attend(const float* q, const uint16_t* raw, int ring, int window, cons
 /// y[g][t] = x[t][g] for `rows` tokens of `groups` groups of n values; with back, y[t][g] = x[g][t].
 void permute_groups(const float* x, float* y, int n, int groups, int rows, bool back, void* stream);
 
+// ---- Nemotron-H MoE (nemotron_h_moe): ReLU^2 FFN and Mamba-2 SSM layers ----
+
+/// out[r * n + i] = max(0, in[r * n + i] * scale)^2 for `rows` rows of n values (in may equal out).
+void relu2_rows(const float* in, float* out, int n, int rows, void* stream, const ExpertScales* scales = nullptr);
+
+/// Mamba-2 causal 1D depthwise convolution + bias + SiLU over `rows` tokens.
+/// zxBCdt: [rows, 2 * d_inner + 2 * bc_dim + n_head] (xBC sits at offset d_inner, length conv_dim = d_inner + 2*bc_dim).
+/// conv_state: [conv_dim, d_conv - 1] past inputs per channel (oldest first), updated in place.
+/// conv_w: [conv_dim, d_conv] (ggml layout: d_conv contiguous per channel); conv_b: [conv_dim] (may be null).
+/// xBC_out: [rows, conv_dim].  With snap, writes state after token t < n_snap at snap + t * stride.
+void mamba2_conv_silu(const float* zxBCdt, float* conv_state, const float* conv_w, const float* conv_b,
+                      float* xBC_out, int d_inner, int conv_dim, int d_conv, int n_head, int rows, void* stream,
+                      float* snap = nullptr, size_t stride = 0, int n_snap = 0);
+
+/// Mamba-2 selective state-space scan + skip connection D + SiLU(z) gate + grouped RMSNorm over `rows` tokens.
+/// zxBCdt: [rows, d_in_proj] (z at offset 0..d_inner, dt at offset d_inner + conv_dim..+n_head).
+/// xBC: [rows, conv_dim] (conv+silu output: x[0..d_inner], B[d_inner..+bc_dim], C[d_inner+bc_dim..+bc_dim]).
+/// dt_b, ssm_a, ssm_d: [n_head]; ssm_norm: [d_inner] (may be null).
+/// ssm_state: [n_head * head_dim * d_state] (d_state contiguous), updated in place.
+/// y_out: [rows, d_inner].  With snap, writes state after token t < n_snap at snap + t * stride.
+void mamba2_scan_gate_norm(const float* zxBCdt, const float* xBC, const float* dt_b, const float* ssm_a,
+                           const float* ssm_d, const float* ssm_norm, float* ssm_state, float* y_out,
+                           int d_inner, int conv_dim, int d_state, int n_head, int n_group, int rows,
+                           float norm_eps, void* stream, float* snap = nullptr, size_t stride = 0, int n_snap = 0);
+
 }  // namespace strata::poly

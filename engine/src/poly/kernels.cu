@@ -1284,6 +1284,123 @@ __global__ void swiglu_clamp_rows_kernel(const float* __restrict__ gate_up, floa
     out[size_t(blockIdx.y) * n + i] = g / (1.0f + expf(-g)) * u;
 }
 
+__global__ void relu2_rows_kernel(const float* __restrict__ in, float* __restrict__ out, int n, ExpertScales s) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const size_t idx = size_t(blockIdx.y) * n + i;
+    const float2 sc = row_scales(s, blockIdx.y);
+    const float v = fmaxf(0.0f, in[idx] * sc.x);
+    out[idx] = v * v;
+}
+
+__global__ void mamba2_conv_silu_kernel(const float* __restrict__ zxBCdt, float* __restrict__ conv_state,
+                                        const float* __restrict__ conv_w, const float* __restrict__ conv_b,
+                                        float* __restrict__ xBC_out, int d_inner, int conv_dim, int d_conv,
+                                        int d_in_proj, int rows, float* __restrict__ snap, size_t stride, int n_snap) {
+    const int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= conv_dim) return;
+    const int past = d_conv - 1;
+    float s[4];
+    for (int k = 0; k < past; ++k) s[k] = conv_state[(size_t) c * past + k];
+    float w[4];
+    for (int k = 0; k < d_conv; ++k) w[k] = conv_w[(size_t) c * d_conv + k];
+    const float bias = conv_b ? conv_b[c] : 0.0f;
+    for (int t = 0; t < rows; ++t) {
+        const float cur = zxBCdt[(size_t) t * d_in_proj + d_inner + c];
+        float acc = bias;
+        for (int k = 0; k < past; ++k) acc += w[k] * s[k];
+        acc += w[past] * cur;
+        for (int k = 0; k + 1 < past; ++k) s[k] = s[k + 1];
+        if (past > 0) s[past - 1] = cur;
+        xBC_out[(size_t) t * conv_dim + c] = acc / (1.0f + expf(-acc));
+        if (snap && t < n_snap) {
+            float* dst = snap + (size_t) t * stride + (size_t) c * past;
+            for (int k = 0; k < past; ++k) dst[k] = s[k];
+        }
+    }
+    for (int k = 0; k < past; ++k) conv_state[(size_t) c * past + k] = s[k];
+}
+
+// One block per (head h, head_dim element p); threads cover d_state (up to 256, power of 2).
+// Holds ssm_state[h, p, tid] in a register across all `rows` tokens of a prompt or decode step.
+__global__ void mamba2_scan_kernel(const float* __restrict__ zxBCdt, const float* __restrict__ xBC,
+                                   const float* __restrict__ dt_b, const float* __restrict__ ssm_a,
+                                   const float* __restrict__ ssm_d, float* __restrict__ ssm_state,
+                                   float* __restrict__ y_out, int d_inner, int conv_dim, int d_state,
+                                   int n_head, int n_group, int d_in_proj, int rows,
+                                   float* __restrict__ snap, size_t stride, int n_snap) {
+    const int h = blockIdx.x;
+    const int p = blockIdx.y;
+    const int tid = threadIdx.x;
+    const int head_dim = d_inner / n_head;
+    const int g = h / (n_head / n_group);
+    const int bc_dim = n_group * d_state;
+    const size_t st_base = ((size_t) h * head_dim + p) * d_state;
+    const float a_val = ssm_a[h];
+    const float d_val = ssm_d[h];
+    const float dt_bias = dt_b[h];
+    const int dt_off = d_inner + conv_dim + h;
+    const int hp_off = h * head_dim + p;
+    const int b_off = d_inner + g * d_state + tid;
+    const int c_off = d_inner + bc_dim + g * d_state + tid;
+
+    __shared__ float smem[256];
+    float s = (tid < d_state) ? ssm_state[st_base + tid] : 0.0f;
+
+    for (int t = 0; t < rows; ++t) {
+        const float dt_raw = zxBCdt[(size_t) t * d_in_proj + dt_off] + dt_bias;
+        const float dt_sp = (dt_raw <= 20.0f) ? log1pf(expf(dt_raw)) : dt_raw;
+        const float dA = expf(dt_sp * a_val);
+        const float x_val = xBC[(size_t) t * conv_dim + hp_off];
+        float prod = 0.0f;
+        if (tid < d_state) {
+            const float b_val = xBC[(size_t) t * conv_dim + b_off];
+            const float c_val = xBC[(size_t) t * conv_dim + c_off];
+            s = s * dA + b_val * (x_val * dt_sp);
+            prod = s * c_val;
+            if (snap && t < n_snap) snap[(size_t) t * stride + st_base + tid] = s;
+        }
+        smem[tid] = prod;
+        __syncthreads();
+        for (int off = blockDim.x >> 1; off > 0; off >>= 1) {
+            if (tid < off) smem[tid] += smem[tid + off];
+            __syncthreads();
+        }
+        if (tid == 0) {
+            const float z_val = zxBCdt[(size_t) t * d_in_proj + hp_off];
+            const float y = smem[0] + x_val * d_val;
+            y_out[(size_t) t * d_inner + hp_off] = (z_val / (1.0f + expf(-z_val))) * y;
+        }
+    }
+    if (tid < d_state) ssm_state[st_base + tid] = s;
+}
+
+__global__ void mamba2_group_norm_kernel(float* __restrict__ y, const float* __restrict__ w,
+                                         int d_inner, int n_group, float eps) {
+    const int g = blockIdx.x;
+    const int t = blockIdx.y;
+    const int gs = d_inner / n_group;
+    const int tid = threadIdx.x;
+    float* row = y + (size_t) t * d_inner + (size_t) g * gs;
+    const float* wg = w ? (w + (size_t) g * gs) : nullptr;
+    __shared__ float smem[256];
+    float sq = 0.0f;
+    for (int i = tid; i < gs; i += blockDim.x) {
+        const float v = row[i];
+        sq += v * v;
+    }
+    smem[tid] = sq;
+    __syncthreads();
+    for (int off = blockDim.x >> 1; off > 0; off >>= 1) {
+        if (tid < off) smem[tid] += smem[tid + off];
+        __syncthreads();
+    }
+    const float inv = rsqrtf(smem[0] / (float) gs + eps);
+    for (int i = tid; i < gs; i += blockDim.x) {
+        row[i] = row[i] * inv * (wg ? wg[i] : 1.0f);
+    }
+}
+
 // swiglu_clamp_rows_kernel's values quantized where they are made, as gemm_iq_i8_quantize's kernel quantizes them
 // (i8_mma.cuh): a block a row, a warp 32 values at a time.  q: the rows' int8 codes, d: a scale a 32 values,
 // ds: scale * the codes' sum.
@@ -4032,6 +4149,37 @@ void swiglu_clamp_rows(const float* gate_up, float* out, int n, int rows, float 
                        const ExpertScales* scales) {
     swiglu_clamp_rows_kernel<<<dim3(grid(n, 256), rows), 256, 0, cs(stream)>>>(gate_up, out, n, limit,
                                                                                 scales ? *scales : ExpertScales{});
+}
+
+void relu2_rows(const float* in, float* out, int n, int rows, void* stream, const ExpertScales* scales) {
+    if (rows <= 0) return;
+    relu2_rows_kernel<<<dim3(grid(n, 256), rows), 256, 0, cs(stream)>>>(in, out, n, scales ? *scales : ExpertScales{});
+}
+
+void mamba2_conv_silu(const float* zxBCdt, float* conv_state, const float* conv_w, const float* conv_b,
+                      float* xBC_out, int d_inner, int conv_dim, int d_conv, int n_head, int rows, void* stream,
+                      float* snap, size_t stride, int n_snap) {
+    if (rows <= 0) return;
+    const int d_in_proj = d_inner + conv_dim + n_head;
+    mamba2_conv_silu_kernel<<<grid(conv_dim, 256), 256, 0, cs(stream)>>>(
+        zxBCdt, conv_state, conv_w, conv_b, xBC_out, d_inner, conv_dim, d_conv, d_in_proj, rows, snap, stride, n_snap);
+}
+
+void mamba2_scan_gate_norm(const float* zxBCdt, const float* xBC, const float* dt_b, const float* ssm_a,
+                           const float* ssm_d, const float* ssm_norm, float* ssm_state, float* y_out,
+                           int d_inner, int conv_dim, int d_state, int n_head, int n_group, int rows,
+                           float norm_eps, void* stream, float* snap, size_t stride, int n_snap) {
+    if (rows <= 0) return;
+    const int head_dim = d_inner / n_head;
+    const int d_in_proj = d_inner + conv_dim + n_head;
+    int threads = 64;
+    while (threads < d_state && threads < 256) threads <<= 1;
+    mamba2_scan_kernel<<<dim3(n_head, head_dim), threads, 0, cs(stream)>>>(
+        zxBCdt, xBC, dt_b, ssm_a, ssm_d, ssm_state, y_out, d_inner, conv_dim, d_state, n_head, n_group,
+        d_in_proj, rows, snap, stride, n_snap);
+    if (ssm_norm) {
+        mamba2_group_norm_kernel<<<dim3(n_group, rows), 256, 0, cs(stream)>>>(y_out, ssm_norm, d_inner, n_group, norm_eps);
+    }
 }
 
 void swiglu_clamp_i8_rows(const float* gate_up, void* xq, int n, int rows, float limit, void* stream,

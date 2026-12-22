@@ -8,6 +8,7 @@
 #include "glm5next.hpp"
 #include "kolibri1.hpp"
 #include "lfm2moe.hpp"
+#include "nemotron_h.hpp"
 #include "flint.hpp"
 #include "inkling2.hpp" // its kernels: inkling2.cu, and metal/src/poly/inkling.cpp on Metal
 #if !defined(STRATA_GPU_METAL)
@@ -505,7 +506,7 @@ void drop_images() {
 template <class F> void expert_bytes(const Layer& L, int e0, int e1, F&& f) {
     const size_t n = (size_t) (e1 - e0);
     f(L.exp_gate + (size_t) e0 * L.gu_stride, n * L.gu_stride);
-    if (L.gu_stride == L.gu_bytes) f(L.exp_up + (size_t) e0 * L.u_stride, n * L.u_stride);
+    if (L.u_bytes && L.gu_stride == L.gu_bytes) f(L.exp_up + (size_t) e0 * L.u_stride, n * L.u_stride);
     f(L.exp_down + (size_t) e0 * L.d_bytes, n * L.d_bytes);
 }
 
@@ -1767,7 +1768,7 @@ void Engine::load_moe(int il, bool shared) {
     L.moe = true;
     L.gate_inp = mat("ffn_gate_inp.weight", n_embd_, n_expert_);
     if (shared) {
-        L.sh_gate = mat("ffn_gate_shexp.weight", n_embd_, n_ff_shexp_);
+        if (!relu2_) L.sh_gate = mat("ffn_gate_shexp.weight", n_embd_, n_ff_shexp_);
         L.sh_up = mat("ffn_up_shexp.weight", n_embd_, n_ff_shexp_);
         L.sh_down = mat("ffn_down_shexp.weight", n_ff_shexp_, n_embd_);
     }
@@ -1775,8 +1776,10 @@ void Engine::load_moe(int il, bool shared) {
     auto exps = [&](const char* n, int64_t n_in, int64_t rows) -> const TensorInfo& {
         const TensorInfo* t = tensor(il, n);
         if (!t) throw std::runtime_error("the GGUF has no tensor " + blk(il, n));
-        if (t->shape.size() != 3 || (int64_t) t->shape[0] != n_in || (int64_t) t->shape[1] != rows ||
-            (int64_t) t->shape[2] != n_expert_)
+        bool ok = t->shape.size() >= 3 && (int64_t) t->shape[0] == n_in && (int64_t) t->shape[1] == rows &&
+                  (int64_t) t->shape[2] == n_expert_;
+        for (size_t d = 3; ok && d < t->shape.size(); ++d) ok = t->shape[d] == 1;
+        if (!ok)
             throw std::runtime_error(t->name + " is " + shape_of(*t) + ", expected [" + std::to_string(n_in) + ", " +
                                      std::to_string(rows) + ", " + std::to_string(n_expert_) + "]");
         return *t;
@@ -1785,7 +1788,16 @@ void Engine::load_moe(int il, bool shared) {
     L.d_type = td.type;
     L.d_bytes = home(td).payload(td) / (size_t) n_expert_;
     L.exp_down = home(td).data(td);
-    if (tensor(il, "ffn_gate_up_exps.weight")) {
+    if (relu2_) {
+        const TensorInfo& tu = exps("ffn_up_exps.weight", n_embd_, n_ff_exp_);
+        L.gu_type = tu.type;
+        L.gu_stride = L.gu_bytes = home(tu).payload(tu) / (size_t) n_expert_;
+        L.u_type = tu.type;
+        L.u_stride = 0;
+        L.u_bytes = 0;
+        L.exp_gate = home(tu).data(tu);
+        L.exp_up = L.exp_gate;
+    } else if (tensor(il, "ffn_gate_up_exps.weight")) {
         const TensorInfo& gu = exps("ffn_gate_up_exps.weight", n_embd_, 2 * n_ff_exp_);
         L.gu_type = gu.type;
         L.gu_stride = home(gu).payload(gu) / (size_t) n_expert_;
@@ -1865,6 +1877,7 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         {"gemma4",        kArchKvInt8, kArchFeatNone, &make_poly_engine<Gemma4>},
         {"deepseek4",     kArchKvNone, kArchFeatNone, &make_poly_engine<DeepSeek4>},
         {"lfm2moe",       kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Lfm2Moe>},
+        {"nemotron_h_moe", kArchKvQ8_0, kArchFeatNone, &make_poly_engine<NemotronH>},
         {"flint",         kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Flint>},
         {"kolibri1",      kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Kolibri1>},
         {"inkling2_loop", kArchKvFp8,  kArchFeatLoop | kArchFeatExpertGpu, &make_poly_engine<Inkling2>},
@@ -2667,7 +2680,7 @@ int Engine::grow_cache(size_t bytes, bool later) {
             if (!refills_mirror()) mirror_give(c.il, c.e);
         } else {
             h2d(s, L.exp_gate + e * L.gu_stride, L.gu_bytes);
-            h2d(s + L.gu_bytes, L.exp_up + e * L.u_stride, L.u_bytes);
+            if (L.u_bytes) h2d(s + L.gu_bytes, L.exp_up + e * L.u_stride, L.u_bytes);
             h2d(s + L.gu2(), L.exp_down + e * L.d_bytes, L.d_bytes);
         }
         L.slot[e] = s;
@@ -2689,7 +2702,7 @@ void Engine::fill_now() {
             if (!refills_mirror()) mirror_give(r.il, r.e);
         } else {
             h2d(r.slot, L.exp_gate + e * L.gu_stride, L.gu_bytes);
-            h2d(r.slot + L.gu_bytes, L.exp_up + e * L.u_stride, L.u_bytes);
+            if (L.u_bytes) h2d(r.slot + L.gu_bytes, L.exp_up + e * L.u_stride, L.u_bytes);
             h2d(r.slot + L.gu2(), L.exp_down + e * L.d_bytes, L.d_bytes);
         }
         L.slot[e] = r.slot;
@@ -3146,7 +3159,9 @@ void Engine::load(const Options& o) {
 
     // the token table stays in the file, a row a token, and embed() reads a row in whatever type it has
     const TensorInfo* te = gg_->find("token_embd.weight");
-    if (!te || te->shape.size() != 2 || (int64_t) te->shape[0] != n_embd_ || (int64_t) te->shape[1] != n_vocab_ ||
+    bool te_ok = te && te->shape.size() >= 2 && (int64_t) te->shape[0] == n_embd_ && (int64_t) te->shape[1] == n_vocab_;
+    for (size_t d = 2; te_ok && d < te->shape.size(); ++d) te_ok = te->shape[d] == 1;
+    if (!te_ok ||
         type_block_values(te->type) <= 0 || n_embd_ % type_block_values(te->type) != 0 ||
         (te->type != kTypeF32 && !type_converts(te->type)))
         throw std::runtime_error("token_embd.weight must be [" + std::to_string(n_embd_) + ", " +
@@ -5111,11 +5126,12 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 if (i0 == own_at)
                     ck(cudaStreamWaitEvent(cs(st_), (cudaEvent_t) ahead_[kAheadGroups].up, 0), "upload ahead");
                 kernels::MmvqSlots gate_up{}, up{}, down{};
+                const size_t g_stride = relu2_ ? ff : 2 * ff;
                 for (int j = 0; j < m; ++j) {
                     const Cached& c = cached[i0 + j];
                     gate_up.w[j] = c.slot;
                     gate_up.x[j] = (const uint8_t*) xq_ + (size_t) c.row * xq_row;
-                    gate_up.y[j] = g_ + (size_t) j * 2 * ff;
+                    gate_up.y[j] = g_ + (size_t) j * g_stride;
                     up.w[j] = c.slot + L.gu_bytes;
                     up.x[j] = gate_up.x[j];
                     up.y[j] = gate_up.y[j] + ff;
@@ -5124,7 +5140,7 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                     down.y[j] = d_ + (size_t) ((i0 + j) % kSumRows) * e_row;
                 }
                 // a mixed layer's gate and up are each a matrix of n_ff rows of its own type, up's into the second half
-                const int gu_rows = L.mixed() ? n_ff_exp_ : 2 * n_ff_exp_;
+                const int gu_rows = (L.mixed() || relu2_) ? n_ff_exp_ : 2 * n_ff_exp_;
                 const bool one = m > 1 && kernels::native_mmvq_slots((int) L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
                 for (int j = 0; j < m && !one; ++j)
                     kernels::native_mmvq((int) L.gu_type, gate_up.w[j], gate_up.x[j], gate_up.y[j], n_embd_, gu_rows, 1,
@@ -5137,6 +5153,7 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 ExpertScales es = expert_scales(L);
                 for (int j = 0; j < m && (es.gate || es.up); ++j) es.e[j] = cached[i0 + j].e;
                 if (situ_beta_ > 0) situ_rows(g_, h_, n_ff_exp_, m, situ_beta_, situ_lb_, st_, nullptr, &es);
+                else if (relu2_) relu2_rows(g_, h_, n_ff_exp_, m, st_, &es);
                 else if (gelu_) geglu_rows(g_, h_, n_ff_exp_, m, st_, &es);
                 else swiglu_clamp_rows(g_, h_, n_ff_exp_, m, limit, st_, &es);
                 kernels::native_quantize_q8_1(h_, q8_, n_ff_exp_, m, st_);
@@ -5217,7 +5234,7 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
         try {
             cpu_experts(*workers_, host, n_host, m, (int) L.gu_type, (int) L.u_type, (int) L.d_type, n_embd_, n_ff_exp_,
                         x, limit, gelu_, cpu, aside ? nullptr : meanwhile, any_late ? late : nullptr, &wait,
-                        situ_beta_, situ_lb_);
+                        situ_beta_, situ_lb_, relu2_);
         } catch (...) {
             if (aside) try {
                     aside_->finish();
@@ -5323,9 +5340,10 @@ bool Engine::moe_card(Layer& L, int il, int n) {
     }
 #endif
     const size_t xq_row = kernels::native_q8_1_bytes(n_embd_), ff = (size_t) n_ff_exp_;
+    const size_t g_stride = relu2_ ? ff : 2 * ff;
     // a mixed layer's gate and up are each a matrix of n_ff rows of its own type, up's into the second half
-    const kernels::MmvqIds gate_up{table, d_ids_, 0, xq_, xq_row, n_used_, g_, 2 * ff};
-    kernels::native_mmvq_ids((int) L.gu_type, gate_up, rr, n_embd_, L.mixed() ? n_ff_exp_ : 2 * n_ff_exp_, st_);
+    const kernels::MmvqIds gate_up{table, d_ids_, 0, xq_, xq_row, n_used_, g_, g_stride};
+    kernels::native_mmvq_ids((int) L.gu_type, gate_up, rr, n_embd_, (L.mixed() || relu2_) ? n_ff_exp_ : 2 * n_ff_exp_, st_);
     if (L.mixed()) {
         const kernels::MmvqIds up{table, d_ids_, L.gu_bytes, xq_, xq_row, n_used_, g_ + ff, 2 * ff};
         kernels::native_mmvq_ids((int) L.u_type, up, rr, n_embd_, n_ff_exp_, st_);
@@ -5333,6 +5351,7 @@ bool Engine::moe_card(Layer& L, int il, int n) {
     const ExpertScales es = expert_scales(L, d_ids_);
     // SiTU's rows come out quantized too (situ_rows()), the bytes native_quantize_q8_1() gives them
     if (situ_beta_ > 0) situ_rows(g_, h_, n_ff_exp_, rr, situ_beta_, situ_lb_, st_, q8_, &es);
+    else if (relu2_) relu2_rows(g_, h_, n_ff_exp_, rr, st_, &es);
     else if (gelu_) geglu_rows(g_, h_, n_ff_exp_, rr, st_, &es);
     else swiglu_clamp_rows(g_, h_, n_ff_exp_, rr, clamp_exp_[(size_t) il], st_, &es);
     // the down product's scales on the weights; a family that sums the experts later multiplies them there
@@ -5407,7 +5426,7 @@ void Engine::bell_job() {
     }
     const Clock::time_point t0 = Clock::now();
     cpu_experts(*workers_, host, n, 1, (int) L.gu_type, (int) L.u_type, (int) L.d_type, n_embd_, n_ff_exp_, h_x_,
-                clamp_exp_[(size_t) il], gelu_, h_cpu_, nullptr, nullptr, nullptr, situ_beta_, situ_lb_);
+                clamp_exp_[(size_t) il], gelu_, h_cpu_, nullptr, nullptr, nullptr, situ_beta_, situ_lb_, relu2_);
     stats_.cpu_ms += ms_since(t0);
     stats_.cpu_experts += n;
     stats_.gpu_experts -= n;   // run() counted every pick of the token as the card's
@@ -6264,10 +6283,10 @@ void Engine::moe_rows(Layer& L, int il, int n) {
     const float limit = clamp_exp_[(size_t) il];
     const int gt = (int) L.gu_type, ut = (int) L.u_type, dt = (int) L.d_type;
     const bool guard = half_sum_guard_ && Mmq::half_sums(dt);   // the down rows keep their sums in halves
-    const int64_t ff = n_ff_exp_, ff2 = 2 * ff;
+    const int64_t ff = n_ff_exp_, ff2 = relu2_ ? ff : 2 * ff;
     // swiglu's rows quantized for down as they are made, where down takes them as int8 (the same numbers, and
     // neither the floats between the two kernels nor a launch: a 2,048-token batch of LFM2.5 writes and reads 50 MB)
-    const bool fused = !gelu_ && situ_beta_ <= 0 && !guard && Mmq::int8(dt, ff);
+    const bool fused = !gelu_ && !relu2_ && situ_beta_ <= 0 && !guard && Mmq::int8(dt, ff);
     // A mixed layer multiplies gate and up apart, n_ff rows each, up's into the second half of a row: its rows
     // quantized for up's type too, since quantize() writes them for the matrix type they meet.
     const int64_t gu_rows = L.mixed() ? ff : ff2;
@@ -6330,6 +6349,7 @@ void Engine::moe_rows(Layer& L, int il, int n) {
                 swiglu_clamp_i8_rows(gu_, mq2_, n_ff_exp_, rc, limit, st_, &es);
             } else {
                 if (situ_beta_ > 0) situ_rows(gu_, hx_, n_ff_exp_, rc, situ_beta_, situ_lb_, st_, nullptr, &es);
+                else if (relu2_) relu2_rows(gu_, hx_, n_ff_exp_, rc, st_, &es);
                 else if (gelu_) geglu_rows(gu_, hx_, n_ff_exp_, rc, st_, &es);
                 else swiglu_clamp_rows(gu_, hx_, n_ff_exp_, rc, limit, st_, &es);
                 if (guard) guard_half_sums(hx_, ff, n_ff_exp_, rc, hf_, st_);
@@ -6389,6 +6409,7 @@ void Engine::moe_rows(Layer& L, int il, int n) {
                 if (situ_beta_ > 0)
                     situ_rows(gu_ + (size_t) r0 * ff2, hx_ + (size_t) r0 * ff, n_ff_exp_, rows, situ_beta_, situ_lb_, st_, nullptr,
                               &er);
+                else if (relu2_) relu2_rows(gu_ + (size_t) r0 * ff2, hx_ + (size_t) r0 * ff, n_ff_exp_, rows, st_, &er);
                 else if (gelu_) geglu_rows(gu_ + (size_t) r0 * ff2, hx_ + (size_t) r0 * ff, n_ff_exp_, rows, st_, &er);
                 else swiglu_clamp_rows(gu_ + (size_t) r0 * ff2, hx_ + (size_t) r0 * ff, n_ff_exp_, rows, limit, st_, &er);
                 if (guard) guard_half_sums(hx_ + (size_t) r0 * ff, ff, n_ff_exp_, rows, hf_ + r0, st_);
@@ -6418,7 +6439,7 @@ void Engine::moe_rows(Layer& L, int il, int n) {
             done = Clock::now();
         });
         cpu_experts(*workers_, host_.data(), (int) host_.size(), n, gt, ut, dt, n_embd_, n_ff_exp_, h_x_, limit, gelu_,
-                    h_cpu_, nullptr, nullptr, nullptr, situ_beta_, situ_lb_);
+                    h_cpu_, nullptr, nullptr, nullptr, situ_beta_, situ_lb_, relu2_);
         const double cpu = ms_since(start);
         behind.wait();
         const double gpu = std::chrono::duration<double, std::milli>(done - start).count();

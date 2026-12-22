@@ -266,7 +266,7 @@ bool cpu_expert_types_ok(int gu_type, int d_type, int n_embd, int n_ff, std::str
 void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, int gu_type, int u_type, int d_type,
                  int n_embd, int n_ff, const float* x, float limit, bool gelu, float* out,
                  const std::function<void()>* meanwhile, const uint8_t* late, const std::function<void(int)>* wait,
-                 float situ_beta, float situ_lb) {
+                 float situ_beta, float situ_lb, bool relu2) {
     const Rows tg = rows_of(gu_type), tu = rows_of(u_type), td = rows_of(d_type);
     const size_t gu_row = Q::row_bytes(gu_type, n_embd);
     const size_t u_row = Q::row_bytes(u_type, n_embd);
@@ -357,6 +357,14 @@ void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, in
                 }
                 if (m > 1 && tg.dots) tg.dots(n_embd, m, gs, gate, as);
                 else for (int k = 0; k < m; ++k) tg.dot(n_embd, gs + k, gate, as[k]);
+                if (relu2) {
+                    for (int k = 0; k < m; ++k, ++i) {
+                        const int j = byp[i];
+                        const float v = std::max(0.f, gs[k] * e.gate_scale);
+                        hp[(size_t) j * n_ff + r] = v * v;
+                    }
+                    continue;
+                }
                 if (m > 1 && tu.dots) tu.dots(n_embd, m, us, up, aus);
                 else for (int k = 0; k < m; ++k) tu.dot(n_embd, us + k, up, aus[k]);
                 for (int k = 0; k < m; ++k, ++i) {

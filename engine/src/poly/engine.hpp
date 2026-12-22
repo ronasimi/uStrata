@@ -956,6 +956,7 @@ protected:
     void* ev_out_[2] = {};    ///< marks the card done with a call in each half
     float rms_eps_ = 0;
     bool gelu_ = false;       ///< the routed experts' activation: GELU of the gate, else SiLU within the layer's limits
+    bool relu2_ = false;      ///< 2-matrix ReLU^2 routed/shared experts (up + down, no gate; Nemotron-H MoE)
     /// above 0: the routed experts' activation is SiTU, beta * tanh(gate / beta) * sigmoid(gate) * lb * tanh(up / lb)
     float situ_beta_ = 0, situ_lb_ = 0;
     /// the file's ffn_gate_up_exps.scale is each expert's scale of its joined gate and up product, whatever the
