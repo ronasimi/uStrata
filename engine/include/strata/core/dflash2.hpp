@@ -195,6 +195,8 @@ private:
     bool q4_ = false;   // the pack's matrices are Q4_0 (tools/dflash2_pack.py --q4_0)
     int N_ = 2560, L_ = 5, NH_ = 32, NKV_ = 8, HD_ = 128, I_ = 7680, window_ = 2048, group_ = 16, rank_ = 256, mask_token_ = 0;
     float theta_ = 10000.0f, eps_ = 1e-6f;
+    bool causal_ = false;           ///< a block row sees only the block rows up to itself (the Qwen4-35B-A3B drafter)
+    int dyn_w() const { return 4 * (N_ / group_); }   ///< a convolution projection row: prepare and finish, 2 taps each, one value a group (640 at 2560)
     std::vector<int> taps_;
     int64_t vocab_ = 0;
 
@@ -247,7 +249,7 @@ private:
         bool logged(int64_t pos) const;
         uint64_t bytes() const;
         void truncate(int64_t keep);                      ///< forget the rows of positions >= keep
-        LogChunk& writable(size_t chunk);                 ///< the chunk, allocated or un-shared first
+        LogChunk& writable(size_t chunk, int width = 2560);   ///< the chunk, allocated (rows of `width` codes) or un-shared first
     };
     Lineage cur_;                                         ///< the lineage the ring belongs to
     std::deque<Lineage> stash_;                           ///< parked lineages, newest last

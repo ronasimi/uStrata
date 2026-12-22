@@ -44,7 +44,10 @@ void df2_copy_rows(const float* in, float* out, const int32_t* pos, int slot_mod
 /// s + i - j < window (j in [max(0, s - window + 1), s - 1], slot j % ring_slots) and every block key.  `s` is read from *anchor_pos
 /// on the device.  Partials in `part` ([kDf2MaxChunks][8][32][130] floats) are combined and the 8 output rows (4096 wide) written planar-quantized to xq / xd.
 void df2_attention(const float* q, const float* kring, const float* vring, const float* kblk, const float* vblk, const int32_t* anchor_pos,
-                   int ring_slots, int window, float* part, void* xq, float* xd, void* stream, const int64_t* tag = nullptr, const int32_t* epoch = nullptr);
+                   int ring_slots, int window, float* part, void* xq, float* xd, void* stream, const int64_t* tag = nullptr, const int32_t* epoch = nullptr,
+                   int q_heads = kDf2Kv * kDf2Gqa, int kv_heads = kDf2Kv, bool causal = false);
+/// (q_heads / kv_heads: the Qwen4-35B-A3B drafter has 16 / 2; q_heads a multiple of 4 and at most 32, q_heads / kv_heads a multiple of 4.  The 8 output
+/// rows are q_heads * 128 wide.  causal: row i sees the block's keys 0..i only, not all 8.)
 
 /// The Q8 GEMM the drafter's matrices run on.  A weight matrix is TILED (see the layout note in dflash2.cu; df2_q8_tile makes it from GGUF Q8_0 blocks):
 /// the int8 plane at `w` (n_out * n_in bytes) then the fp16 scale plane.  Activations are planar (df2_quant_rows and the fused quantizers below):

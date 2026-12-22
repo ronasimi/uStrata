@@ -14406,6 +14406,7 @@ int main(int argc, char** argv) {
             bool batched = false;
             const strata::program::draft_kv::Plan dkv = strata::program::draft_kv::plan(
                 use_mtp, multi_gpu, split_mtp_batch && !mtp_first, strata::core::native_embed() != nullptr);
+            strata::core::mtp_dump_rows(R_rows, nxt.data(), T, p0, (int64_t) g.hc * g.n_embd);   // STRATA_MTP_DUMP (off by default)
             if (dkv.try_batched || dkv.why != nullptr) {
                 strata::prefill::Prefill& dsp = multi_gpu ? stages.back()->sp : sp;   // the drafter's stage
                 const char* why = dkv.why;
@@ -23484,6 +23485,7 @@ int main(int argc, char** argv) {
                 // cell i pairs R_i with the token at i + 1 (every such token is in the prompt)
                 std::vector<int32_t> nxt((size_t) T);
                 for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) o.tokens[(size_t) (p0 + t + 1)];
+                strata::core::mtp_dump_rows(R_rows, nxt.data(), T, p0, (int64_t) g.hc * g.n_embd);   // STRATA_MTP_DUMP
                 if (prefill.draft_kv(mtp, R_rows, nxt.data(), T, p0, e)) return true;   // E-9
                 return e.empty() && mtp.prefill(R_rows, nxt.data(), T, p0, e);
             };

@@ -352,9 +352,14 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         vram_ += blob.size();
         if (q4_ && !make_q4_dense(blob, err)) return false;
     }
+    // the drafter's routed experts = the rows of its router (tune/mtp/prune_pack.py keeps only the most-routed ones; routing over
+    // the kept rows gives the same weights, which are renormalised over the chosen top-K)
+    n_exp_ = g.n_expert;
+    for (const auto& t : tensors_) if (t.name == "mlp.gate.weight" && t.rows > 0) n_exp_ = t.rows;
+    if (n_exp_ > g.n_expert || n_exp_ < (int64_t) g.n_expert_used) { err = "mtp: mlp.gate.weight has an unusable number of rows"; return false; }
     // ---- the 512 routed experts, one blob each
     if (shared == nullptr) {
-        const uint64_t bytes = (uint64_t) g.n_expert * strata::kernels::cpu::BLOB;
+        const uint64_t bytes = (uint64_t) n_exp_ * strata::kernels::cpu::BLOB;
         // Loader fix (0.1.15+loaderfix.2): each 64 MiB read below reached the disk as ~16k 4095-byte reads under
         // MSVC's `basic_filebuf::xsgetn`, which is what made 675 MiB of drafter experts take minutes.
         FILE* f = std::fopen((rt_dir + "/experts.bin").c_str(), "rb");
@@ -464,7 +469,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
         attn_ = b.take<float>(T * NH * HD); attn32_ = b.take<float>(T * NH * HD);
         attn_scratch_ = b.take<float>((uint64_t) attn_scratch_floats_);   // the full layer runs one row at a time
-        logits_ = b.take<float>(T * (uint64_t) g.n_expert); w_ = b.take<float>(T * K); ids_ = b.take<int32_t>(T * K);
+        logits_ = b.take<float>(T * (uint64_t) n_exp_); w_ = b.take<float>(T * K); ids_ = b.take<int32_t>(T * K);
         shared_ = b.take<float>(T * N); parts_ = b.take<float>(T * K * N); y_ = b.take<float>(T * N);
         sample_ = b.take<float>(T * N);
         {
@@ -565,9 +570,9 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
                      (double) vram_ / 1048576.0);
     } else {
         std::fprintf(stderr, "strata mtp: draft layer loaded, %.0f MiB of VRAM (experts %.0f, dense %.0f), files read in %.2f s (%.0f MiB/s)\n",
-                     (double) vram_ / 1048576.0, (double) g.n_expert * strata::kernels::cpu::BLOB / 1048576.0,
+                     (double) vram_ / 1048576.0, (double) n_exp_ * strata::kernels::cpu::BLOB / 1048576.0,
                      (double) tensors_.back().off / 1048576.0, files_s,
-                     files_s > 0 ? ((double) g.n_expert * strata::kernels::cpu::BLOB + (double) tensors_.back().off) /
+                     files_s > 0 ? ((double) n_exp_ * strata::kernels::cpu::BLOB + (double) tensors_.back().off) /
                                        1048576.0 / files_s : 0.0);
     }
     return true;
@@ -610,7 +615,7 @@ void MtpDrafter::record_top2(int j) {
 // ---- the prompt room (see the header): the 512 experts leave the device while a prompt is read, and come back
 uint64_t MtpDrafter::experts_bytes() const {
     if (!owns_weights_ || g_ == nullptr || experts_ == nullptr) return 0;   // a shared drafter's experts are the owner's
-    return (uint64_t) g_->n_expert * strata::kernels::cpu::BLOB;
+    return (uint64_t) n_exp_ * strata::kernels::cpu::BLOB;
 }
 
 bool MtpDrafter::experts_lend(std::string& err) {
@@ -1304,17 +1309,17 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
         }
         // #783 PR-c (stuchapin909): a multi-token window routes in two launches (one router GEMV reading the weight once,
         // one top-10 over all rows - each row bitwise the single-token call) and combines in one
-        if (T > 1 && native_router_enabled() && g.n_expert == 512 && K == 10) {
-            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, g.n_expert, (int) N, (int) g.n_expert, T, cs);
+        if (T > 1 && native_router_enabled() && n_exp_ == 512 && K == 10) {
+            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, n_exp_, (int) N, (int) n_exp_, T, cs);
             native_router_top10_multi(logits_, ids_, w_, T, cs);
         } else {
         for (int t = 0; t < T; ++t) {
-            bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * g.n_expert, (int) N, (int) g.n_expert, cs);
-            if (native_router_enabled() && g.n_expert == 512 && K == 10) native_router_top10(logits_ + t * g.n_expert, ids_ + t * K, w_ + t * K, cs);
-            else router_top10(logits_ + t * g.n_expert, 1, (int) g.n_expert, (int) K, ids_ + t * K, w_ + t * K, cs);
+            bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * n_exp_, (int) N, (int) n_exp_, cs);
+            if (native_router_enabled() && n_exp_ == 512 && K == 10) native_router_top10(logits_ + t * n_exp_, ids_ + t * K, w_ + t * K, cs);
+            else router_top10(logits_ + t * n_exp_, 1, (int) n_exp_, (int) K, ids_ + t * K, w_ + t * K, cs);
         }
         }
-        if (rr_res_ != nullptr && rr_margin_ > 0.0f && g.n_expert == 512 && K == 10) {
+        if (rr_res_ != nullptr && rr_margin_ > 0.0f && n_exp_ == 512 && K == 10) {
             try {
                 native_route_resident(logits_, ids_, w_, rr_res_, T, rr_margin_, rr_lo_, rr_hi_, nullptr, cs);
             } catch (const std::exception& e) { err = std::string("mtp route-resident: ") + e.what(); return false; }
@@ -1603,6 +1608,36 @@ bool MtpDrafter::reserve_prefill(int64_t n, std::string& err) {
     return true;
 }
 
+void mtp_dump_rows(const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, int64_t hcn) {
+    static const char* path = std::getenv("STRATA_MTP_DUMP");
+    if (path == nullptr || path[0] == '\0' || n <= 0) return;
+    static std::FILE* f = nullptr;
+    static int64_t last_cell0 = -1, last_n = -1;
+    if (cell0 == last_cell0 && n == last_n) return;
+    if (f == nullptr) {
+        f = std::fopen(path, "ab");
+        if (f == nullptr) { std::fprintf(stderr, "strata mtp: STRATA_MTP_DUMP: cannot write %s\n", path); path = nullptr; return; }
+        if (std::ftell(f) == 0) {
+            const char magic[8] = {'M', 'T', 'P', 'D', '1', 0, 0, 0};
+            const int32_t h = (int32_t) hcn;
+            std::fwrite(magic, 1, 8, f);
+            std::fwrite(&h, sizeof h, 1, f);
+        }
+    }
+    std::vector<float> rows((size_t) (n * hcn));
+    if (cudaMemcpy(rows.data(), R_rows, rows.size() * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) {
+        std::fprintf(stderr, "strata mtp: STRATA_MTP_DUMP: reading the residual rows failed\n");
+        return;
+    }
+    std::fwrite(&cell0, sizeof cell0, 1, f);
+    std::fwrite(&n, sizeof n, 1, f);
+    std::fwrite(next_tokens, sizeof(int32_t), (size_t) n, f);
+    std::fwrite(rows.data(), sizeof(float), rows.size(), f);
+    std::fflush(f);
+    last_cell0 = cell0; last_n = n;
+}
+
+
 bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, std::string& err,
                          bool sync) {
 #if defined(STRATA_GPU_METAL)
@@ -1612,6 +1647,7 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
     const OnDevice on_device(device_);
     const Clock::time_point t0 = Clock::now();
     const int64_t HCN = g_->hc * g_->n_embd;
+    mtp_dump_rows(R_rows, next_tokens, n, cell0, HCN);   // STRATA_MTP_DUMP (off by default)
     // cells the window can never reach again need no K/V
     const int64_t first_needed = this->first_needed();
     // E-4: every group's token / step / position records uploaded at once; each group is then device copies and a

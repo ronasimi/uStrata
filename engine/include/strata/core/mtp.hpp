@@ -36,6 +36,12 @@ namespace strata::core {
 
 class NativeHead;
 
+/// STRATA_MTP_DUMP=PATH (training data for the drafter): appends one record per call - int64 cell0, int64 n,
+/// int32 next_tokens[n], float R[n][hc*n_embd] - after a 12-byte header "MTPD1\0\0\0" + int32 hc*n_embd.  `R_rows` is
+/// device memory.  A repeat of the previous (cell0, n) is skipped; a cell written twice (a rejected window row)
+/// is resolved by the reader, last record wins.  Off (nothing happens) when the variable is unset.
+void mtp_dump_rows(const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, int64_t hcn);
+
 class MtpDrafter {
 public:
     MtpDrafter() = default;
@@ -307,6 +313,7 @@ private:
     float chain_prob_[8] = {};
     int64_t n_vocab_ = 0;
     uint64_t vram_ = 0;
+    int64_t n_exp_ = 0;   ///< the drafter's routed experts: the rows of its mlp.gate.weight (a pruned pack keeps fewer than the model's g.n_expert)
     cudaStream_t cs_ = nullptr;
     cudaGraphExec_t prefill_exec_[9] = {};
     cudaGraphExec_t prefill_dev_exec_[9] = {};
