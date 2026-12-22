@@ -96,7 +96,9 @@ __device__ __forceinline__ int vsubss4(int a, int b) {
     const uint32_t ub = static_cast<uint32_t>(b);
     const uint32_t d = static_cast<uint32_t>(vsub4(a, b));
     const uint32_t overflow = (ua ^ ub) & (ua ^ d) & kHigh;
-    const uint32_t mask = (overflow >> 7) * 0xffu;
+    // overflow has only bit 7 per byte (0x00 or 0x80): (overflow << 1) - (overflow >> 7)
+    // produces 0x00/0xff per byte in 2 full-rate ops instead of a quarter-rate v_mul_lo_u32.
+    const uint32_t mask = (overflow << 1) - (overflow >> 7);
     const uint32_t bound = 0x7f7f7f7fu + ((ua & kHigh) >> 7);
     return static_cast<int>((d & ~mask) | (bound & mask));
 }
@@ -106,7 +108,8 @@ __device__ __forceinline__ int vsubss4(int a, int b) {
 __device__ __forceinline__ int vcmpne4(int a, int b) {
     const uint32_t t = static_cast<uint32_t>(a) ^ static_cast<uint32_t>(b);
     const uint32_t nonzero = (((t & ~kHigh) + ~kHigh) | t) & kHigh;
-    return static_cast<int>((nonzero >> 7) * 0xffu);
+    // nonzero has only bit 7 per byte (0x00 or 0x80): avoids quarter-rate v_mul_lo_u32 on GCN5/RDNA2.
+    return static_cast<int>((nonzero << 1) - (nonzero >> 7));
 }
 
 // CUDA's mask argument describes participating lanes. The current kernel set uses full

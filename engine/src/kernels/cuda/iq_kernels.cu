@@ -59,7 +59,22 @@ __device__ __forceinline__ int get_int_b4(const void* x, const int& i32) { retur
 __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
     const uint32_t p = __popc(v) & 1;
     const uint32_t s = v ^ p << 7;
+#if defined(__HIP_PLATFORM_AMD__)
+    // Single 1-cycle v_perm_b32 instead of quarter-rate v_mul_lo_u32 on GCN5/RDNA2.
+    return __builtin_amdgcn_perm(0u, s, 0x00000000u);
+#else
     return s * 0x01010101;
+#endif
+}
+// Apply per-byte sign mask s (each byte 0x00 or 0xff) to packed unsigned grid bytes g (each byte < 128).
+// Bit-exact with __vsub4(g ^ s, s) while saving 3 SWAR ops per 4 weights on AMD HIP (GCN5/RDNA2).
+__device__ __forceinline__ int iq_apply_signs(uint32_t g, int s) {
+#if defined(__HIP_PLATFORM_AMD__)
+    const uint32_t us = static_cast<uint32_t>(s);
+    return static_cast<int>(((((g ^ us) | 0x80808080u) - (us & 0x7f7f7f7fu)) ^ 0x80808080u));
+#else
+    return __vsub4(static_cast<int>(g) ^ s, s);
+#endif
 }
 __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_t* table) {
 #if defined(__HIP_PLATFORM_AMD__)
@@ -125,11 +140,11 @@ __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(const void* __restrict__ v
         const uint2 grid_pos = ((const uint2*) iq2xxs_grid)[aux8[k0 / 2]];
         const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-        const int grid0 = __vsub4(grid_pos.x ^ signs0, signs0);
+        const int grid0 = iq_apply_signs(grid_pos.x, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, k0 + 0);
         sumi = ggml_cuda_dp4a(grid0, u0, sumi);
         const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-        const int grid1 = __vsub4(grid_pos.y ^ signs1, signs1);
+        const int grid1 = iq_apply_signs(grid_pos.y, signs1);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, k0 + 1);
         sumi = ggml_cuda_dp4a(grid1, u1, sumi);
     }
@@ -152,10 +167,10 @@ __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(const void* __restrict__ vb
         const uint2 grid_pos = ((const uint2*) iq2xs_grid)[q2[l0 / 2] & 0x1FF];
         const uint32_t signs = unpack_ksigns(q2[l0 / 2] >> 9);
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-        const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
+        const int grid_l = iq_apply_signs(grid_pos.x, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-        const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+        const int grid_h = iq_apply_signs(grid_pos.y, signs1);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         if (l0 < 4) {
             sumi0 = ggml_cuda_dp4a(grid_l, u0, sumi0);
@@ -186,8 +201,8 @@ __device__ __forceinline__ float vec_dot_iq2_s_q8_1(const void* __restrict__ vbq
         const int* grid_pos = (const int*) (iq2s_grid + (qs[l0 / 2] | ((qh << (8 - l0)) & 0x300)));
         const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
         const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-        const int grid_l = __vsub4(grid_pos[0] ^ signs0, signs0);
-        const int grid_h = __vsub4(grid_pos[1] ^ signs1, signs1);
+        const int grid_l = iq_apply_signs(static_cast<uint32_t>(grid_pos[0]), signs0);
+        const int grid_h = iq_apply_signs(static_cast<uint32_t>(grid_pos[1]), signs1);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         if (l0 < 4) {
@@ -215,10 +230,10 @@ __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(const void* __restrict__ v
         const int2 grid_pos = make_int2(iq3xxs_grid[q3[l0 + 0]], iq3xxs_grid[q3[l0 + 1]]);
         const uint32_t signs = unpack_ksigns(aux32 >> (7 * l0 / 2));
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-        const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
+        const int grid_l = iq_apply_signs(static_cast<uint32_t>(grid_pos.x), signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-        const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+        const int grid_h = iq_apply_signs(static_cast<uint32_t>(grid_pos.y), signs1);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         sumi = ggml_cuda_dp4a(grid_l, u0, sumi);
         sumi = ggml_cuda_dp4a(grid_h, u1, sumi);
@@ -244,8 +259,8 @@ __device__ __forceinline__ float vec_dot_iq3_s_q8_1(const void* __restrict__ vbq
                                         iq3s_grid[qs[l0 + 1] | ((qh << (7 - l0)) & 0x100)]);
         const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
         const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-        const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
-        const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+        const int grid_l = iq_apply_signs(static_cast<uint32_t>(grid_pos.x), signs0);
+        const int grid_h = iq_apply_signs(static_cast<uint32_t>(grid_pos.y), signs1);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         sumi = ggml_cuda_dp4a(grid_l, u0, sumi);
@@ -976,9 +991,9 @@ template<> struct Split<16> {   // IQ2_XXS
             const uint2 grid_pos = grid_lut[aux8[k0 / 2]];
             const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-            r.g[k0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+            r.g[k0 + 0] = iq_apply_signs(grid_pos.x, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-            r.g[k0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            r.g[k0 + 1] = iq_apply_signs(grid_pos.y, signs1);
         }
         r.ls = aux32 >> 27 | 1;
         r.dw = __half2float(bq2->d);
@@ -1045,9 +1060,9 @@ template<> struct Split<17> : SplitLs2 {   // IQ2_XS
             const uint2 grid_pos = grid_lut[q2[l0 / 2] & 0x1FF];
             const uint32_t signs = unpack_ksigns(q2[l0 / 2] >> 9);
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-            r.g[l0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+            r.g[l0 + 0] = iq_apply_signs(grid_pos.x, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-            r.g[l0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            r.g[l0 + 1] = iq_apply_signs(grid_pos.y, signs1);
         }
         r.dw = __half2float(bq2->d);
         return r;
@@ -1074,8 +1089,8 @@ template<> struct Split<22> : SplitLs2 {   // IQ2_S
             const int* grid_pos = (const int*) (grid_lut + (qs[l0 / 2] | ((qh << (8 - l0)) & 0x300)));
             const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
             const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-            r.g[l0 + 0] = __vsub4(grid_pos[0] ^ signs0, signs0);
-            r.g[l0 + 1] = __vsub4(grid_pos[1] ^ signs1, signs1);
+            r.g[l0 + 0] = iq_apply_signs(static_cast<uint32_t>(grid_pos[0]), signs0);
+            r.g[l0 + 1] = iq_apply_signs(static_cast<uint32_t>(grid_pos[1]), signs1);
         }
         r.dw = __half2float(bq2->d);
         return r;
@@ -1105,9 +1120,9 @@ template<> struct Split<18> {   // IQ3_XXS
             } else {
                 const uint32_t signs = unpack_ksigns(aux32 >> (7 * l0 / 2));
                 const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-                r.g[l0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+                r.g[l0 + 0] = iq_apply_signs(static_cast<uint32_t>(grid_pos.x), signs0);
                 const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-                r.g[l0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+                r.g[l0 + 1] = iq_apply_signs(static_cast<uint32_t>(grid_pos.y), signs1);
             }
         }
         r.ls = aux32 >> 28;
@@ -1157,8 +1172,8 @@ template<> struct Split<21> {   // IQ3_S
             } else {
                 const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
                 const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-                r.g[l0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
-                r.g[l0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+                r.g[l0 + 0] = iq_apply_signs(static_cast<uint32_t>(grid_pos.x), signs0);
+                r.g[l0 + 1] = iq_apply_signs(static_cast<uint32_t>(grid_pos.y), signs1);
             }
         }
         r.ls = 1 + 2 * ((bq3->scales[iqs / 4] >> ((iqs << 1) & 0x04)) & 0x0F);
@@ -5986,9 +6001,14 @@ template<int SG> struct DotG<22, SG> { __device__ static __forceinline__ float f
         int& acc = l0 < 4 ? sumi0 : sumi1;
         if constexpr (SG == 1) {
             const int m0 = nib_mask(signs_packed_8[l0 / 2]), m1 = nib_mask(signs_packed_8[l0 / 2] >> 4);
+#if defined(__gfx900__) || defined(__gfx90c__) || defined(__gfx902__) || defined(__gfx1010__)
+            acc = ggml_cuda_dp4a(iq_apply_signs(static_cast<uint32_t>(grid_pos[0]), m0), u0, acc);
+            acc = ggml_cuda_dp4a(iq_apply_signs(static_cast<uint32_t>(grid_pos[1]), m1), u1, acc);
+#else
             acc = ggml_cuda_dp4a(grid_pos[0] ^ m0, u0, acc);
             acc = ggml_cuda_dp4a(grid_pos[1] ^ m1, u1, acc);
             acc -= ggml_cuda_dp4a(m1, u1, ggml_cuda_dp4a(m0, u0, 0));
+#endif
         } else {
             const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
             const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
@@ -6017,9 +6037,14 @@ template<int SG> struct DotG<18, SG> { __device__ static __forceinline__ float f
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         if constexpr (SG == 1) {
             const int m0 = nib_mask(signs), m1 = nib_mask(signs >> 4);
+#if defined(__gfx900__) || defined(__gfx90c__) || defined(__gfx902__) || defined(__gfx1010__)
+            sumi = ggml_cuda_dp4a(iq_apply_signs(static_cast<uint32_t>(grid_pos.x), m0), u0, sumi);
+            sumi = ggml_cuda_dp4a(iq_apply_signs(static_cast<uint32_t>(grid_pos.y), m1), u1, sumi);
+#else
             sumi = ggml_cuda_dp4a(grid_pos.x ^ m0, u0, sumi);
             sumi = ggml_cuda_dp4a(grid_pos.y ^ m1, u1, sumi);
             sumi -= ggml_cuda_dp4a(m1, u1, ggml_cuda_dp4a(m0, u0, 0));
+#endif
         } else {
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
             const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
@@ -6051,9 +6076,14 @@ template<int SG> struct DotG<21, SG> { __device__ static __forceinline__ float f
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         if constexpr (SG == 1) {
             const int m0 = nib_mask(signs_packed_8[l0 / 2]), m1 = nib_mask(signs_packed_8[l0 / 2] >> 4);
+#if defined(__gfx900__) || defined(__gfx90c__) || defined(__gfx902__) || defined(__gfx1010__)
+            sumi = ggml_cuda_dp4a(iq_apply_signs(static_cast<uint32_t>(grid_pos.x), m0), u0, sumi);
+            sumi = ggml_cuda_dp4a(iq_apply_signs(static_cast<uint32_t>(grid_pos.y), m1), u1, sumi);
+#else
             sumi = ggml_cuda_dp4a(grid_pos.x ^ m0, u0, sumi);
             sumi = ggml_cuda_dp4a(grid_pos.y ^ m1, u1, sumi);
             sumi -= ggml_cuda_dp4a(m1, u1, ggml_cuda_dp4a(m0, u0, 0));
+#endif
         } else {
             const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
             const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
@@ -6084,9 +6114,14 @@ template<int SG> struct DotG<16, SG> { __device__ static __forceinline__ float f
         if constexpr (SG == 1) {
             const uint32_t v = (aux32 >> (7 * k0 / 2)) & 0x7F, sg = v | ((__popc(v) & 1) << 7);
             const int m0 = nib_mask(sg), m1 = nib_mask(sg >> 4);
+#if defined(__gfx900__) || defined(__gfx90c__) || defined(__gfx902__) || defined(__gfx1010__)
+            sumi = ggml_cuda_dp4a(iq_apply_signs(grid_pos.x, m0), u0, sumi);
+            sumi = ggml_cuda_dp4a(iq_apply_signs(grid_pos.y, m1), u1, sumi);
+#else
             sumi = ggml_cuda_dp4a((int) grid_pos.x ^ m0, u0, sumi);
             sumi = ggml_cuda_dp4a((int) grid_pos.y ^ m1, u1, sumi);
             sumi -= ggml_cuda_dp4a(m1, u1, ggml_cuda_dp4a(m0, u0, 0));
+#endif
         } else {
             const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
@@ -6119,9 +6154,14 @@ template<int SG> struct DotG<17, SG> { __device__ static __forceinline__ float f
         if constexpr (SG == 1) {
             const uint32_t v = (q2[l0 / 2] >> 9) & 0x7F, sg = v | ((__popc(v) & 1) << 7);
             const int m0 = nib_mask(sg), m1 = nib_mask(sg >> 4);
+#if defined(__gfx900__) || defined(__gfx90c__) || defined(__gfx902__) || defined(__gfx1010__)
+            acc = ggml_cuda_dp4a(iq_apply_signs(grid_pos.x, m0), u0, acc);
+            acc = ggml_cuda_dp4a(iq_apply_signs(grid_pos.y, m1), u1, acc);
+#else
             acc = ggml_cuda_dp4a((int) grid_pos.x ^ m0, u0, acc);
             acc = ggml_cuda_dp4a((int) grid_pos.y ^ m1, u1, acc);
             acc -= ggml_cuda_dp4a(m1, u1, ggml_cuda_dp4a(m0, u0, 0));
+#endif
         } else {
             const uint32_t signs = unpack_ksigns(q2[l0 / 2] >> 9);
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
