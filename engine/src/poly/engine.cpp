@@ -2770,7 +2770,7 @@ void Engine::follow_loop() {
                 std::memcpy(h, pool_at((size_t) from), gu2 + L.d_bytes);
             } else {
                 get(h, L.exp_gate + e * L.gu_stride, gu);
-                get(h + gu, L.exp_up + e * L.u_stride, L.u_bytes);
+                if (L.u_bytes) get(h + gu, L.exp_up + e * L.u_stride, L.u_bytes);
                 get(h + gu2, L.exp_down + e * L.d_bytes, L.d_bytes);
             }
             err = cudaMemcpyAsync(s->slot, h, gu2 + L.d_bytes, cudaMemcpyHostToDevice, cs(swap_st_));
@@ -3288,7 +3288,6 @@ void Engine::load(const Options& o) {
             std::fprintf(stderr, "strata-poly: STRATA_COVER_DUMP: %d%% of the use outside VRAM in %zu MiB, of %zu MiB "
                                  "outside\n", pct, covering(pct) >> 20, outside_bytes_ >> 20);
     if (opt_.ram_experts_mib < -1) {
-        constexpr size_t kRamHeadroom = size_t(4) << 30;
         size_t avail = ram_available();
 #ifdef _WIN32
         // fill_expert_cache() let the card's experts go from the working set to the standby list, which Windows
@@ -3298,6 +3297,13 @@ void Engine::load(const Options& o) {
         const size_t held = cached_file_bytes();
         if (avail) avail = avail > held ? avail - held : 1;   // 0 is "cannot tell"
 #endif
+        // Scale RAM headroom on 16 GiB hosts (clamp(avail/6, 2 GiB, 4 GiB)) so ~1.7 GiB more cold experts stay in
+        // the VRAM-complement RAM pool instead of paging to NVMe, while preserving 4 GiB headroom on >= 24 GiB hosts.
+        size_t kRamHeadroom = avail ? std::clamp(avail / 6, size_t(2) << 30, size_t(4) << 30) : (size_t(4) << 30);
+        if (const char* hr = std::getenv("STRATA_POLY_RAM_HEADROOM_MIB"); hr && *hr) {
+            const long long mib = std::atoll(hr);
+            if (mib >= 512) kRamHeadroom = (size_t) mib << 20;
+        }
         opt_.ram_experts_mib = -1;
         if (avail && !opt_.lock_experts && outside_bytes_ + kRamHeadroom > avail) {
             size_t budget = std::min(avail > kRamHeadroom ? avail - kRamHeadroom : 0, outside_bytes_);
@@ -4897,7 +4903,7 @@ const uint8_t* Engine::pool_has(int il, int e) const {
 void Engine::pool_read(const Layer& L, PoolRead& r) {
     uint8_t* p = pool_at((size_t) r.s);
     r.ok = read_file(p, L.exp_gate + r.e * L.gu_stride, L.gu_bytes) &&
-           read_file(p + L.gu_bytes, L.exp_up + r.e * L.u_stride, L.u_bytes) &&
+           (!L.u_bytes || read_file(p + L.gu_bytes, L.exp_up + r.e * L.u_stride, L.u_bytes)) &&
            read_file(p + L.gu2(), L.exp_down + r.e * L.d_bytes, L.d_bytes);
 }
 
