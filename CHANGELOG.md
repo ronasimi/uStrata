@@ -2,6 +2,28 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.13.0] - 2026-12-22 (`nemotron_h_moe` Architecture + AVX2 8-Row MoE Kernels & 16 GiB RAM-Pool Uplift)
+
+### Added
+- **`nemotron_h_moe` architecture support in `strata-poly` (`engine/src/poly/nemotron_h.{hpp,cpp}`, `engine/src/poly/kernels.cu`, `engine/src/poly/mamba2_test.cu`):**
+  - Full support for NVIDIA's hybrid Mamba-2 SSM + 2-matrix `ReLU²` MoE + GQA Attention architecture (e.g., `Nemotron-Labs-Cascade-3-30B-A3B`).
+  - Added Wave32/Wave64-safe GPU kernels `relu2_rows`, `mamba2_conv_silu`, and `mamba2_scan_gate_norm` (register-resident state across prompt batches), plus `poly_mamba2_test` parity suite (`max_y_err=6.21e-07`, `max_state_err=1.14e-08`, `max_relu2_err=4.10e-07` on both `gfx900` and `gfx1034`).
+  - Added 2-matrix `ReLU²` MoE loading (`L.u_bytes = 0`, 33% smaller VRAM slots) and trailing-`1` 4D GGUF tensor shape support in `engine/src/poly/engine.cpp` and `engine/src/poly/cpu_experts.cpp`.
+- **8-row AVX2 / AVX-VNNI CPU expert dot kernels (`engine/src/poly/cpu_iq_avx2_8row.{hpp,inc,cpp}`, `cpu_iq_avxvnni_8row.cpp`, `cpu_iq8_test.cpp`):**
+  - Ported from `simplexai-labs/PolyStrata` and `jesdga95/basalt`, covering **11 formats** (`Q3_K`, `Q4_K`, `Q5_K`, `Q6_K`, `IQ2_XXS`, `IQ2_XS`, `IQ2_S`, `IQ3_XXS`, `IQ3_S`, `IQ4_NL`, `IQ4_XS`) in both `gate`/`up` and `down` projections (default ON on AVX2; `STRATA_POLY_CPU_IQ8=0` rollback).
+  - Single-thread microbenchmark (`n=2048, m=8`): up to **3.43×** on Haswell `i7-4790` (`iq3_s` 3.43×, `iq2_xs` 3.41×, `iq4_xs` 1.94×, `iq4_nl` 1.87×, `q5_K` 1.77×, `q6_K` 1.54×, `iq2_s` 1.47×) and up to **3.30×** on Zen 2 `4650U`.
+- **Opt-in time-based hybrid worker spin-wait (`STRATA_POLY_CPU_SPIN_US` in `engine/src/poly/cpu_experts.cpp`):** Bridges GPU layer gaps on Windows (`2500` us default) while keeping Linux default `0` (verified flat on Linux Haswell).
+
+### Changed
+- **Single-pass AVX2 `quantize_q8_K_avx2` (`engine/src/quant/x86/q8k_avx2.inc`):** Replaced the 2-pass scalar-`bsums` quantizer with Basalt's single-pass dual-max + SIMD-`bsums` implementation (verified bit-exact against `quantize_q8_K_ref` across 200 trials).
+- **VRAM-complement RAM expert pool for 2-matrix `ReLU²` MoEs & 16 GiB hosts (`engine/src/poly/engine.cpp`):** Fixed `pool_read()` and `swap_loop()` for `L.u_bytes == 0` and scaled `kRamHeadroom` to `clamp(avail/6, 2 GiB, 4 GiB)` (`STRATA_POLY_RAM_HEADROOM_MIB` override), expanding the auto-budgeted RAM pool on 16 GiB hosts by `+1.6 GiB` (`10,733 -> 12,355 MiB`).
+
+### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, 0 GPU/KFD faults)
+- **`mellum`** (`Mellum2.1-Instruct-MTP-IQ3_M`, 512→128): **`169.9 -> 184.2 PP` (`+8.4%`)**, **`57.71 -> 58.73 TG` (`+1.8%`)**, `-13.2%` CPU expert time, bit-identical output (`44606bb19c67`).
+- **`minicpm5_moe`** (`MiniCPM5-15B-A2.5B-IQ3_M`, 512→128): **`154.2 -> 173.5 PP` (`+12.5%`)**, **`55.59 -> 56.27 TG` (`+1.2%`)**, `-11.9%` CPU expert time (`82/82` MTP).
+- **`nemotron_h_moe`** (`Nemotron-Labs-Cascade-3-30B-A3B.i1-IQ3_S`, 14→64 realistic): **`2.36 -> 3.33 TG` (`+41.1%` vs mmap-all, `+26.6%` vs 4 GiB headroom)**, bit-identical output (`21ee0f1cc5f9`); synthetic 512→64 TG **`+41–52%`** from 8-row `IQ4_NL`.
+- **`qwen4`** (`Swift-Qwen4-35B-A3B-GSQ-RCO-IQ2_S`, `strata` `q4_lite`, `--spec 2`): **`19.1 -> 24.2 PP` (`+26.7%`)**, 0 faults.
+
 ## [0.12.2] - 2026-12-22 (Vega `gfx90c` / Zen 2 & Haswell AVX2 + HIP Kernel Uplift)
 
 ### Changed

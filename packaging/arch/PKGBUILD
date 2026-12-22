@@ -1,6 +1,6 @@
 # Maintainer: ronasimi <https://github.com/ronasimi/uStrata>
 pkgname=ustrata
-pkgver=0.12.2
+pkgver=0.13.0
 pkgrel=1
 pkgdesc="PolyStrata fork tuned for 4 GB RDNA2 gfx1034 GPUs (RX 6400 / 6500 XT / 6500M) on ROCm"
 arch=("x86_64")
