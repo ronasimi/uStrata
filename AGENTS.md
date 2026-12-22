@@ -6,13 +6,18 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 ## 1. Repository Layout
 
-- `engine/` — C++/HIP inference engine (`strata` q4_lite for Qwen4-35B-A3B; `strata-poly` for Mellum 2.1 / MiniCPM5).
-  - `engine/include/strata/hip_compat/intrinsics.hpp` — `sdot4` / RDNA2 Wave32 intrinsics.
+- `engine/` — C++/HIP inference engine (`strata` q4_lite for Qwen4-35B-A3B; `strata-poly` for Mellum 2.1 / MiniCPM5 / Nemotron-H MoE).
+  - `engine/include/strata/hip_compat/intrinsics.hpp` — `sdot4` / RDNA2 Wave32 & Vega Wave64 intrinsics (full-rate `vcmpne4`/`vsubss4`, 1-cycle `__builtin_amdgcn_perm`).
   - `engine/src/core/pinned.cu` — Expert arena host-memory pinning (`STRATA_ARENA_PIN_GIB`).
+  - `engine/src/core/vmm.cpp`, `engine/src/core/layer.cpp` — HIP VMM chunk mapping with `settle()` page-table barrier and clear-after-map `pool_grow()`.
   - `engine/src/core/expert_source.cpp` — File-backed expert streaming (`STRATA_PARTIAL_PIN_GIB`).
   - `engine/src/core/verify.cpp` — Speculative verify loop & persistent GDN megakernel (`STRATA_MEGAKERNEL`).
-  - `engine/src/core/mtp.cpp` — MTP drafter & prefill sync (`STRATA_MTP_PREFILL_SYNC`).
-  - `engine/src/prefill/prefill.cpp` — Batched prompt prefill, event cadence (`STRATA_PREFILL_COPY_EVENT_EVERY`), CPU share (`STRATA_PREFILL_CPU_SHARE`), rocBLAS tuning.
+  - `engine/src/core/mtp.cpp`, `engine/src/core/dflash2.cpp` — MTP drafter (with pruned `n_exp_` support & `STRATA_MTP_DUMP`) and opt-in causal Qwen4 DFlash2 drafter (`--draft dflash2`).
+  - `engine/src/kernels/cuda/qsa_pattn.cu` — Wave32 HIP QSA prompt attention (`STRATA_PATTN_SM60`, default ON on `gfx103x` for 8 Q/KV heads, `int8`/`q4_0` KV).
+  - `engine/src/prefill/gemm.cu`, `kernels.cu`, `prefill.cpp` — Batched prompt prefill, FP16-output GEMMs (`bf16_f16_out`/`f16_f16_out`, `STRATA_LM_EXP_H=1`), event cadence (`STRATA_PREFILL_COPY_EVENT_EVERY`), CPU share (`STRATA_PREFILL_CPU_SHARE`), rocBLAS tuning.
+  - `engine/src/poly/nemotron_h.{hpp,cpp}`, `engine/src/poly/kernels.cu` — `nemotron_h_moe` adapter (Mamba-2 SSM + 2-matrix `ReLU²` MoE + GQA, Wave32/Wave64 safe).
+  - `engine/src/poly/cpu_experts.cpp`, `engine/src/poly/cpu_iq_avx2_8row.{hpp,inc,cpp}` — 11-format 8-row AVX2/AVX-VNNI CPU expert dot kernels (`STRATA_POLY_CPU_IQ8=1` default) and opt-in hybrid spin-wait (`STRATA_POLY_CPU_SPIN_US`).
+  - `engine/src/quant/x86/q8k_avx2.inc` — Single-pass dual-max + SIMD-`bsums` `quantize_q8_K_avx2` (bit-exact vs `q8_K_ref`).
   - `engine/src/program/generate.cpp` — CLI, serve loop, small-card prompt path (`--prefill auto`), adaptive overlap (`STRATA_ADAPT_OVERLAP`).
 - `terminal/` — Python server (`serve/server.py`, `serve/models.py`), run configs (`strata-*.json`), packing & tuning tools:
   - `terminal/tools/iq_pack.py` — Packs dense tensors + tokenizer from GSQ-RCO GGUF shard 1 (`--compat-bf16`).
@@ -32,7 +37,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | Target | Build Command (Linux) | Output Binary |
 |---|---|---|
 | Qwen4 engine + rocBLAS tuner | `./build.sh q4lite` | `terminal/build-q4lite/strata`, `terminal/build-q4lite/tune_rocblas` |
-| Mellum / MiniCPM5 engine | `./build.sh poly` | `terminal/build-tune/strata-poly` |
+| Mellum / MiniCPM5 / Nemotron-H engine | `./build.sh poly` | `terminal/build-tune/strata-poly` |
 | CPU on-demand vision encoder | `./build.sh vision` | `terminal/build-vision/bin/strata-vision` |
 | Windows Qwen4 + tuner | `.\install.ps1 -Models none` | `terminal\build-q4lite\strata.exe`, `tune_rocblas.exe` |
 | Arch Linux package | `cd packaging/arch && makepkg -si` | `/usr/bin/ustrata{,-poly,-tune-rocblas,-vision,-serve}`, `/usr/share/ustrata/`, `/usr/lib/systemd/user/ustrata.service` |
@@ -45,7 +50,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 - **GPU:** 4,080 MiB VRAM (`4,056 MiB` usable on Linux `/dev/kfd` vs. `~3,523 MiB` on Windows WDDM), 12 CUs (all 12 available on `/dev/kfd`; 4 reserved on WDDM), PCIe 3.0 ×4 (~3.2 GB/s real DMA).
 - **CPU:** Intel i7-4790 (4C/8T Haswell; CPUs `0–3` = physical cores, `4–7` = HT siblings; ~7.3 GB/s pre-Port-5 / ~8.1 GB/s post-Port-5 CPU expert pool). `strata` pins host thread to CPU 0 and 3 pool workers to CPUs `1,2,3` automatically — **do NOT restrict the systemd unit with `CPUAffinity=0-3`** (let aux/IO/vision threads use `4–7`).
-- **Prefill roofline:** Chunk-major `--prefill auto` (1024-tok chunks) with deduplicated rocBLAS reaches `247–313 tok/s` at 4k (`285 tok/s` at 8k). Layer-major prefill (`--prefill-mode auto` / `STRATA_LM_BORROW=1`, 1 super-chunk pass at `>=3072` tokens) is **99.4% compute-bound** (`wait copy` `0.6–1.2%`), reaching **`304–326 tok/s`** at 4k, **`344 tok/s`** at 8k, and **`339 tok/s`** at 16k (balanced across 31% routed experts, 25% QSA, 24% GDN, 17% HC; see `docs/experiments/gfx1034-round2-2026-12-19.md`).
+- **Prefill roofline:** Chunk-major `--prefill auto` (1024-tok chunks) with deduplicated rocBLAS reaches `247–313 tok/s` at 4k (`285 tok/s` at 8k). Layer-major prefill (`--prefill-mode auto` / `STRATA_LM_BORROW=1`, 1 super-chunk pass at `>=3072` tokens) is **99.4% compute-bound** (`wait copy` `0.6–1.2%`), reaching `304–326 tok/s` at 4k (`344` at 8k, `339` at 16k). In **`v0.13.1`**, Wave32 HIP QSA prompt attention (`STRATA_PATTN_SM60=1`) + FP16-out prefill GEMMs (`STRATA_LM_EXP_H=1`) push 4k Qwen4 prefill to **`381.6 tok/s`** (`+7.1%` interleaved A/B vs `356.3 tok/s`, 468/468 bit-exact parity).
 - **Safe margins (`--vram-reserve-mib 128 --kv int8`, 128k):** Free VRAM holds at `35.4–42 MiB` through 16k/32k LM prefill, KV streaming, vision, and model switches (`0` faults). Pinned KFD RAM is `11,061 MiB` (`10.80 GiB`: `9,612 MiB` experts + `1,321 MiB` 128k INT8 KV + `128 MiB` staging) vs `ttm.pages_limit = 12,288 MiB` (`12.00 GiB`; `1,227 MiB` / `1.20 GiB` headroom). `serve/host_selfcheck.py` warns at startup if `RLIMIT_MEMLOCK < 12 GiB`, TTM headroom `< 512 MiB`, or pre-load VRAM usage `> 256 MiB` (`STRATA_STRICT_SELFCHECK=1` refuses launch if `< 256 MiB` TTM headroom), and fails loudly (refusing startup unless `STRATA_ALLOW_BROKEN_ROCBLAS=1`) if `STRATA_ROCBLAS_TUNING` has duplicate keys or a version/arch mismatch.
 - **Decode roofline:** Achievable i7-4790 DDR3 read ceiling is `23.3 GB/s` (3T), so the ~8.1 GB/s CPU expert pool (after Round 3 Haswell Port-5 rebalancing `4116b49`, +10.6% IPC) is **compute/Port-5 shuffle bound** and is the straggler in 66.9% of layers (`HOST_STRAGGLER`: 1.075 ms CPU vs 0.758 ms GPU wait; see `docs/experiments/gfx1034-round3-2026-12-19.md` and `tools/headroom_model.py`). With `--pcie-frac 0.25` and `--vram-reserve-mib 128` (`811` slots at `q4_0` / `693` slots at `--kv int8`), decode reaches **`23.05 tok/s`** (`--kv q4_0`) / **`22.70–22.95 tok/s`** (`--kv int8` default, `80.3%` MTP; 7-run noise floor: median `22.70 tok/s`, stdev `1.47%`, full spread `3.74%`) on 20-prompt mixed chat and **`23.2–29.7 tok/s`** (`int8`) / **`26.7–30.5 tok/s`** (`q4_0`) on R0/R1/R2 4k.
 
@@ -67,6 +72,11 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | `STRATA_PREFILL_COPY_EVENT_EVERY` | **`1`** (default) | `1` | KFD event overhead is negligible; `4/8/16` are flat. |
 | `--spec` | **`2`** | **`2`** | `--spec 1` is CLI-rejected with `--mtp`; `--spec 3/4` regress decode (-3% to -16%) due to wider verify windows routing more unique experts. |
 | `STRATA_ROCBLAS_TUNING` | `terminal/tools/hip` | `terminal\tools\hip` | **Must match exact `rocBLAS` version**, have **zero duplicate keys** (`serve/host_selfcheck.py` now fails loudly at startup on mismatch or duplicate keys; `STRATA_ALLOW_BROKEN_ROCBLAS=1` to bypass), and contain Qwen4 `n_embd=2048` rows (+15.9–19.5% 4k PP). |
+| `STRATA_PATTN_SM60` | **`1`** *(default ON on `gfx103x`)* | **`1`** | Wave32 HIP QSA prompt attention (8 Q/KV heads, `int8`/`q4_0` KV); combined with `STRATA_LM_EXP_H=1` gives **+7.1% 4k Qwen4 prefill** (`356.3 → 381.6 tok/s`, 468/468 bit-exact). |
+| `STRATA_LM_EXP_H` | **`1`** *(default ON on FP16 prompt path)* | **`1`** | Keeps layer-major MoE `GU` and `gr_mix` outputs in FP16 without widening to FP32; halves VRAM traffic on `gfx1034`. |
+| `STRATA_POLY_CPU_IQ8` | **`1`** *(default ON on AVX2)* | **`1`** | 11-format 8-row AVX2/VNNI CPU expert kernels in `strata-poly` (`+8.4%` Mellum PP, `+12.5%` MiniCPM5 PP, `+41–52%` Nemotron `IQ4_NL` TG; up to `3.43×` microbench on Haswell). |
+| `STRATA_POLY_RAM_HEADROOM_MIB` | **auto (`clamp(avail/6, 2G, 4G)`)** | auto | Expands `strata-poly` VRAM-complement RAM pool on 16 GiB hosts (`10,733 → 12,355 MiB`, `+41.1%` realistic Nemotron decode vs mmap-all). |
+| `STRATA_POLY_CPU_SPIN_US` | **`0`** *(default on Linux)* | **`2500`** | Hybrid worker spin-wait; bridges Windows `WaitOnAddress` jitter, measured flat on Linux Haswell. |
 
 ### Ruled-Out / Do-Not-Enable Settings on `gfx1034`
 - **Static 2 MiB hugepages (`vm.nr_hugepages=4850`):** Measured completely flat vs. `transparent_hugepage=madvise` (`228.4` vs `228.3` PP; `20.1` vs `20.1` TG) while permanently locking 9.5 GiB RAM. **Do not enable.**
@@ -83,6 +93,8 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 - **Router lookahead prefetch (`l -> l+1`):** Measured precision/recall is only `48.6–51.9%` across R0/R1/R2 (`exp/r4-router-lookahead`), which doubles PCIe 3.0 x4 traffic on a 66.9% CPU-straggler-bound loop.
 - **Per-expert mixed precision requantization:** Shard 1 (`GSQ-RCO-IQ2_S`) is already mixed-precision across layers (`IQ1_S`–`Q4_K`); up-quantizing hot experts shrinks the VRAM cache while down-quantizing cold experts in pinned RAM saves 0 VRAM slots and `<2.4%` decode time.
 - **Host-timed per-layer adaptive PCIe/CPU split:** Integer-expert oracle upper bound across measured per-layer timelines is only `+0.66%` (moving 1 expert from CPU to PCIe requires `cpu_ms - gpu_wait_ms > 0.448 ms`; only 1/10 sampled layers qualifies; below 3% bar and below the `3.74%` 7-run noise floor; see `docs/experiments/gfx1034-closeout-2026-12-20.md`). Keep static `--pcie-frac 0.25`.
+- **DFlash2 (`--draft dflash2`) vs MTP (`--spec 2`) on 4 GB `gfx1034`:** Measured on `Swift-Qwen4-35B-A3B-IQ2_S` (`RadixArk/Qwen4-35B-A3B-Dflash2` Q4_0): regresses TG by **`-24.5%` to `-60.3%`** (`18.97` at `--spec 4`, `16.27` at `--spec 6`, `9.98` at `--spec 8` vs MTP `--spec 2` **`25.14 tok/s`**) because DFlash2 takes `~525 MiB` VRAM (`-138` expert cache slots: `1,015 → 877`) and wider verify windows increase unique cold experts on Haswell DDR3. Keep MTP `--spec 2` as default.
+- **`STRATA_POLY_CPU_SPIN_US=2000` on Linux Haswell:** Measured flat (`58.2–59.5` vs `58.7 tok/s` at `0`, `3.3 ms/tok` CPU experts) because Linux `futex` wake is already fast. Keep default `0` on Linux (`2500` on Windows).
 
 ---
 
