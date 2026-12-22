@@ -2,6 +2,17 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.13.3] - 2026-12-22 (Native GPU `Q2_K` Gate/Up & `Q3_K` Down Experts, QUASAR-QAT `Q2_K_XL` + Dec-7 MTP)
+
+### Added
+- **Native GPU `Q2_K` gate/up & `Q3_K` down-expert kernels (`engine/src/kernels/cuda/iq_kernels.cu`):**
+  - Added `vec_dot_q3_K_q8_1` (`Fmt<11>`) with `q3k_load_int_b2` and HIP-safe unsigned 4×8-bit subtraction (`STRATA_D_FMTS`), and enabled `Fmt<10>` (`Q2_K`) in `STRATA_GU_FMTS`.
+  - Unlocks full native GPU+CPU execution of `QUASAR-QAT` `Q2_K_XL` heterogeneous MoE layers (`IQ2_S`/`Q2_K` gate/up and `IQ3_XXS`/`Q3_K` down).
+
+### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, 40.96 GB BF16 PLE, Built-in Dec-7 MTP, `--kv k8v4`, 0 GPU/KFD faults)
+- **`qwen4-swift-quasar` (`Swift-Qwen4-35B-A3B-QUASAR-Q2_K_XL` + Dec-7 MTP, 518 VRAM slots):** `short` TG **`23.60 tok/s`** (`+17.4%` vs `IQ2_S` `20.10 tok/s`; `88.6%`–`100%` MTP draft acceptance), 4.9k PP **`266.4 tok/s`** / TG **`20.50 tok/s`**, `nll_short` PPL `6.989` (CPU-only parity `7.052`, `0.45%` NLL delta), `nll_long3264` PPL `1.00098`, `0` non-finite logits, `100%` 4k–32k NIAH, `vision` PASS.
+- **`qwen4-quasar` (`Qwen4-35B-A3B-QUASAR-Q2_K_XL` + Dec-7 MTP, 527 VRAM slots):** `short` TG **`22.90 tok/s`** (`+14.5%` vs `IQ2_S` `20.00 tok/s`; `75.9%`–`88.6%` MTP draft acceptance), 4.9k PP **`274.9 tok/s`** / TG **`21.80 tok/s`**, `nll_short` PPL **`6.703`** (`-3.75%` vs `IQ2_S` `6.964`), `nll_long3264` PPL `1.00074`, `0` non-finite logits, `100%` 4k–32k NIAH, `vision` PASS.
+
 ## [0.13.2] - 2026-12-22 (Heterogeneous `gate != up` MoE Quantization, GPU `Q2_K` Down Experts, QUASAR-QAT `IQ2_S` + BF16 PLE & Rounds 6–9 Closeout)
 
 ### Added
