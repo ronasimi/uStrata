@@ -5,7 +5,7 @@ Fast, local Mixture-of-Experts (MoE) LLM serving tuned for **4 GB RDNA2 GPUs** (
 Built on [PolyStrata / Strata](docs/POLYSTRATA-README.md) with `gfx1034`-specific HIP kernels, automatic `rocBLAS` GEMM tuning, 100% pinned PCIe DMA expert streaming, on-demand multi-model switching, and zero-VRAM CPU vision.
 
 - **OpenAI & Anthropic API compatible** (`/v1/chat/completions`, `/v1/messages`, tool calls, streaming, thinking budgets, images)
-- **Up to `346.5 tok/s` prefill (8k LM) & `22.70–22.95 tok/s` (`--kv int8` default; 7-run noise floor `±1.47%` stdev / `3.74%` spread) / `23.05 tok/s` (`--kv q4_0`) mixed-chat decode** (`23.2–29.7 tok/s` `int8` / `26.7–30.5 tok/s` `q4_0` on R0/R1/R2 4k) on **Qwen4-35B-A3B** (128k context, `IQ2_S`) on a **4 GB RX 6400** over PCIe 3.0 ×4
+- **Up to `381.6 tok/s` prefill (4k, `v0.13.1` QSA prompt attention + FP16-out prefill) / `346.5 tok/s` (8k LM) & `22.70–22.95 tok/s` (`--kv int8` default; 7-run noise floor `±1.47%` stdev / `3.74%` spread) / `23.05 tok/s` (`--kv q4_0`) mixed-chat decode** (`23.2–29.7 tok/s` `int8` / `26.7–30.5 tok/s` `q4_0` on R0/R1/R2 4k) on **Qwen4-35B-A3B** (128k context, `IQ2_S`) on a **4 GB RX 6400** over PCIe 3.0 ×4
 - **Up to ~5.9× faster prefill and ~2.6× faster decode** than historical local `llama.cpp` baselines *(caveats below: different quant, no MTP, unspecified flags)*
 - **Linux (`/dev/kfd`) & Windows (`WDDM`) installers** with automatic `rocBLAS` tuning during install
 
@@ -73,7 +73,8 @@ One model is resident on the 4 GB GPU at a time. With `"switch_on_request": true
 | `qwen4` *(RX 6500M laptop)* | Qwen4 35B-A3B · Thinking · MTP | IQ2_S | 32k | Optional | ~240 | 32–40 |
 | `mellum-instruct` | Mellum 2.1 12B-A2.5B · Instruct-MTP | IQ3_M | 64k | — | 591 / 477 | 56 / 48 |
 | `mellum-think` | Mellum 2.1 12B-A2.5B · Thinking-MTP | Q3_K_M | 64k | — | 587 / 472 | 55 / 51 |
-| `minicpm5` | MiniCPM5 15B-A2.5B · Thinking | IQ3_M | 64k | — | 515 / 333 | 39 / 32 |
+| `minicpm5` | MiniCPM5 15B-A2.5B · Thinking | IQ3_M | 64k | — | 515 / 333 *(RX 6500M)* · **173.5** *(RX 6400 512t)* | 39 / 32 *(RX 6500M)* · **56.3** *(RX 6400)* |
+| `nemotron_h_moe` *(CLI `strata-poly`)* | Nemotron-Labs-Cascade-3-30B-A3B (Mamba-2 + ReLU² MoE) | i1-IQ3_S | 8k+ | — | **1.0–31.1** *(RX 6400, 16.7 GiB > 16 GB RAM)* | **3.33–4.47** *(realistic)* / **20.9–25.9** *(warm synth)* |
 
 > **Zero-extra-disk multi-model tip:** `qwen4-swift` and `qwen4-abliterated` share the exact same 21.76 GB Q8_0 PLE n-gram table (`00002-of-00002.gguf`) as base `qwen4` via symlink — only their 13.39 GB `00001-of-00002.gguf` shard 1 is needed.
 
@@ -97,6 +98,7 @@ Controlled A/B suite on Arch Linux (`7.3.9-arch1-1`, ROCm `10.2.0` / rocBLAS `5.
 | **Exp 6:** + `--prefill auto` (small-card prompt path) | 1645.5 | 228.3 | 21.8 / 20.1 | 3914 MiB (166) | **+35.4% PP vs. Linux Baseline** (+30.0% vs. Exp 5; 4k TTFT `23.4 s -> 18.0 s`) |
 | **Exp 7 (v0.7):** + `--vram-reserve-mib 160` + Qwen4 rocBLAS (221 rows) + `--pcie-frac 0.35` | 1664.3 | 228.5 | 22.4 / 22.6 | 3988 MiB (92) | Historical v0.7 (`q4_0`); superseded by `--pcie-frac 0.25` & LM prefill |
 | **Current (`v0.11`):** `--prefill-mode auto` + `--vram-reserve-mib 128` + `--kv int8` + `--pcie-frac 0.25` + Port-5 AVX2 | **1181.4** | **313–347** *(4k–8k LM)* | **22.70–22.95** *(mixed-20)* / **23.2–29.7** *(R0–R2)* | 4043 MiB (37) | **693 slots (`int8`) / 811 (`q4_0`)**, 7-run noise floor `±1.47%` σ, 0 `dmesg` faults |
+| **`v0.13.1`:** + Wave32 HIP QSA prompt attention (`STRATA_PATTN_SM60`) + FP16-out prefill GEMMs (`STRATA_LM_EXP_H`) + VMM settle | — | **381.6** *(4k, +7.1% A/B)* | **25.14** *(coding MTP2)* | — | 468/468 bit-exact `qsa_pattn_parity`; 0 `dmesg` faults |
 | **Live HTTP + On-Demand CPU Vision (`--vision`)** | — | 196.2 | — / 20.7 | 3988 MiB (92) | 4,259-tok HTTP prompt; 64×64 PNG answered in `5.58 s` (0 MiB VRAM) |
 
 ### RX 6400 Progression: Baseline to Optimized
@@ -167,7 +169,10 @@ To unlock 100% expert DMA pinning (9.39 GiB) and maximum throughput on a 16 GB R
 - **`sdot4` for `gfx1033–1036`** (`engine/include/strata/hip_compat/intrinsics.hpp`): fixes dp4a byte-loop fallback; dense MMVQ 1.6–2.3×, decode +18–32%.
 - **FP16 prompt GEMMs + Auto-tuned `rocBLAS` tables** (`terminal/tools/hip/auto_tune_rocblas.py`): tunes default + 21 Qwen4 `n_embd=2048` shapes automatically during install (+12–37% prefill, -22 MiB workspace VRAM).
 - **Fused flash-attention prefill & split-K decode** (`engine/src/poly/hip_fa_prefill.cuh`): Mellum 61k prefill 190 → 445 tok/s.
-- **Qwen4 MTP drafter** (`terminal/tools/mtp_rt_gguf.py`): extracts `blk.40` directly from shard 1 for speculative decoding (`--spec 2`).
+- **Wave32 HIP QSA prompt attention & FP16-out prefill (`v0.13.1`)** (`engine/src/kernels/cuda/qsa_pattn.cu`, `engine/src/prefill/gemm.cu`): +7.1% 4k Qwen4 prefill (`356.3 → 381.6 tok/s`, 468/468 bit-exact parity) + HIP VMM page-table settle fix (`engine/src/core/vmm.cpp`, `layer.cpp`).
+- **11-format 8-row AVX2 MoE CPU kernels & single-pass `Q8_K` quantizer (`v0.13.0`)** (`engine/src/poly/cpu_iq_avx2_8row.inc`, `engine/src/quant/x86/q8k_avx2.inc`): up to 3.43× single-thread microbench on Haswell (`+8.4%` Mellum PP, `+12.5%` MiniCPM5 PP, `+41–52%` Nemotron `IQ4_NL` TG), plus proportional 16 GiB RAM-pool headroom (`+41.1%` realistic Nemotron decode).
+- **`nemotron_h_moe` Mamba-2 SSM + 2-matrix `ReLU²` MoE (`v0.13.0`)** (`engine/src/poly/nemotron_h.cpp`, `kernels.cu`): Wave32/Wave64-safe Mamba-2 scan + 33% smaller 2-matrix MoE VRAM slots.
+- **Qwen4 MTP drafter & opt-in causal DFlash2 / pruned MTP (`v0.13.1`)** (`terminal/tools/mtp_rt_gguf.py`, `engine/src/core/dflash2.cpp`, `mtp.cpp`): MTP `--spec 2` remains optimal on 4 GB `gfx1034` (`25.14` vs DFlash2 `18.97 tok/s` due to VRAM cache pressure); pruned MTP (`n_exp_`) and causal DFlash2 supported opt-in.
 - **On-demand CPU vision** (`terminal/tools/vision`): `strata-vision` spawns lazily on image requests and unloads after 120 s idle with **0 MiB VRAM** overhead.
 
 For LLM / coding-agent technical details, architecture maps, and exact optimization rules, see **[AGENTS.md](AGENTS.md)**.

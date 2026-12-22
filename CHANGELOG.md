@@ -2,6 +2,19 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.13.1] - 2026-12-22 (`gfx1034` Wave32 HIP QSA Prompt Attention, FP16-Out Prefill, VMM Settle & Causal DFlash2/Pruned MTP)
+
+### Added
+- **Wave32 HIP QSA prompt attention (`engine/src/kernels/cuda/qsa_pattn.cu`, `qsa_pattn.hpp`, `qsa_pattn_parity.cpp`):** Ported upstream `openconstruct/ministrata1034` `6f9d33fa` `STRATA_PATTN_SM60` support for HIP `gfx103x` (default ON for 8 Q heads per KV head, supporting `int8` and `q4_0` KV; `STRATA_PATTN_SM60=0` rollback).
+- **FP16-output prefill GEMMs & fused FP16 readers (`engine/src/prefill/gemm.{hpp,cu}`, `kernels.{hpp,cu}`, `prefill.cpp`):** Added `bf16_f16_out`, `f16_f16_out`, `gr_mix_r_h_kernel`, `STRATA_LM_EXP_H=1` (keeps layer-major MoE `GU` and `gr_mix` outputs in FP16 without widening to FP32), and hoisted `gather_rows16` to once per expert group.
+- **HIP VMM page-table settle & `pool_grow()` clear-ordering fix (`engine/src/core/vmm.cpp`, `engine/src/core/layer.cpp`):** Eliminates intermittent ~1-in-30 startup `"illegal memory access"` faults on `gfx1034` after `amdgpu_bo_va_op` VMM chunk mapping.
+- **Opt-in Qwen4 causal DFlash2 & pruned MTP (`n_exp_`) support (`engine/src/core/dflash2.cpp`, `mtp.cpp`, `engine/src/kernels/cuda/dflash2.cu`, `terminal/tools/dflash2_pack.py`):** Supports `NH=16, NKV=2, N=2048, causal=1` Qwen4-35B-A3B DFlash2 packs (`--draft dflash2`), pruned MTP packs (`n_exp_`), and `STRATA_MTP_DUMP`.
+
+### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, 0 GPU/KFD faults)
+- **`qsa_pattn_parity`:** **468 cases, 0 differ, 19,644,888 nonzero outputs → PASS (100% bit-exact)**.
+- **4K Prefill Interleaved A/B (`Swift-Qwen4-35B-A3B-IQ2_S`, 4095 tokens, 2 rounds):** `354.0 → 382.1` (`+7.9%`) and `358.5 → 381.1` (`+6.3%`), mean **`356.3 → 381.6 tok/s` (`+7.1%`, 2/2 wins)**.
+- **DFlash2 vs MTP A/B (`Swift-Qwen4-35B-A3B-IQ2_S`, 256 tokens, 2 rounds):** MTP `--spec 2` **`25.14 tok/s`** (`1,015` VRAM slots) vs DFlash2 Q4_0 **`18.97 tok/s`** (`--spec 4`, `-24.5%`, `878` slots), **`16.27`** (`--spec 6`), **`9.98`** (`--spec 8`); MTP `--spec 2` remains the recommended default on 4 GB `gfx1034`.
+
 ## [0.13.0] - 2026-12-22 (`nemotron_h_moe` Architecture + AVX2 8-Row MoE Kernels & 16 GiB RAM-Pool Uplift)
 
 ### Added

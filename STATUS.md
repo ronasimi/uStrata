@@ -1,9 +1,12 @@
-# uStrata gfx1034 Uplift Status
+# uStrata Uplift Status
 
-- **Phase 0 (Baseline & Environment Audit):** DONE. Fresh `./build.sh q4lite` baseline on `turing` (RX 6400, i7-4790, 16 GB RAM, ROCm 10.2, PCIe 3.0 x4 3.192 GB/s H2D): `short_128` 96.6 PP / 19.4 TG, `R0_4k` 261.5 PP / 28.3 TG, `R1_4k` 241.2 PP / 25.5 TG, `R2_4k` 213.6 PP / 25.5 TG, 0 dmesg faults. Discovered `gfx1034-rocblas-5.8.0.txt` had 12 duplicate keys disabling rocBLAS tuning.
-- **Branch `exp/rocblas-dedup` (`1ac25f7`):** PASS (ready to merge). Deduplicating 12 keys enables rocBLAS tuning (205 rows, 174 solutions): 4k PP +15.9%..+19.5% (`R0 312.5`, `R1 285.2`, `R2 247.5 tok/s`), `short_128` +19.2% (`115.1 tok/s`), 0 dmesg faults.
-- **Phase 1 (`exp/layer-major-prefill`):** DONE — PASS (opt-in `STRATA_LM_BORROW=1` + `STRATA_PREFILL_LAYER_MAJOR=1` + `STRATA_LM_HIP=1`).
-  - Alone vs `main`: `R0_4k` +10.8% (`289.8`), `R1_4k` +13.3% (`273.3`), `R2_4k` **+21.8%** (`260.2`), 100% exact 64/64 tokens on R0/R1/R2, 94.8 MiB free VRAM, 0 dmesg faults.
-  - Combined with `exp/rocblas-dedup`: `R0_4k` **326.7** (+24.9%), `R1_4k` **311.9** (+29.3%), `R2_4k` **304.4** (+42.5%), `R1_8192` **343.8 tok/s** (+21.3% over CM 283.4, 8.58 GB streamed in 1 super-chunk).
-  - Gated at `>=3072` tokens so 512/1024/2048 stay on chunk-major with zero regression.
-- **Phase 2 (CPU expert pool):** IN PROGRESS.
+- **v0.12.0 (Rounds 1–6 Closeout, `gfx1034`):** DONE. Deduplicated `gfx1034-rocblas-5.8.0.txt`, layer-major prefill (`--prefill-mode auto`), `--kv int8` 128k default, loud rocBLAS validation, offline CI, and `docs/repro/` bundle (`313–347 tok/s` 4k–8k LM PP, `22.70–22.95 tok/s` mixed-20 TG, `0` faults).
+- **v0.12.1 (Vega `gfx90c` Bringup & UMA Verification):** DONE. Unified Wave64 GCN5 kernels, desktop-safe UMA guards (`--vram-reserve-mib 2048 --expert-cache 960`), `gfx900-rocblas-5.7.0.416eae89.txt`, and 2-hour active-desktop soak (`454` reqs, `0` faults, Hyprland intact).
+- **v0.12.2 (Vega/Zen 2 & Haswell AVX2 + HIP Kernel Uplift):** DONE. Table-loaded AVX2 `IQ2_XXS`/`IQ3_XXS` scales (`+8.7%` Zen 2 / `+6.5%` Haswell DRAM), full-rate HIP `vcmpne4`/`vsubss4`/`__builtin_amdgcn_perm`, and 2-SDWA-`dp4a` Vega dot path (`+19.8%` short PP, `+7.2%` mixed-5 TG on Vega).
+- **v0.13.0 (`nemotron_h_moe` + 8-Row AVX2 MoE Kernels + 16 GiB RAM-Pool Uplift):** DONE.
+  - Added `nemotron_h_moe` (Mamba-2 SSM + 2-matrix `ReLU²` MoE + GQA) verified on both `gfx900` and `gfx1034`.
+  - Ported 11-format 8-row AVX2/VNNI CPU expert kernels (up to `3.43×` Haswell / `3.30×` Zen 2 microbench; `+8.4%` Mellum PP, `+12.5%` MiniCPM5 PP, `+41–52%` Nemotron `IQ4_NL` TG) and single-pass bit-exact `quantize_q8_K_avx2`.
+  - Fixed 2-matrix `ReLU²` RAM-pool/swap reads and scaled 16 GiB host RAM headroom (`+1.6 GiB` resident experts, `+41.1%` realistic Nemotron decode).
+- **v0.13.1 (`gfx1034` QSA Prompt Attention, FP16-Out Prefill, VMM Settle & Causal DFlash2/Pruned MTP):** DONE.
+  - Ported Wave32 HIP `qsa_pattn` (`468/468` bit-exact parity on RX 6400), FP16-out prefill GEMMs (`STRATA_LM_EXP_H`), and HIP VMM `settle()` + `pool_grow()` fix: **`356.3 → 381.6 tok/s` (`+7.1%`)** 4k Qwen4 prefill, `0` faults.
+  - Ported causal Qwen4 DFlash2 & pruned MTP (`n_exp_`) support; hardware A/B on 4 GB `gfx1034` confirmed MTP `--spec 2` (`25.14 tok/s`) beats DFlash2 (`18.97 tok/s` at `--spec 4`) due to `-138` expert cache slots and Haswell DDR3 verify cost.
