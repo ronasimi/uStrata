@@ -3857,6 +3857,22 @@ int main(int argc, char** argv) {
         else if (a == "--native-head-gguf") o.native_head_gguf = next("--native-head-gguf");
         else if (a == "--embd-gguf") o.embd_gguf = next("--embd-gguf");
         else if (a == "--native-dense-gguf") o.native_dense_gguf.push_back(next("--native-dense-gguf"));
+        else if (a == "--lora") {
+            const std::string p = next("--lora");
+#if defined(_WIN32)
+            _putenv_s("STRATA_LORA", p.c_str());
+#else
+            setenv("STRATA_LORA", p.c_str(), 1);
+#endif
+        }
+        else if (a == "--lora-scale") {
+            const std::string s = next("--lora-scale");
+#if defined(_WIN32)
+            _putenv_s("STRATA_LORA_SCALE", s.c_str());
+#else
+            setenv("STRATA_LORA_SCALE", s.c_str(), 1);
+#endif
+        }
         else if (a == "--no-capture") o.no_capture = true;
         else if (a == "--no-pool") o.no_pool = true;
         else if (a == "--sync-every-layer") o.sync_every_layer = true;
