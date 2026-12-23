@@ -165,10 +165,11 @@ def _text_of(content) -> str:
 
 IMAGE_PARTS = ("image_url", "input_image", "image")
 
-# Thinking levels.  The model's template knows low, medium and xhigh (its default; "high" means xhigh), and
-# enable_thinking=false for none.  Clients spell these many ways; everything maps onto those four.
+# Thinking levels.  Qwen4's chat template supports off, low, high (default) and xhigh (older templates also
+# accept high -> xhigh, but current Qwen4 GGUF templates reject "medium").  Map client "medium" -> "high"
+# so all four levels (off / low / high / xhigh) are reachable without 400s.
 EFFORT = {"none": None, "off": None, "minimal": None, "disabled": None, "false": None,
-          "low": "low", "medium": "medium", "high": "xhigh", "xhigh": "xhigh", "max": "xhigh", "maximum": "xhigh"}
+          "low": "low", "medium": "high", "high": "high", "xhigh": "xhigh", "max": "xhigh", "maximum": "xhigh"}
 
 
 _EFFORT_QWEN = dict(EFFORT)
