@@ -1,0 +1,19 @@
+[Unit]
+Description=uStrata Opt-In Local MCP Server (Workspace, Charts, Offline Wikipedia, Cast)
+After=network-online.target kiwix-wiki.service
+Wants=kiwix-wiki.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/turing-mcp-venv/bin/python %h/repos/ministrata1034/tools/mcp/strata_local_mcp.py
+Environment=TURING_MCP_HOST=0.0.0.0
+Environment=TURING_MCP_PORT=8930
+Environment=TURING_MEDIA_PORT=8932
+Environment=TURING_ADVERTISE_IP=192.168.1.101
+Environment=TURING_MCP_WORKSPACE=%h/workspace
+Environment=TURING_KIWIX_URL=http://127.0.0.1:8931
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

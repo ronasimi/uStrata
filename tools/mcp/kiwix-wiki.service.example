@@ -1,0 +1,12 @@
+[Unit]
+Description=Offline Wikipedia Kiwix Server (LAN + Local MCP Backend)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/kiwix-serve --library --address=ipv4 --monitorLibrary --nodatealiases --port=8931 --threads=2 %h/.local/share/kiwix/library.xml
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

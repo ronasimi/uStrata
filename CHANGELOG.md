@@ -2,6 +2,22 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.14.0] - 2026-12-22 (Inline Web UI Visuals, Opt-In Local MCP Server Suite & Qwen4 Reasoning Effort Fix)
+
+### Added
+- **Offline Inline Web UI Visuals (`terminal/serve/web/visuals.js`, `app.js`, `app.css`, `index.html`, `webfiles.py`, `vendor/{chartjs,mermaid}`):**
+  - Auto-renders fenced ```` ```chart ```` / ```` ```chartjs ```` blocks via locally vendored Chart.js (`4.4.7`) with automatic light/dark theming, responsive tooltips, code toggle, and one-click PNG export.
+  - Auto-renders fenced ```` ```mermaid ```` diagrams via locally vendored Mermaid (`11.4.1`, `securityLevel: 'strict'`) with light/dark theming and SVG export.
+  - Auto-renders fenced ```` ```infographic ```` JSON specs into structured, HTML-escaped executive cards (KPI tiles with trend tones, horizontal comparison bars, highlight sections).
+  - Unit tests added in `terminal/serve/test_web_visuals.js`.
+- **Opt-In Local MCP Server Suite (`tools/mcp/strata_local_mcp.py`, `tools/mcp/README.md`, `*.example`):**
+  - Pure-Python Streamable-HTTP (`2025-06-18`) MCP server (`~28 MiB` RSS, zero Docker, LAN-restricted) wired into `serve/server.py` via `--mcp-config`.
+  - Includes sandboxed `~/workspace` Pi-like tools (`read`, `write`, `edit`, `list_dir`, `find`, `grep`, `bash`), SSRF-safe `web_fetch` + `web_search`, offline Wikipedia (`wiki_search`, `wiki_read` via `kiwix-serve`), `matplotlib` `make_chart` returning inline MCP `image/png` blocks, and Google Cast + YouTube Music (`cast_list`, `cast_status`, `cast_volume`, `cast_playback`, `cast_play_media`, `cast_play_song`) with persistent Cast connections and a dedicated read-only faststart media port (`8932`).
+
+### Fixed
+- **Qwen4 `reasoning_effort: "medium"` HTTP 400 (`terminal/serve/frontend.py`):** Mapped client `medium` → `high` (Qwen4's native chat template default) so clients with `off`/`low`/`medium`/`high` levels work across all Qwen4 GGUF templates without 400 errors.
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** Installed `numpy`, `regex`, and `jinja2` for Python unit tests and added `test_web_preview.js`, `test_web_visuals.js`, and `strata_local_mcp.py` checks.
+
 ## [0.13.3] - 2026-12-22 (Native GPU `Q2_K` Gate/Up & `Q3_K` Down Experts, QUASAR-QAT `Q2_K_XL` + Dec-7 MTP)
 
 ### Added

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "workspace": {
+      "url": "http://127.0.0.1:8930/mcp"
+    },
+    "exa": {
+      "url": "https://mcp.exa.ai/mcp"
+    }
+  }
+}

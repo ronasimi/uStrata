@@ -27,13 +27,16 @@ jobs:
             terminal/eval/test_eval.py \
             terminal/serve/host_selfcheck.py \
             terminal/serve/test_host_selfcheck.py \
-            tools/headroom_model.py
+            tools/headroom_model.py \
+            tools/mcp/strata_local_mcp.py
       - name: Run terminal/eval unit tests
         run: PYTHONPATH=terminal/eval python -m unittest test_eval -v
       - name: Run terminal/serve host_selfcheck unit tests
         run: PYTHONPATH=terminal python -m unittest serve.test_host_selfcheck -v
       - name: Run headroom_model validation
         run: python tools/headroom_model.py
+      - name: Run web UI preview & visuals unit tests
+        run: node terminal/serve/test_web_preview.js && node terminal/serve/test_web_visuals.js
       - name: Verify rocBLAS tables have zero duplicate keys
         run: |
           python - << 'PY'
