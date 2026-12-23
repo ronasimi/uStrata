@@ -105,10 +105,27 @@ class _TextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self._skip = 0
+        self._in_title = False
         self._parts: list[str] = []
+        self.title_parts: list[str] = []
+        self.meta: dict[str, str] = {}
+        self.images: list[tuple[str, str]] = []  # (src, alt)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
+        ad = {k.lower(): (v or "") for k, v in attrs}
+        if t == "title":
+            self._in_title = True
+        elif t == "meta":
+            key = (ad.get("property") or ad.get("name") or "").lower().strip()
+            val = ad.get("content", "").strip()
+            if key in ("og:title", "og:description", "description", "og:image", "twitter:image", "og:site_name") and val:
+                self.meta.setdefault(key, val)
+        elif t == "img":
+            src = (ad.get("src") or ad.get("data-src") or "").strip()
+            alt = ad.get("alt", "").strip()
+            if src and not src.startswith("data:") and len(self.images) < 12:
+                self.images.append((src, alt))
         if t in self.SKIP_TAGS:
             self._skip += 1
         elif self._skip == 0 and t in self.BLOCK_TAGS:
@@ -116,20 +133,87 @@ class _TextExtractor(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
+        if t == "title":
+            self._in_title = False
         if t in self.SKIP_TAGS and self._skip > 0:
             self._skip -= 1
         elif self._skip == 0 and t in self.BLOCK_TAGS:
             self._parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
         if self._skip == 0:
             self._parts.append(data)
+
+    def get_title(self) -> str:
+        return re.sub(r"\s+", " ", "".join(self.title_parts)).strip()
 
     def get_text(self) -> str:
         raw = "".join(self._parts)
         raw = re.sub(r"[ \t\r]+", " ", raw)
         raw = re.sub(r"\n[ \t]*\n+", "\n\n", raw)
         return raw.strip()
+
+
+def _detect_image_mime(data: bytes, ctype_hint: str = "") -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    ct = ctype_hint.split(";", 1)[0].strip().lower()
+    if ct in ("image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"):
+        return "image/jpeg" if ct == "image/jpg" else ct
+    return None
+
+
+def _fetch_image_block(source: str, max_bytes: int = 6_291_456) -> tuple[dict[str, Any], str]:
+    src = source.strip()
+    if not src:
+        raise ValueError("image source must not be empty")
+    if src.startswith(("http://", "https://")):
+        _check_public_url(src)
+        req = urllib.request.Request(src, headers={"User-Agent": USER_AGENT, "Accept": "image/*,*/*;q=0.5"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            final_url = r.geturl()
+            if final_url != src:
+                _check_public_url(final_url)
+            ctype = r.headers.get("Content-Type", "")
+            raw = r.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError(f"image exceeds {max_bytes // (1024 * 1024)} MiB limit")
+        mime = _detect_image_mime(raw, ctype)
+        if not mime:
+            raise ValueError(f"unsupported or non-image content ({ctype or 'unknown'})")
+        label = final_url
+    elif src.startswith("/content/"):
+        url = f"{KIWIX_URL}{src}"
+        with urllib.request.urlopen(url, timeout=15) as r:
+            ctype = r.headers.get("Content-Type", "")
+            raw = r.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError(f"image exceeds {max_bytes // (1024 * 1024)} MiB limit")
+        mime = _detect_image_mime(raw, ctype)
+        if not mime:
+            raise ValueError(f"unsupported or non-image content from Kiwix ({ctype or 'unknown'})")
+        label = src
+    else:
+        fpath = _resolve_workspace_path(src)
+        if not fpath.is_file():
+            raise FileNotFoundError(f"image file not found in ~/workspace: {src}")
+        raw = fpath.read_bytes()
+        if len(raw) > max_bytes:
+            raise ValueError(f"image exceeds {max_bytes // (1024 * 1024)} MiB limit")
+        mime = _detect_image_mime(raw)
+        if not mime:
+            raise ValueError(f"file is not a supported PNG/JPEG/WebP/GIF image: {src}")
+        label = f"~/workspace/{fpath.relative_to(WORKSPACE)}"
+
+    return {"type": "image", "data": base64.b64encode(raw).decode("ascii"), "mimeType": mime}, f"{label} ({mime}, {len(raw) // 1024} KiB)"
 
 
 def _ddg_parse_html(body: str, max_results: int) -> list[dict[str, str]]:
@@ -349,10 +433,11 @@ def tool_web_search(args: dict[str, Any]) -> str:
     return "\n\n".join(lines)
 
 
-def tool_web_fetch(args: dict[str, Any]) -> str:
+def tool_web_fetch(args: dict[str, Any]) -> Any:
     url = str(args["url"]).strip()
     _check_public_url(url)
     max_chars = min(40000, max(500, int(args.get("max_chars", 16000))))
+    include_image = bool(args.get("include_image", True))
     req = urllib.request.Request(
         url,
         headers={
@@ -367,13 +452,52 @@ def tool_web_fetch(args: dict[str, Any]) -> str:
         ctype = r.headers.get("Content-Type", "")
         raw = r.read(1_048_576)
     text = raw.decode("utf-8", errors="replace")
+    meta_lines = [f"URL: {final_url}", f"Content-Type: {ctype}"]
+    lead_img_url = None
+    discovered_imgs: list[str] = []
     if "html" in ctype.lower() or "<html" in text[:512].lower():
         ext = _TextExtractor()
         ext.feed(text)
+        page_title = ext.meta.get("og:title") or ext.get_title()
+        page_desc = ext.meta.get("og:description") or ext.meta.get("description") or ""
+        if page_title:
+            meta_lines.append(f"Title: {page_title}")
+        if page_desc:
+            meta_lines.append(f"Description: {page_desc[:400]}")
+        og_img = ext.meta.get("og:image") or ext.meta.get("twitter:image")
+        if og_img:
+            lead_img_url = urllib.parse.urljoin(final_url, og_img)
+            discovered_imgs.append(lead_img_url)
+        for src, _alt in ext.images:
+            abs_u = urllib.parse.urljoin(final_url, src)
+            if abs_u.startswith(("http://", "https://")) and abs_u not in discovered_imgs:
+                if not any(bad in abs_u.lower() for bad in ("favicon", "sprite", "pixel", "1x1", ".svg")):
+                    discovered_imgs.append(abs_u)
+                    if len(discovered_imgs) >= 6:
+                        break
+        if not lead_img_url and discovered_imgs:
+            lead_img_url = discovered_imgs[0]
+        if discovered_imgs:
+            meta_lines.append("Images: " + ", ".join(discovered_imgs[:5]))
         text = ext.get_text()
     if len(text) > max_chars:
         text = text[:max_chars] + f"\n... [truncated at {max_chars} chars]"
-    return f"URL: {final_url}\nContent-Type: {ctype}\n\n{text}"
+    body_text = "\n".join(meta_lines) + "\n\n" + text
+    if include_image and lead_img_url:
+        try:
+            img_block, _info = _fetch_image_block(lead_img_url, max_bytes=4_194_304)
+            return [{"type": "text", "text": body_text}, img_block]
+        except Exception:
+            pass
+    return body_text
+
+
+def tool_show_image(args: dict[str, Any]) -> list[dict[str, Any]]:
+    source = str(args["source"]).strip()
+    caption = str(args.get("caption", "")).strip()
+    img_block, info = _fetch_image_block(source)
+    msg = f"{caption}\n({info})" if caption else f"Displayed image: {info}"
+    return [{"type": "text", "text": msg}, img_block]
 
 
 def tool_wiki_search(args: dict[str, Any]) -> str:
@@ -415,6 +539,7 @@ def tool_wiki_read(args: dict[str, Any]) -> str:
         path = "/content/wikipedia_en_all_nopic/" + urllib.parse.quote(path.replace(" ", "_"))
     max_chars = min(40000, max(500, int(args.get("max_chars", 16000))))
     offset = max(0, int(args.get("offset", 0)))
+    include_image = bool(args.get("include_image", True))
     url = f"{KIWIX_URL}{path}"
     try:
         with urllib.request.urlopen(url, timeout=15) as r:
@@ -433,7 +558,20 @@ def tool_wiki_read(args: dict[str, Any]) -> str:
     total = len(text)
     chunk = text[offset : offset + max_chars]
     suffix = f"\n... [showing chars {offset}..{offset + len(chunk)} of {total}]" if offset + len(chunk) < total else ""
-    return f"Offline Wikipedia: {path}\n\n{chunk}{suffix}"
+    body_text = f"Offline Wikipedia: {path}\n\n{chunk}{suffix}"
+    if include_image and offset == 0 and ext.images:
+        base_dir = path.rsplit("/", 1)[0] + "/"
+        for src, _alt in ext.images:
+            if any(bad in src.lower() for bad in ("icon", "logo", "flag_of", ".svg", "wikimedia", "ambox")):
+                continue
+            img_path = urllib.parse.urljoin(base_dir, src)
+            if img_path.startswith("/content/"):
+                try:
+                    img_block, _info = _fetch_image_block(img_path, max_bytes=4_194_304)
+                    return [{"type": "text", "text": body_text}, img_block]
+                except Exception:
+                    continue
+    return body_text
 
 
 # ---- Google Cast tools (pychromecast, works across LAN + IoT via Avahi mDNS) ----
@@ -972,16 +1110,30 @@ TOOLS = [
     },
     {
         "name": "web_fetch",
-        "description": "Fetch a public HTTP/HTTPS web page and return extracted text.",
+        "description": "Fetch a public HTTP/HTTPS web page and return extracted text, metadata, image URLs, and (by default) its lead photo inline.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "url": {"type": "string", "description": "Public http:// or https:// URL"},
                 "max_chars": {"type": "integer", "description": "Max characters to return (default 16000, max 40000)"},
+                "include_image": {"type": "boolean", "description": "Attach the page's lead/og:image photo inline (default true)"},
             },
             "required": ["url"],
         },
         "fn": tool_web_fetch,
+    },
+    {
+        "name": "show_image",
+        "description": "Display a photo or image inline in the chat from ~/workspace, an offline Wikipedia /content/... path, or a public http(s):// image URL.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "Relative ~/workspace path, Kiwix /content/... image path, or public http(s):// image URL"},
+                "caption": {"type": "string", "description": "Optional caption to show with the image"},
+            },
+            "required": ["source"],
+        },
+        "fn": tool_show_image,
     },
     {
         "name": "wiki_search",
@@ -998,13 +1150,14 @@ TOOLS = [
     },
     {
         "name": "wiki_read",
-        "description": "Read an offline Wikipedia article by the path returned from wiki_search (or article title).",
+        "description": "Read an offline Wikipedia article by the path returned from wiki_search (or article title), optionally attaching its lead photo inline.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Article path from wiki_search (e.g. /content/wikipedia_en_top_maxi_2026-12/Haswell_(microarchitecture)) or title"},
                 "offset": {"type": "integer", "description": "Character offset for pagination (default 0)"},
                 "max_chars": {"type": "integer", "description": "Max characters to return (default 16000, max 40000)"},
+                "include_image": {"type": "boolean", "description": "Attach the article's lead photo inline when available (default true)"},
             },
             "required": ["path"],
         },
