@@ -13,9 +13,9 @@ WEB = Path(__file__).resolve().parent / "web"
 
 # /web/locales/<lang>.json   e.g. de.json, pt-BR.json
 LOCALE = re.compile(r"^/web/locales/(?P<name>[a-z]{2,3}(?:-[A-Z]{2})?\.json)$")
-# /web/vendor/katex/dist/... : the script, the style sheet and the fonts only
+# /web/vendor/{katex,chartjs,mermaid}/... : scripts, style sheets and fonts only
 VENDOR_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
-VENDOR_PREFIX = "/web/vendor/katex/"
+VENDOR_DIRS = ("katex", "chartjs", "mermaid")
 
 
 def subtree_file(path: str, web: Path = WEB):
@@ -26,10 +26,13 @@ def subtree_file(path: str, web: Path = WEB):
     if m:
         f = web / "locales" / m.group("name")
         return (f, "application/json; charset=utf-8") if f.is_file() else None
-    if path.startswith(VENDOR_PREFIX):
-        vendor = (web / "vendor" / "katex").resolve()
-        f = (vendor / path[len(VENDOR_PREFIX):]).resolve()
-        ctype = VENDOR_TYPES.get(f.suffix)
-        if ctype and f.is_relative_to(vendor) and f.is_file():
-            return f, ctype
+    for name in VENDOR_DIRS:
+        prefix = f"/web/vendor/{name}/"
+        if path.startswith(prefix):
+            vendor = (web / "vendor" / name).resolve()
+            f = (vendor / path[len(prefix):]).resolve()
+            ctype = VENDOR_TYPES.get(f.suffix)
+            if ctype and f.is_relative_to(vendor) and f.is_file():
+                return f, ctype
+            return None
     return None

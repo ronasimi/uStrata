@@ -316,6 +316,43 @@ a.st-header__brand:hover { color: var(--st-accent-text); text-decoration: none; 
 .st-code--run .st-code__preview { outline: 2px solid var(--st-warn-text); outline-offset: -2px; }
 .st-code__preview iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
 
+/* Inline Chart.js, Mermaid, and Infographic visual blocks */
+.st-code__visual { display: none; padding: 14px 16px; background: var(--st-surface-2); }
+.st-code[data-visual="true"] > pre { display: none; }
+.st-code[data-visual="true"] .st-code__visual { display: block; }
+.st-chart-wrap { position: relative; height: min(340px, 55vh); width: 100%; }
+.st-mermaid-wrap { position: relative; overflow-x: auto; display: flex; justify-content: center; padding: 8px 4px; }
+.st-mermaid-wrap svg { max-width: 100%; height: auto; }
+.st-visual-dl { position: absolute; top: 4px; right: 4px; font-size: 11px; padding: 2px 8px; opacity: 0.78; }
+.st-visual-dl:hover { opacity: 1; }
+.st-visual-err { color: var(--st-warn-text, #c2410c); font-size: 13px; padding: 8px; }
+
+.st-infographic { display: flex; flex-direction: column; gap: 14px; }
+.st-infographic__head { display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--st-border, rgba(128,128,128,0.2)); padding-bottom: 10px; }
+.st-infographic__badge { align-self: flex-start; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 8px; border-radius: 999px; background: rgba(59,130,246,0.16); color: #3b82f6; }
+.st-infographic__title { margin: 0; font-size: 17px; font-weight: 700; }
+.st-infographic__sub { margin: 0; font-size: 13px; opacity: 0.78; }
+.st-infographic__kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; }
+.st-kpi { padding: 10px 12px; border-radius: 10px; background: var(--st-surface-1, rgba(128,128,128,0.08)); border: 1px solid var(--st-border, rgba(128,128,128,0.18)); }
+.st-kpi__label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.72; }
+.st-kpi__val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.st-kpi__delta { font-size: 12px; margin-top: 2px; opacity: 0.85; }
+.st-kpi--good .st-kpi__val, .st-kpi--good .st-kpi__delta { color: #10b981; }
+.st-kpi--warn .st-kpi__val, .st-kpi--warn .st-kpi__delta { color: #f59e0b; }
+.st-kpi--bad .st-kpi__val, .st-kpi--bad .st-kpi__delta { color: #ef4444; }
+.st-kpi--accent .st-kpi__val { color: #3b82f6; }
+.st-infographic__bars { display: flex; flex-direction: column; gap: 8px; }
+.st-bar__row { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 3px; }
+.st-bar__val { font-weight: 600; font-variant-numeric: tabular-nums; }
+.st-bar__track { height: 9px; border-radius: 999px; background: rgba(128,128,128,0.18); overflow: hidden; }
+.st-bar__fill { height: 100%; border-radius: 999px; }
+.st-infographic__sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.st-info-sec { padding: 10px 12px; border-radius: 10px; background: var(--st-surface-1, rgba(128,128,128,0.06)); border: 1px solid var(--st-border, rgba(128,128,128,0.15)); }
+.st-info-sec__h { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.st-info-sec__list { margin: 0; padding-left: 16px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
+.st-info-sec__p { margin: 0; font-size: 13px; line-height: 1.45; }
+.st-infographic__foot { font-size: 11px; opacity: 0.68; border-top: 1px solid var(--st-border, rgba(128,128,128,0.16)); padding-top: 8px; }
+
 /* ---------------------------------------------------------------- chat history (chats-ui.js)
    The saved-chats list (PR #1787 by Scotty-Hudson), edit / regenerate / rewind (PR #2615 by uppet) and the Chat settings button. */
 .view--chat { flex-direction: row; }

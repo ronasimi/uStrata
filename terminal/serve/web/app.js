@@ -974,8 +974,20 @@ function fillPreview(fr, scripts, blank) {
     rb.setAttribute("aria-label", doc && scripts ? tr("preview.stopScripts", "Stop scripts") : tr("preview.runScripts", "Run scripts"));
   }
 }
-function refreshPreviews() { for (const fr of document.querySelectorAll("iframe[data-opened]")) fillPreview(fr, fr.dataset.scripts === "1"); }
+function refreshPreviews() {
+  for (const fr of document.querySelectorAll("iframe[data-opened]")) fillPreview(fr, fr.dataset.scripts === "1");
+  if (window.StrataVisuals) StrataVisuals.refreshAll(pageTheme());
+}
 function codeBlock(lang, code, complete) {
+  const vis = complete && window.StrataVisuals && StrataVisuals.canRender(lang || "", code);
+  if (vis) {
+    const vkind = StrataVisuals.kindOf(lang);
+    const vlabel = vkind === "chart" ? "Chart" : vkind === "mermaid" ? "Diagram" : "Infographic";
+    const head = `<div class="st-code__head"><span>${esc(lang)} · ${vlabel}</span><span class="st-code__btns">` +
+      `<button class="st-btn st-btn--icon" data-visual-toggle aria-label="Show code" title="Toggle visual / code" aria-pressed="true">${icon("image")}</button>` +
+      `<button class="st-btn st-btn--icon" data-code-copy aria-label="${esc(tr("code.copy", "Copy code"))}">${icon("copy")}</button></span></div>`;
+    return `<div class="st-code" data-visual="true">${head}<pre><code>${esc(code)}</code></pre><div class="st-code__visual" data-vlang="${esc(lang)}"></div></div>`;
+  }
   const ok = complete && StrataPreview.canPreview(lang || "", code);
   const kind = ok ? StrataPreview.kindOf(lang) : null;
   const label = kind === "svg" ? tr("preview.showSvg", "Preview the picture") : tr("preview.showPage", "Preview the page");
@@ -1355,6 +1367,7 @@ function updateAssistant(el, m, streaming) {
     bubble.innerHTML = answerHtml(m);
     hydrateToolImages(bubble);
     if (settings.math) StrataMath.hydrate(bubble);
+    if (window.StrataVisuals) StrataVisuals.hydrate(bubble, pageTheme());
     if (streaming) bubble.classList.add("cursor"); else bubble.classList.remove("cursor");
   }
   el.querySelector(".meta-text").textContent = m.meta || (streaming ? "" : m.stopped ? tr("chat.stopped", "Stopped") : "");
@@ -1419,6 +1432,16 @@ $("chat").addEventListener("click", (e) => {
   if (mp) { swipeGo(+mp.closest(".st-msg").dataset.i, mp.hasAttribute("data-msg-prev") ? -1 : 1); return; }
   const cc = e.target.closest("[data-code-copy]");
   if (cc) { copyText(cc.closest(".st-code").querySelector("pre").textContent, cc); return; }
+  const vt = e.target.closest("[data-visual-toggle]");
+  if (vt) {
+    const box = vt.closest(".st-code");
+    const on = box.dataset.visual === "true";
+    if (on) delete box.dataset.visual; else box.dataset.visual = "true";
+    vt.setAttribute("aria-pressed", String(!on));
+    vt.setAttribute("aria-label", on ? "Show visual" : "Show code");
+    if (!on && window.StrataVisuals) StrataVisuals.mountBox(box, pageTheme());
+    return;
+  }
   // an svg/html block: flip between its code and its sandboxed preview. Closing the preview also turns scripts off.
   const pv = e.target.closest("[data-preview-toggle]");
   if (pv) {
