@@ -79,9 +79,11 @@
           <div class="attachments" id="attachments" hidden></div>
           <textarea id="input" rows="2" placeholder="Ask anything&hellip;" aria-label="Message" data-i18n-placeholder="composer.placeholder" data-i18n-label="composer.message"></textarea>
           <div class="st-composer__bar">
-            <button type="button" class="st-btn st-btn--icon" id="attach-btn" title="Attach a text file (or drop it here)" aria-label="Attach a file" data-i18n-label="composer.attachLabel">
+            <button type="button" class="st-btn st-btn--icon" id="attach-btn" title="Attach a file, PDF, or picture (or drop it here)" aria-label="Attach a file" data-i18n-label="composer.attachLabel">
               <svg class="st-icon"><use href="web/sprite.svg#i-attach"/></svg></button>
             <input type="file" id="file" multiple hidden>
+            <button type="button" class="st-btn st-btn--icon" id="mic-btn" title="Voice dictation" aria-label="Voice dictation" aria-pressed="false" hidden>🎙</button>
+            <select class="preset-select" id="preset-select" title="Persona / Deep Research preset" aria-label="Persona preset"></select>
             <button type="button" class="st-btn st-btn--icon" id="new-btn" title="New chat" aria-label="New chat" data-i18n-title="chat.new" data-i18n-label="chat.new">
               <svg class="st-icon"><use href="web/sprite.svg#i-new-chat"/></svg></button>
             <button type="button" class="st-btn st-btn--icon" id="export-btn" title="Save this chat as Markdown" aria-label="Save this chat" data-i18n-title="composer.save" data-i18n-label="composer.saveLabel">
@@ -99,6 +101,16 @@
         </form>
       </div>
     </div>
+    <aside class="canvas-panel" id="canvas-panel" aria-label="Artifact Canvas" hidden>
+      <div class="canvas-head">
+        <span class="card-title" id="canvas-title">Artifact Canvas</span>
+        <span class="st-code__btns">
+          <button type="button" class="st-btn st-btn--icon" id="canvas-copy" title="Copy source" aria-label="Copy source"><svg class="st-icon"><use href="web/sprite.svg#i-copy"/></svg></button>
+          <button type="button" class="st-btn st-btn--icon" id="canvas-close" title="Close canvas" aria-label="Close canvas">✕</button>
+        </span>
+      </div>
+      <div class="canvas-body" id="canvas-body"></div>
+    </aside>
   </section>
 
   <!-- ============================ Images ============================ -->
@@ -368,7 +380,9 @@
 <script src="web/preview.js"></script>
 <script defer src="web/vendor/chartjs/chart.umd.min.js"></script>
 <script defer src="web/vendor/mermaid/mermaid.min.js"></script>
+<script defer src="web/vendor/hljs/highlight.min.js"></script>
 <script src="web/visuals.js"></script>
+<script src="web/frontier.js"></script>
 <script src="web/math.js"></script>
 <script src="web/math-adapter.js"></script>
 <script src="web/history.js"></script>

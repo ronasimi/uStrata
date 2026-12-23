@@ -353,6 +353,49 @@ a.st-header__brand:hover { color: var(--st-accent-text); text-decoration: none; 
 .st-info-sec__p { margin: 0; font-size: 13px; line-height: 1.45; }
 .st-infographic__foot { font-size: 11px; opacity: 0.68; border-top: 1px solid var(--st-border, rgba(128,128,128,0.16)); padding-top: 8px; }
 
+/* Frontier WebUI: Persona preset, Voice Mic, Side-Panel Artifacts Canvas, Syntax Highlighting */
+.preset-select {
+  font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 8px;
+  border: 1px solid var(--st-border, rgba(128,128,128,0.28));
+  background: var(--st-surface-2, transparent); color: inherit; max-width: 150px;
+}
+#mic-btn[aria-pressed="true"] { color: #ef4444; background: rgba(239,68,68,0.14); }
+[data-msg-speak][aria-pressed="true"] { color: #3b82f6; background: rgba(59,130,246,0.14); }
+
+.canvas-panel {
+  width: min(46vw, 680px); min-width: 340px; display: flex; flex-direction: column;
+  border-left: 1px solid var(--st-border, rgba(128,128,128,0.22));
+  background: var(--st-surface-1); height: 100%; overflow: hidden; flex-shrink: 0;
+}
+.canvas-panel[hidden] { display: none; }
+.canvas-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 14px; border-bottom: 1px solid var(--st-border, rgba(128,128,128,0.2));
+}
+.canvas-body { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; }
+.st-canvas-visual-box { flex: 1; display: flex; flex-direction: column; border: 0; margin: 0; }
+.st-canvas-visual-box .st-code__visual { flex: 1; padding: 0; background: transparent; }
+.st-canvas-visual-box .st-chart-wrap { height: min(72vh, 620px); }
+.st-canvas-frame { width: 100%; height: 100%; min-height: 70vh; border: 0; background: transparent; }
+.st-canvas-code { margin: 0; padding: 12px; border-radius: 8px; overflow: auto; font-size: 13px; background: var(--st-surface-2); }
+@media (max-width: 960px) {
+  .canvas-panel { position: fixed; inset: 48px 0 0 0; width: 100%; min-width: 0; z-index: 40; }
+}
+
+/* Clean light/dark highlight.js syntax tokens */
+.hljs-comment, .hljs-quote { color: #6a737d; font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-subst { color: #cf222e; font-weight: 600; }
+.hljs-string, .hljs-doctag, .hljs-regexp { color: #0a3069; }
+.hljs-number, .hljs-literal, .hljs-variable, .hljs-template-variable { color: #0550ae; }
+.hljs-title, .hljs-section, .hljs-selector-id { color: #8250df; font-weight: 600; }
+.hljs-type, .hljs-built_in, .hljs-attr { color: #953800; }
+[data-theme="dark"] .hljs-comment, [data-theme="dark"] .hljs-quote { color: #8b949e; }
+[data-theme="dark"] .hljs-keyword, [data-theme="dark"] .hljs-selector-tag, [data-theme="dark"] .hljs-subst { color: #ff7b72; }
+[data-theme="dark"] .hljs-string, [data-theme="dark"] .hljs-doctag, [data-theme="dark"] .hljs-regexp { color: #a5d6ff; }
+[data-theme="dark"] .hljs-number, [data-theme="dark"] .hljs-literal, [data-theme="dark"] .hljs-variable { color: #79c0ff; }
+[data-theme="dark"] .hljs-title, [data-theme="dark"] .hljs-section, [data-theme="dark"] .hljs-selector-id { color: #d2a8ff; }
+[data-theme="dark"] .hljs-type, [data-theme="dark"] .hljs-built_in, [data-theme="dark"] .hljs-attr { color: #ffa657; }
+
 /* ---------------------------------------------------------------- chat history (chats-ui.js)
    The saved-chats list (PR #1787 by Scotty-Hudson), edit / regenerate / rewind (PR #2615 by uppet) and the Chat settings button. */
 .view--chat { flex-direction: row; }

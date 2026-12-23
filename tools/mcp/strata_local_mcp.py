@@ -38,6 +38,8 @@ MEDIA_CACHE_DIR = Path(os.environ.get("TURING_MEDIA_CACHE", "/tmp/turing-cast-ca
 MEDIA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 WORKSPACE = Path(os.environ.get("TURING_MCP_WORKSPACE", "/home/ron/workspace")).resolve()
 WORKSPACE.mkdir(parents=True, exist_ok=True)
+MEMORY_FILE = Path(os.environ.get("TURING_MCP_MEMORY", str(Path.home() / ".local/share/turing-mcp/memory.json")))
+MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
 KIWIX_URL = os.environ.get("TURING_KIWIX_URL", "http://127.0.0.1:8931").rstrip("/")
 
 ALLOWED_NETS = [
@@ -999,6 +1001,78 @@ def tool_make_chart(args: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _load_memory() -> dict[str, Any]:
+    if not MEMORY_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_memory(mem: dict[str, Any]) -> None:
+    MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MEMORY_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(mem, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(MEMORY_FILE)
+
+
+def tool_memory_save(args: dict[str, Any]) -> str:
+    key = str(args["key"]).strip()
+    content = str(args["content"]).strip()
+    if not key or not content:
+        raise ValueError("key and content are required")
+    tags = [str(t).strip() for t in (args.get("tags") or []) if str(t).strip()]
+    mem = _load_memory()
+    mem[key] = {"content": content, "tags": tags, "updated_at": int(time.time())}
+    _save_memory(mem)
+    return f"Saved memory {key!r} ({len(mem)} total memories)."
+
+
+def tool_memory_search(args: dict[str, Any]) -> str:
+    query = str(args.get("query", "")).strip().lower()
+    mem = _load_memory()
+    if not mem:
+        return "No saved memories yet."
+    hits = []
+    for k, v in sorted(mem.items(), key=lambda kv: kv[1].get("updated_at", 0), reverse=True):
+        txt = str(v.get("content", ""))
+        tags = v.get("tags") or []
+        hay = f"{k} {txt} {' '.join(tags)}".lower()
+        if not query or all(tok in hay for tok in query.split()):
+            tstr = f" [{', '.join(tags)}]" if tags else ""
+            hits.append(f"- {k}{tstr}: {txt}")
+    return "\n".join(hits[:50]) if hits else f"No memories matched {query!r}."
+
+
+def tool_memory_delete(args: dict[str, Any]) -> str:
+    key = str(args["key"]).strip()
+    mem = _load_memory()
+    if key not in mem:
+        return f"Memory {key!r} not found."
+    del mem[key]
+    _save_memory(mem)
+    return f"Deleted memory {key!r} ({len(mem)} remaining)."
+
+
+def tool_extract_document(args: dict[str, Any]) -> str:
+    path = _resolve_workspace_path(str(args["path"]))
+    if not path.is_file():
+        raise FileNotFoundError(f"file not found in ~/workspace: {args['path']}")
+    max_chars = min(60000, max(500, int(args.get("max_chars", 24000))))
+    if path.suffix.lower() == ".pdf":
+        proc = subprocess.run(["pdftotext", str(path), "-"], capture_output=True, text=True, timeout=25)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or "pdftotext failed")
+        text = proc.stdout.strip()
+    else:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    if len(text) > max_chars:
+        text = text[:max_chars] + f"\n... [truncated at {max_chars} chars]"
+    return f"Extracted {path.relative_to(WORKSPACE)} ({len(text)} chars):\n\n{text}"
+
+
 TOOLS = [
     {
         "name": "read",
@@ -1274,6 +1348,56 @@ TOOLS = [
             },
         },
         "fn": tool_make_chart,
+    },
+    {
+        "name": "memory_save",
+        "description": "Save a persistent cross-chat memory (facts, preferences, projects, setup details) under a short key.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "description": "Short unique memory key (e.g. 'hardware-turing', 'music-taste')"},
+                "content": {"type": "string", "description": "Fact or preference to remember"},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "Optional tags"},
+            },
+            "required": ["key", "content"],
+        },
+        "fn": tool_memory_save,
+    },
+    {
+        "name": "memory_search",
+        "description": "Search or list persistent cross-chat memories (omit query to list all).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Optional search terms (blank lists all memories)"},
+            },
+        },
+        "fn": tool_memory_search,
+    },
+    {
+        "name": "memory_delete",
+        "description": "Delete a saved memory by key.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "description": "Memory key to remove"},
+            },
+            "required": ["key"],
+        },
+        "fn": tool_memory_delete,
+    },
+    {
+        "name": "extract_document",
+        "description": "Extract text from a PDF or text document stored in ~/workspace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path relative to ~/workspace"},
+                "max_chars": {"type": "integer", "description": "Max characters to return (default 24000, max 60000)"},
+            },
+            "required": ["path"],
+        },
+        "fn": tool_extract_document,
     },
 ]
 TOOL_MAP = {t["name"]: t["fn"] for t in TOOLS}

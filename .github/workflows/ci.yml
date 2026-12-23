@@ -36,7 +36,7 @@ jobs:
       - name: Run headroom_model validation
         run: python tools/headroom_model.py
       - name: Run web UI preview & visuals unit tests
-        run: node terminal/serve/test_web_preview.js && node terminal/serve/test_web_visuals.js
+        run: node terminal/serve/test_web_preview.js && node terminal/serve/test_web_visuals.js && node terminal/serve/test_web_frontier.js
       - name: Verify rocBLAS tables have zero duplicate keys
         run: |
           python - << 'PY'

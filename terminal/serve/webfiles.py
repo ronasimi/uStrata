@@ -13,9 +13,9 @@ WEB = Path(__file__).resolve().parent / "web"
 
 # /web/locales/<lang>.json   e.g. de.json, pt-BR.json
 LOCALE = re.compile(r"^/web/locales/(?P<name>[a-z]{2,3}(?:-[A-Z]{2})?\.json)$")
-# /web/vendor/{katex,chartjs,mermaid}/... : scripts, style sheets and fonts only
+# /web/vendor/{katex,chartjs,mermaid,hljs}/... : scripts, style sheets and fonts only
 VENDOR_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
-VENDOR_DIRS = ("katex", "chartjs", "mermaid")
+VENDOR_DIRS = ("katex", "chartjs", "mermaid", "hljs")
 
 
 def subtree_file(path: str, web: Path = WEB):

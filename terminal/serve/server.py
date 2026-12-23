@@ -7972,6 +7972,33 @@ def make_handler(svc: Service):
             if path in ("/api/models/load", "/api/models/unload"):
                 self._models_post(path)
                 return
+            if path == "/api/extract":
+                if not self._own_page("files can be extracted"):
+                    return
+                try:
+                    n = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    n = 0
+                if n <= 0 or n > 10 * 1024 * 1024:
+                    self._json(400, {"error": {"message": "file must be between 1 byte and 10 MB"}})
+                    return
+                raw = self.rfile.read(n)
+                if not raw.startswith(b"%PDF"):
+                    self._json(400, {"error": {"message": "only PDF extraction is supported on /api/extract"}})
+                    return
+                try:
+                    proc = subprocess.run(["pdftotext", "-", "-"], input=raw, capture_output=True, timeout=20)
+                    if proc.returncode != 0:
+                        raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or "pdftotext failed")
+                    text = proc.stdout.decode("utf-8", "replace").strip()
+                    if len(text) > 200_000:
+                        text = text[:200_000] + "\n... [truncated at 200,000 chars]"
+                    self._json(200, {"text": text, "chars": len(text)})
+                except FileNotFoundError:
+                    self._json(501, {"error": {"message": "pdftotext (poppler) is not installed on this server"}})
+                except Exception as e:
+                    self._json(500, {"error": {"message": f"PDF extraction failed: {e}"}})
+                return
             if path in ("/unload", "/load") and not self._control_body():
                 return
             # JSON from PolyStrata's own page only, as /settings: else a plain form POST from any site unloads the model

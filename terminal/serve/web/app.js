@@ -977,6 +977,7 @@ function fillPreview(fr, scripts, blank) {
 function refreshPreviews() {
   for (const fr of document.querySelectorAll("iframe[data-opened]")) fillPreview(fr, fr.dataset.scripts === "1");
   if (window.StrataVisuals) StrataVisuals.refreshAll(pageTheme());
+  if (window.StrataFrontier) StrataFrontier.refreshCanvas(pageTheme());
 }
 function codeBlock(lang, code, complete) {
   const vis = complete && window.StrataVisuals && StrataVisuals.canRender(lang || "", code);
@@ -984,19 +985,21 @@ function codeBlock(lang, code, complete) {
     const vkind = StrataVisuals.kindOf(lang);
     const vlabel = vkind === "chart" ? "Chart" : vkind === "mermaid" ? "Diagram" : "Infographic";
     const head = `<div class="st-code__head"><span>${esc(lang)} · ${vlabel}</span><span class="st-code__btns">` +
+      `<button class="st-btn st-btn--icon" data-code-canvas aria-label="Expand in Canvas" title="Expand in Canvas">⤢</button>` +
       `<button class="st-btn st-btn--icon" data-visual-toggle aria-label="Show code" title="Toggle visual / code" aria-pressed="true">${icon("image")}</button>` +
       `<button class="st-btn st-btn--icon" data-code-copy aria-label="${esc(tr("code.copy", "Copy code"))}">${icon("copy")}</button></span></div>`;
-    return `<div class="st-code" data-visual="true">${head}<pre><code>${esc(code)}</code></pre><div class="st-code__visual" data-vlang="${esc(lang)}"></div></div>`;
+    return `<div class="st-code" data-visual="true" data-lang="${esc(lang)}">${head}<pre><code>${esc(code)}</code></pre><div class="st-code__visual" data-vlang="${esc(lang)}"></div></div>`;
   }
   const ok = complete && StrataPreview.canPreview(lang || "", code);
   const kind = ok ? StrataPreview.kindOf(lang) : null;
   const label = kind === "svg" ? tr("preview.showSvg", "Preview the picture") : tr("preview.showPage", "Preview the page");
   const head = `<div class="st-code__head"><span>${esc(lang || tr("code.label", "code"))}</span><span class="st-code__btns">` +
+    (complete ? `<button class="st-btn st-btn--icon" data-code-canvas aria-label="Expand in Canvas" title="Expand in Canvas">⤢</button>` : "") +
     (kind === "page" ? `<button class="st-btn st-btn--icon" data-preview-scripts aria-label="${esc(tr("preview.runScripts", "Run scripts"))}" aria-pressed="false" title="${esc(tr("preview.runScripts", "Run scripts"))}">${icon("warning")}</button>` : "") +
     (ok ? `<button class="st-btn st-btn--icon" data-preview-toggle data-preview-label="${esc(label)}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="false">${icon("image")}</button>` : "") +
     `<button class="st-btn st-btn--icon" data-code-copy aria-label="${esc(tr("code.copy", "Copy code"))}">${icon("copy")}</button></span></div>`;
   const prev = ok ? `<div class="st-code__preview"><iframe sandbox="" title="${esc(kind === "svg" ? tr("preview.titleSvg", "Picture preview") : tr("preview.titlePage", "Page preview"))}" data-lang="${esc(lang)}"></iframe></div>` : "";
-  return `<div class="st-code">${head}<pre><code>${esc(code)}</code></pre>${prev}</div>`;
+  return `<div class="st-code" data-lang="${esc(lang || "")}">${head}<pre><code>${esc(code)}</code></pre>${prev}</div>`;
 }
 function blocks(text) {
   const out = [], lines = text.split("\n");
@@ -1123,6 +1126,7 @@ function msgEl(m, i) {
       `<button class="st-btn st-btn--icon" type="button" data-msg-prev hidden aria-label="${esc(tr("msg.prev", "Previous answer"))}" title="${esc(tr("msg.prev", "Previous answer"))}">‹</button>` +
       `<span class="swipe-count" data-swipe-count hidden></span>` +
       `<button class="st-btn st-btn--icon" type="button" data-msg-next hidden aria-label="${esc(tr("msg.next", "Next answer"))}" title="${esc(tr("msg.next", "Next answer"))}">›</button>` +
+      `<button class="st-btn st-btn--icon" type="button" data-msg-speak aria-label="Read aloud" title="Read aloud" aria-pressed="false">🔊</button>` +
       `<button class="st-btn st-btn--icon" data-msg-copy aria-label="${esc(tr("chat.copyAnswer", "Copy the answer"))}" title="${esc(tr("chat.copy", "Copy"))}">${icon("copy")}</button></div>`;
     updateAssistant(el, m, false);
   }
@@ -1368,10 +1372,13 @@ function updateAssistant(el, m, streaming) {
     hydrateToolImages(bubble);
     if (settings.math) StrataMath.hydrate(bubble);
     if (window.StrataVisuals) StrataVisuals.hydrate(bubble, pageTheme());
+    if (window.StrataFrontier && !streaming) StrataFrontier.highlightCode(bubble);
     if (streaming) bubble.classList.add("cursor"); else bubble.classList.remove("cursor");
   }
   el.querySelector(".meta-text").textContent = m.meta || (streaming ? "" : m.stopped ? tr("chat.stopped", "Stopped") : "");
   el.querySelector("[data-msg-copy]").hidden = streaming || !m.text;
+  const spk = el.querySelector("[data-msg-speak]");
+  if (spk) spk.hidden = streaming || !m.text || !window.speechSynthesis;
   const finish = el.querySelector("[data-msg-finish]");
   if (finish) finish.hidden = streaming || !canFinishFromThinking(m);
   // the arrows show with more than one variant; the count says which one is on the screen
@@ -1432,6 +1439,12 @@ $("chat").addEventListener("click", (e) => {
   if (mp) { swipeGo(+mp.closest(".st-msg").dataset.i, mp.hasAttribute("data-msg-prev") ? -1 : 1); return; }
   const cc = e.target.closest("[data-code-copy]");
   if (cc) { copyText(cc.closest(".st-code").querySelector("pre").textContent, cc); return; }
+  const cv = e.target.closest("[data-code-canvas]");
+  if (cv && window.StrataFrontier) {
+    const box = cv.closest(".st-code");
+    StrataFrontier.openCanvas(box.dataset.lang || "code", box.querySelector("pre").textContent, pageTheme());
+    return;
+  }
   const vt = e.target.closest("[data-visual-toggle]");
   if (vt) {
     const box = vt.closest(".st-code");
@@ -1463,6 +1476,8 @@ $("chat").addEventListener("click", (e) => {
     fillPreview(fr, run);
     return;
   }
+  const ms = e.target.closest("[data-msg-speak]");
+  if (ms && window.StrataFrontier) { const i = +ms.closest(".st-msg").dataset.i; StrataFrontier.toggleSpeak(messages[i].text, ms); return; }
   const mc = e.target.closest("[data-msg-copy]");
   if (mc) { const i = +mc.closest(".st-msg").dataset.i; copyText(messages[i].text, mc); return; }
   const mf = e.target.closest("[data-msg-finish]");
@@ -1674,7 +1689,12 @@ async function generateReply(opts = {}) {
   paintLive();
   if (variant) updateAssistant(el, m, true);           // the cursor at once: it may be far from the bottom of the chat
 
-  const body = {model: health.model, messages: finishing ? finishMessages(m) : apiMessages(), stream: true,
+  const reqMsgs = finishing ? finishMessages(m) : apiMessages();
+  const sysPrompt = window.StrataFrontier ? StrataFrontier.getSystemPrompt() : "";
+  if (sysPrompt && (!reqMsgs.length || reqMsgs[0].role !== "system")) {
+    reqMsgs.unshift({role: "system", content: sysPrompt});
+  }
+  const body = {model: health.model, messages: reqMsgs, stream: true,
                 reasoning_effort: finishing ? "none" : settings.thinking};
   if (!(settings.temperature > 0)) {
     body.temperature = 0;
@@ -1845,6 +1865,16 @@ function addFiles(files) {
         StrataHistory.makeThumb(url, thumbDeps).then((thumb) => { if (thumb) entry.thumb = thumb; });
       };
       r.readAsDataURL(f);
+      continue;
+    }
+    if ((/\.pdf$/i.test(f.name) || f.type === "application/pdf") && window.StrataFrontier) {
+      if (f.size > 10e6) { toast("warn", "PDF too large", `${f.name} is over 10 MB.`); continue; }
+      toast("info", "Extracting PDF", f.name);
+      StrataFrontier.extractPdf(f, headers()).then((text) => {
+        if (!text) { toast("warn", "Empty PDF", `${f.name} had no extractable text.`); return; }
+        attachments.push({kind: "file", name: f.name, text});
+        renderAttachments();
+      }).catch((e) => toast("err", "PDF extract failed", `${f.name}: ${e.message}`));
       continue;
     }
     if (!isTextFile(f)) { toast("warn", tr("file.notText", "Not a text file"), health.images ? tr("file.notTextPictures", "{name}: attach text files (code, notes, logs, data) or pictures.", {name: f.name})
@@ -2110,3 +2140,34 @@ $("img-form").onsubmit = async (ev) => {
     paintLive();
   }
 };
+
+// Frontier WebUI controls (Persona/Deep Research preset, Voice Mic, Side-Panel Canvas)
+if (window.StrataFrontier) {
+  const ps = $("preset-select");
+  if (ps) {
+    for (const p of StrataFrontier.PRESETS) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label;
+      ps.appendChild(opt);
+    }
+    ps.value = StrataFrontier.getPresetId();
+    ps.addEventListener("change", () => {
+      if (ps.value === "custom") {
+        const val = prompt("Custom system prompt (persona / project instructions):", StrataFrontier.getCustomPrompt());
+        if (val === null) { ps.value = StrataFrontier.getPresetId(); return; }
+        StrataFrontier.setCustomPrompt(val);
+      }
+      StrataFrontier.setPresetId(ps.value);
+    });
+  }
+  const mb = $("mic-btn");
+  if (mb && StrataFrontier.sttSupported()) {
+    mb.hidden = false;
+    mb.addEventListener("click", () => StrataFrontier.toggleMic($("input"), mb));
+  }
+  const cc = $("canvas-close");
+  if (cc) cc.addEventListener("click", () => StrataFrontier.closeCanvas());
+  const cp = $("canvas-copy");
+  if (cp) cp.addEventListener("click", () => copyText(StrataFrontier.getCanvasCode(), cp));
+}

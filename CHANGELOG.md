@@ -2,6 +2,18 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.15.0] - 2026-12-23 (Frontier Web UI Parity: Side Canvas, PDF Upload, Voice I/O, Personas, Syntax Highlighting & Persistent Memory)
+
+### Added
+- **Frontier Web UI Controls (`terminal/serve/web/frontier.js`, `app.js`, `app.css`, `index.html`, `vendor/hljs/highlight.min.js`, `test_web_frontier.js`):**
+  - **Side-Panel Artifacts / Split Canvas (`⤢`):** Pop out any Chart.js graph, Mermaid diagram, Infographic card, SVG/HTML preview, or code block into a full-height side-by-side Canvas panel with Copy and theme sync.
+  - **PDF Upload & Text Extraction (`POST /api/extract` in `terminal/serve/server.py`):** Drop or attach `.pdf` files directly in the chat composer (extracted via `pdftotext`, capped at 10 MiB, own-page guarded).
+  - **Personas / Projects & Deep Research Selector:** Switchable system-prompt presets (`Default`, `Deep Research`, `Coding & Systems`, `Visual Analyst`, `Personal Assistant`, and saved `Custom persona...`) persisted in `localStorage`.
+  - **Offline Syntax Highlighting:** Vendored `highlight.js` (`11.10.0`) with clean light/dark token styling.
+  - **Voice Input & Read-Aloud:** Browser Web Speech API dictation (`🎙`) in the composer and `speechSynthesis` Read-Aloud (`🔊`) on assistant messages.
+- **Persistent Cross-Chat Memory & Photo/Document MCP Tools (`tools/mcp/strata_local_mcp.py`):**
+  - Added `memory_save`, `memory_search`, `memory_delete` (persisted in `~/.local/share/turing-mcp/memory.json`), `extract_document`, `show_image`, and automatic inline lead photos in `web_fetch` and `wiki_read`.
+
 ## [0.14.0] - 2026-12-22 (Inline Web UI Visuals, Opt-In Local MCP Server Suite & Qwen4 Reasoning Effort Fix)
 
 ### Added
