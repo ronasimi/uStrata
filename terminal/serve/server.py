@@ -7604,7 +7604,7 @@ def make_handler(svc: Service):
                 body = sub[0].read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", sub[1])
-                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Cache-Control", "public, max-age=86400" if path.startswith("/web/vendor/") else "no-cache")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
