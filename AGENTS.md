@@ -13,6 +13,8 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
   - `engine/src/core/expert_source.cpp` — File-backed expert streaming (`STRATA_PARTIAL_PIN_GIB`).
   - `engine/src/core/verify.cpp` — Speculative verify loop & persistent GDN megakernel (`STRATA_MEGAKERNEL`).
   - `engine/src/core/mtp.cpp`, `engine/src/core/dflash2.cpp` — MTP drafter (with pruned `n_exp_` support & `STRATA_MTP_DUMP`) and opt-in causal Qwen4 DFlash2 drafter (`--draft dflash2`).
+  - `engine/src/core/native_dense.cpp` — Native GPU dense projection loader + load-time GGUF LoRA adapter merging (`--lora`, `--lora-scale`, `STRATA_LORA`, `STRATA_LORA_SCALE`) across all GGUF quant types (`Q8_0` for 6/8/16-bit base weights, `Q4_0` for 4/5-bit base weights to preserve VRAM headroom).
+  - `engine/src/kernels/cuda/iq_kernels.cu` — RDNA2 Wave32 quantized MoE kernels including native GPU `Q2_K` gate/up (`Fmt<10>`) and `Q3_K` down (`Fmt<11>`) for `QUASAR-QAT Q2_K_XL`.
   - `engine/src/kernels/cuda/qsa_pattn.cu` — Wave32 HIP QSA prompt attention (`STRATA_PATTN_SM60`, default ON on `gfx103x` for 8 Q/KV heads, `int8`/`q4_0` KV).
   - `engine/src/prefill/gemm.cu`, `kernels.cu`, `prefill.cpp` — Batched prompt prefill, FP16-output GEMMs (`bf16_f16_out`/`f16_f16_out`, `STRATA_LM_EXP_H=1`), event cadence (`STRATA_PREFILL_COPY_EVENT_EVERY`), CPU share (`STRATA_PREFILL_CPU_SHARE`), rocBLAS tuning.
   - `engine/src/poly/nemotron_h.{hpp,cpp}`, `engine/src/poly/kernels.cu` — `nemotron_h_moe` adapter (Mamba-2 SSM + 2-matrix `ReLU²` MoE + GQA, Wave32/Wave64 safe).
@@ -20,8 +22,11 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
   - `engine/src/quant/x86/q8k_avx2.inc` — Single-pass dual-max + SIMD-`bsums` `quantize_q8_K_avx2` (bit-exact vs `q8_K_ref`).
   - `engine/src/program/generate.cpp` — CLI, serve loop, small-card prompt path (`--prefill auto`), adaptive overlap (`STRATA_ADAPT_OVERLAP`).
 - `terminal/` — Python server (`serve/server.py`, `serve/models.py`), run configs (`strata-*.json`), packing & tuning tools:
-  - `terminal/tools/iq_pack.py` — Packs dense tensors + tokenizer from GSQ-RCO GGUF shard 1 (`--compat-bf16`).
+  - `terminal/tools/iq_pack.py` — Packs dense tensors + tokenizer from GSQ-RCO / QUASAR-QAT GGUF shard 1 (`--compat-bf16`).
   - `terminal/tools/mtp_rt_gguf.py` — Extracts `blk.40` MTP drafter from shard 1.
+  - `terminal/tools/peft_lora_to_gguf.py` — NumPy-only HuggingFace PEFT safetensors → GGUF v3 LoRA converter for `--lora`.
+  - `tools/mcp/strata_local_mcp.py` — Opt-in local Streamable-HTTP MCP server (`~/workspace` Pi-like tools, Exa web search/fetch, offline Kiwix Wikipedia, Google Cast / YouTube Music, cross-chat memory, document extraction).
+  - `terminal/serve/web/{visuals,frontier}.js` — Offline inline Chart.js / Mermaid / infographic cards, Split Canvas artifacts, PDF upload, personas, voice I/O, syntax highlighting, and cached `/web/vendor/` assets (`max-age=86400`).
   - `terminal/tools/hip/auto_tune_rocblas.py` — Cross-platform auto-tuner for `tune_rocblas` (default + Qwen4 `n_embd=2048` shapes).
   - `terminal/tools/hip/gfx1034-rocblas-*.txt` — Version-pinned `STRATA_ROCBLAS_TUNING_V1` tables.
   - `terminal/tools/vision/` — Standalone CPU/GPU `strata-vision` Qwen vision tower (zero llama.cpp/ggml deps; needs `stb_image.h`).
@@ -61,7 +66,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | Knob | Linux `/dev/kfd` | Windows WDDM | Impact & Reason |
 |---|---|---|---|
 | `--expert-cache auto` | **ON** | **ON** | Lets prefill borrow expert cache slots instead of allocating separate ~292 MiB buffers. |
-| `--kv` | **`int8`** *(128k fits: 1.29 GiB pinned RAM, 693 slots, 42 MiB free)* | `q4_0` | 8-bit KV at 128k matches `q4_0` TG (`22.95` vs `23.05` mixed-20), raises MTP accept (`80.3%` vs `75.3%`), 100% NIAH 4k–32k, 0 faults. |
+| `--kv` | **`k8v4`** *(QUASAR Q2_K_XL)* / **`int8`** *(IQ2_S, 128k fits)* | `q4_0` | `k8v4` on `QUASAR-QAT Q2_K_XL` (128k) gives 8-bit K + 4-bit V with >500 VRAM expert cache slots; `int8` at 128k fits `IQ2_S` (693 slots, 100% NIAH 4k–32k). |
 | `--vram-reserve-mib` | **`128`** (811 slots `q4_0` / 693 slots `int8`, 38–42 MiB free) | **`256`** | Round 3 (`3e2e03b`) removed the Linux HIP `+256 MiB` `late_priced` cliff for explicit reserves; `128` recovers +34 slots safely (0 faults). |
 | `--prefill` / `--prefill-mode` | **`auto` / `auto`** | `512` / `chunked` *(pass explicitly; `auto` is default on HIP)* | Chunk-major `--prefill auto` reaches `247–313 tok/s` (4k) with deduped rocBLAS; `--prefill-mode auto` (default in `v0.9`, zero LM env vars required) enables HIP layer-major borrow at `>=3072` tokens (`304–326` 4k, `344` 8k, `339` 16k). |
 | `--pcie-frac` | **`0.25`** *(was `0.35`)* | auto | Beats `0.35` by +4.2% (mixed-20) to +15.8% (R2_4k) TG on PCIe 3.0 ×4 + i7-4790; avoids PCIe straggler. |
@@ -70,7 +75,8 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | `STRATA_MEGAKERNEL` | **`1`** | **`0`** | +2–4% decode on all 12 CUs (`/dev/kfd`); regresses -4–6% under WDDM. |
 | `STRATA_ADAPT_OVERLAP` | **`1`** | **`0`** | +6% long decode on `/dev/kfd`; refused/faults under Windows HIP WDDM. |
 | `STRATA_PREFILL_COPY_EVENT_EVERY` | **`1`** (default) | `1` | KFD event overhead is negligible; `4/8/16` are flat. |
-| `--spec` | **`2`** | **`2`** | `--spec 1` is CLI-rejected with `--mtp`; `--spec 3/4` regress decode (-3% to -16%) due to wider verify windows routing more unique experts. |
+| `--spec` | **`3`** *(Dec-7 MTP + QUASAR Q2_K_XL)* / **`2`** *(older MTP)* | **`2`** | `--spec 1` is CLI-rejected with `--mtp`; with the built-in Dec-7 MTP drafter on `QUASAR-QAT Q2_K_XL`, `--spec 3` gains `+14%` to `+21%` TG (`38.5 tok/s` greedy, `24–28 tok/s` live, `83–94%` accept). Older MTP drafters peak at `--spec 2`. |
+| `--lora` / `--lora-scale` | **optional** (`STRATA_LORA` / `STRATA_LORA_SCALE`) | optional | Merges any GGUF v3 LoRA (`F16`/`BF16`/`F32`) into GPU-resident `NativeDense` projections at load time (0 runtime overhead; `Q8_0` for 6/8/16-bit, `Q4_0` for 4/5-bit). |
 | `STRATA_ROCBLAS_TUNING` | `terminal/tools/hip` | `terminal\tools\hip` | **Must match exact `rocBLAS` version**, have **zero duplicate keys** (`serve/host_selfcheck.py` now fails loudly at startup on mismatch or duplicate keys; `STRATA_ALLOW_BROKEN_ROCBLAS=1` to bypass), and contain Qwen4 `n_embd=2048` rows (+15.9–19.5% 4k PP). |
 | `STRATA_PATTN_SM60` | **`1`** *(default ON on `gfx103x`)* | **`1`** | Wave32 HIP QSA prompt attention (8 Q/KV heads, `int8`/`q4_0` KV); combined with `STRATA_LM_EXP_H=1` gives **+7.1% 4k Qwen4 prefill** (`356.3 → 381.6 tok/s`, 468/468 bit-exact). |
 | `STRATA_LM_EXP_H` | **`1`** *(default ON on FP16 prompt path)* | **`1`** | Keeps layer-major MoE `GU` and `gr_mix` outputs in FP16 without widening to FP32; halves VRAM traffic on `gfx1034`. |
@@ -96,6 +102,8 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 - **DFlash2 (`--draft dflash2`) vs MTP (`--spec 2`) on 4 GB `gfx1034`:** Measured on `Swift-Qwen4-35B-A3B-IQ2_S` (`RadixArk/Qwen4-35B-A3B-Dflash2` Q4_0): regresses TG by **`-24.5%` to `-60.3%`** (`18.97` at `--spec 4`, `16.27` at `--spec 6`, `9.98` at `--spec 8` vs MTP `--spec 2` **`25.14 tok/s`**) because DFlash2 takes `~525 MiB` VRAM (`-138` expert cache slots: `1,015 → 877`) and wider verify windows increase unique cold experts on Haswell DDR3. Keep MTP `--spec 2` as default.
 - **`STRATA_POLY_CPU_SPIN_US=2000` on Linux Haswell:** Measured flat (`58.2–59.5` vs `58.7 tok/s` at `0`, `3.3 ms/tok` CPU experts) because Linux `futex` wake is already fast. Keep default `0` on Linux (`2500` on Windows).
 - **Haswell Port-5 AVX2 `vpbroadcast`/`vpblendd` & `iq2_xs` table-lookup micro-opts (Round 6, `docs/experiments/gfx1034-round6-2026.md`):** Cut single-core L3-resident Port-5 uops by `-23%` to `-40%` (`iq2_xs` NT=1 `-17.0%`, `iq2_xxs` NT=2 `-8.2%`, `iq3_s` NT=2 `-8.2%`, `117,936/117,936` parity pass), **but netted `-0.35%` E2E (`23.09 → 23.01 tok/s` `mixed-20`, 3× interleaved)** and reverted. Under 4-thread cold-DDR3 streaming (`3 workers + 1 host`, `97.4%` busy, ~8.1 GB/s across ~8.5 GB weights), `vpbroadcast`/`vpblendd` increased L1 fill-buffer pressure and regressed cold-DRAM bandwidth (`iq3_s` NT=1 `10.24 → 6.71 GB/s`, `iq2_xxs` NT=2 `7.13 → 6.51 GB/s`); `STRATA_IQ256_GATHER=1` also regressed Haswell (`-4%` to `-50%`). Keep baseline `iq_avx2.cpp` / `iq_avx2_rows.inl` and `STRATA_IQ_PREFETCH=2048`.
+- **Haswell LFB prefetch-hint (`T0`/`T1`/`NTA`) & `gu_tile` (`1`/`64`) sweep:** Flat `9.2 GB/s` / `119.5–119.9 μs/exp` plateau on i7-4790 DDR3; reverted.
+- **Oversized `15+ GiB` shard-1 quants (e.g. `UD-Q2_K_XL` `15.05 GiB`) on 16 GB RAM + 4 GB VRAM:** Pushes host RAM to `15.5 / 15.9 GiB` and triggers `amdgpu: SVM mapping failed, exceeds resident system memory limit` + GPU command-stream fault (`0x1010`) on 4k prompts. Stay within `<=13.5 GiB` shard-1 (`QUASAR-QAT Q2_K_XL` `13.04 GiB`, `GSQ-RCO-IQ2_S` `12.46 GiB`).
 - **Rounds 7–9 `gfx1034` validation (`docs/experiments/gfx1034-round{7,8,9}-2026.md`):** Re-confirmed `--pcie-frac 0.25` as the sharp concave optimum (`23.55` vs `22.37` at `0.15` and `21.84` at `0.35` `mixed-20` mean TG; `CPU host = 0.858 ms/L`, `GPU-reach wait = 0.713 ms/L`, `48.4%` hit, `24.6 swaps/win`). Audited all `2,534` compiled `gfx1034` HSACO kernels (`0` register spills across `megakernel_gdn`, `native_mmvq`, `qsa_decode_attn`, `qsa_pattn`; `37.4%` of GPU decode window is pure PCIe/CPU idle wait `waitB`/`waitCPU`). Final 7-run `mixed-20` (`--prompt-cache 0`): **`22.95 ± 0.11` tok/s** (`[22.91, 23.16]`), `R0_4k/R1_4k/R2_4k/R1_8k` TG `23.40 / 21.50 / 21.90 / 21.60`, `run_eval.py` PASS (`0` non-finite logits, `100%` 4k–32k NIAH, vision PASS), `0` `dmesg` GPU/KFD/OOM faults.
 
 ---
@@ -114,7 +122,7 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 ## 5. Multi-Model Switching & On-Demand Vision
 
 - **On-demand switching:** Set `"switch_on_request": true` in each `terminal/strata-*.json`. `serve/models.py` auto-discovers all `strata-*.json` files and `Service.switch_model` enforces strictly **one resident model at a time** (~35–39 s swap).
-- **Shared PLE shard:** All Qwen4-35B-A3B GSQ-RCO variants (`qwen4`, `qwen4-swift`, `qwen4-abliterated`) share the 21.76 GB Q8_0 `00002-of-00002.gguf` PLE table via symlink.
+- **Shared PLE shard & LoRA variants:** All Qwen4-35B-A3B variants (`qwen4-swift-quasar` [default], `qwen4-quasar`, `qwen4-pi` via `13.1 MiB` F16 LoRA, and `qwen4-uncensored` via `0.91 MB` F16 LoRA) share the single **`21.76 GB` `Q8_0`** PLE table (`Qwen4-35B-A3B-ngram-Q8_0.gguf`) via symlink, with `qwen4-pi` and `qwen4-uncensored` reusing `qwen4-quasar`'s `13.04 GiB` `QUASAR-QAT Q2_K_XL` GGUF and pack.
 - **On-demand CPU vision:** Add `"--vision"` to `args` and a `"vision"` block with `"gpu": false, "idle_s": 120, "max_tokens": 512`. `strata-vision` spawns lazily on image requests and unloads after idle timeout with **0 MiB VRAM** usage.
 
 ---
