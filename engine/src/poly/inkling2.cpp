@@ -1126,10 +1126,9 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
     if (n >= kStageRows && ink_attend_batch(a, st_)) {
         // a prompt batch on the tensor cores with no score written out: attend_batch()'s path below wrote 1.6e11
         // scores of a 30,954-token read and read them back, 8.9 of its 16.8 s of attention on the RTX 4070 Laptop
-    } else if (n >= kStageRows) {
+    } else if (n >= kStageRows && !kv8_) {
         // a prompt batch: the engine's products on the tensor cores, which round the queries and the softmax's
         // weights to halves; the sink's own term of the softmax has score 0 (zeros_)
-        if (kv8_) throw std::logic_error("Inkling 2: FP8 caches need ink_attend_batch()");
         AttnBias bias;
         bias.r = rr_;
         bias.sink = sink_;

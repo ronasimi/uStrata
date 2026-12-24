@@ -1787,7 +1787,7 @@ bool ink_attend_batch(const InkAttn& a, void* stream) {
 
 bool ink_kv8_ok() {
 #if defined(__HIPCC__)
-    return false;
+    return true;   // HIP uses ink_attend() with FP8 E4M3 KV (ink_score_kernel<true> / ink_value_kernel<true>)
 #else
     static const bool ok = [] {
         const char* v = std::getenv("STRATA_INK_FLASH");
