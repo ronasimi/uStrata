@@ -33,6 +33,7 @@
 #include <vector>
 
 namespace strata {
+class GgufFile;
 struct TensorInfo;
 struct MetaValue;
 }
@@ -143,6 +144,8 @@ struct Options {
     int batch = 0;                ///< sequences beside the first, each with a state and caches of its own (bind(),
                                   ///< step()); 0: one sequence
     bool batch_mtp = false;       ///< step() takes a guess beside each sequence's token (steps_guesses())
+    std::string lora;             ///< optional GGUF v3 LoRA adapter merged into dense GPU weights at load (--lora)
+    float lora_scale = 1.0f;      ///< multiplier on LoRA alpha/rank (--lora-scale)
 };
 
 /// A thing a model's file may call by other names than the engine does: converters differ.
@@ -826,6 +829,14 @@ protected:
 
     Options opt_;
     std::unique_ptr<Shards> gg_;
+    struct LoraPair {
+        const TensorInfo* a = nullptr;
+        const TensorInfo* b = nullptr;
+    };
+    std::unique_ptr<strata::GgufFile> lora_gg_;
+    std::map<std::string, LoraPair> lora_pairs_;
+    float lora_alpha_ = 0.0f;
+    size_t lora_merged_ = 0;
     std::unique_ptr<Shards> dg_;      ///< Options::draft_model, while the draft block is read from it
     const Shards* block_ = nullptr;   ///< the file the draft block is in: gg_ or dg_
     std::shared_ptr<Workers> workers_;   ///< on several cards, one for all of them: they take turns

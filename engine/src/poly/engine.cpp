@@ -2030,6 +2030,57 @@ Dev Engine::upload_as(const TensorInfo* t, const std::string& name, int64_t n_in
             if (p) drop_pages(p, n);
         }
     } drop{dense_ ? (const uint8_t*) home(*t).data(*t) : nullptr, bytes};
+    if (lora_gg_ && (want == kAnyMat || want == kGuessMat) && !fix && n_in % 32 == 0 && type_converts(t->type)) {
+        auto it = lora_pairs_.find(t->name);
+        if (it != lora_pairs_.end() && it->second.a && it->second.b) {
+            const TensorInfo& ta = *it->second.a;
+            const TensorInfo& tb = *it->second.b;
+            if (ta.shape.size() != 2 || tb.shape.size() != 2 ||
+                ta.shape[0] != (uint64_t) n_in || tb.shape[1] != (uint64_t) n_out ||
+                ta.shape[1] != tb.shape[0] || ta.shape[1] == 0) {
+                throw std::runtime_error("--lora: shape mismatch for " + ta.name);
+            }
+            const bool use_q8 = (t->type == 0 || t->type == 1 || t->type == 30 || t->type == 8 || t->type == 14);
+            const uint32_t out_type = use_q8 ? 8u : 2u;
+            const size_t row = strata::quant::row_bytes((int) out_type, n_in), out = row * (size_t) n_out;
+            const Dev d{dense_ ? dense_ + dense_at_ : nullptr, out_type, (int) n_in, (int) n_out};
+            dense_at_ += pad(out) + kTail;
+            if (!dense_) return d;
+            if (dense_at_ > dense_bytes_) throw std::logic_error("the dense arena is too small for " + t->name);
+            const int rank = (int) ta.shape[1];
+            const float scale = opt_.lora_scale * ((lora_alpha_ > 0.f ? lora_alpha_ : (float) rank) / (float) rank);
+            std::vector<float> A((size_t) rank * (size_t) n_in), B((size_t) n_out * (size_t) rank);
+            type_to_floats(ta.type, lora_gg_->tensor_data(ta), A.data(), (int64_t) A.size());
+            type_to_floats(tb.type, lora_gg_->tensor_data(tb), B.data(), (int64_t) B.size());
+            void (*quantize)(const float*, void*, int64_t) = use_q8 ? strata::quant::quantize_q8_0_ref
+                                                                    : strata::quant::quantize_q4_0_ref;
+            const size_t in_row = bytes / (size_t) n_out, rows = 4096;
+            std::vector<uint8_t> q(out);
+            std::vector<float> f(rows * (size_t) n_in);
+            const uint8_t* src = (const uint8_t*) home(*t).data(*t);
+            Workers pool(std::max(1u, std::thread::hardware_concurrency() / 2));
+            for (size_t r0 = 0; r0 < (size_t) n_out; r0 += rows) {
+                const size_t m = std::min(rows, (size_t) n_out - r0);
+                pool.run((int) ((m + 255) / 256), [&](int k) {
+                    const size_t a = (size_t) k * 256, b = std::min(m, a + 256);
+                    type_to_floats(t->type, src + (r0 + a) * in_row, f.data() + a * n_in, (int64_t) ((b - a) * n_in));
+                    for (size_t r = a; r < b; ++r) {
+                        float* dst_row = f.data() + r * (size_t) n_in;
+                        const float* b_row = B.data() + (r0 + r) * (size_t) rank;
+                        for (int rk = 0; rk < rank; ++rk) {
+                            const float bk = b_row[rk] * scale;
+                            const float* ak = A.data() + (size_t) rk * (size_t) n_in;
+                            for (int64_t i = 0; i < n_in; ++i) dst_row[i] += bk * ak[i];
+                        }
+                    }
+                    quantize(f.data() + a * n_in, q.data() + (r0 + a) * row, (int64_t) ((b - a) * n_in));
+                });
+            }
+            h2d(d.p, q.data(), out);
+            ++lora_merged_;
+            return d;
+        }
+    }
     if (want == kGuessMat && !fix && n_in % type_block_values(guess_type_) == 0 && type_converts(t->type)) {
         const size_t row = strata::quant::row_bytes((int) guess_type_, n_in), out = row * (size_t) n_out;
         const Dev d{dense_ ? dense_ + dense_at_ : nullptr, guess_type_, (int) n_in, (int) n_out};
@@ -3081,6 +3132,28 @@ void Engine::load(const Options& o) {
     }
 #endif
     load_geometry();
+    if (opt_.lora.empty()) {
+        if (const char* le = std::getenv("STRATA_LORA"); le && le[0]) opt_.lora = le;
+    }
+    if (opt_.lora_scale == 1.0f) {
+        if (const char* ls = std::getenv("STRATA_LORA_SCALE"); ls && ls[0]) {
+            const float parsed = std::strtof(ls, nullptr);
+            if (std::isfinite(parsed)) opt_.lora_scale = parsed;
+        }
+    }
+    if (!opt_.lora.empty()) {
+        lora_gg_ = std::make_unique<strata::GgufFile>(opt_.lora);
+        if (const MetaValue* a = lora_gg_->get("adapter.lora.alpha"); a && a->is_num())
+            lora_alpha_ = (float) a->num();
+        for (const auto& lt : lora_gg_->tensors()) {
+            if (lt.name.size() > 7 && lt.name.compare(lt.name.size() - 7, 7, ".lora_a") == 0)
+                lora_pairs_[lt.name.substr(0, lt.name.size() - 7)].a = &lt;
+            else if (lt.name.size() > 7 && lt.name.compare(lt.name.size() - 7, 7, ".lora_b") == 0)
+                lora_pairs_[lt.name.substr(0, lt.name.size() - 7)].b = &lt;
+        }
+        if (lora_pairs_.empty())
+            throw std::runtime_error("--lora: no lora_a/lora_b tensors found in " + opt_.lora);
+    }
 #if defined(STRATA_GPU_METAL)
     std::fprintf(stderr, "strata-poly: Metal optimize=%s memory=%s kv=%s\n",
                  opt_.metal_optimize ? "on" : "off", opt_.metal_balanced ? "balanced" : "legacy",
@@ -3197,6 +3270,14 @@ void Engine::load(const Options& o) {
             dense_ = (uint8_t*) dmalloc(dense_bytes_ + 256, "the dense weights");
             zero_vram(dense_, dense_bytes_ + 256);   // between the tensors: kTail
         }
+    }
+    if (lora_gg_) {
+        if (lora_merged_ == 0)
+            throw std::runtime_error("--lora: matched 0 dense tensors in " + opt_.lora);
+        std::fprintf(stderr, "strata-poly: --lora %s: merged %zu/%zu tensors (alpha=%.1f, scale=%.2f)\n",
+                     opt_.lora.c_str(), lora_merged_, lora_pairs_.size(), lora_alpha_, opt_.lora_scale);
+        lora_gg_.reset();
+        lora_pairs_.clear();
     }
 
     // A guess needs the recurrent layers' state as it was before it.  Where that is a copy in VRAM for every
