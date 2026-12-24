@@ -715,6 +715,7 @@ protected:
     // The pinned mirror (build_mirror()): the routed experts the card does not hold, in pinned host memory in a
     // card slot's layout.
     void build_mirror();
+    void pin_mmap();
     const uint8_t* mirror(int il, int e) const {
         return mirror_of_.empty() ? nullptr : mirror_of_[(size_t) il * (size_t) n_expert_ + (size_t) e];
     }
@@ -865,6 +866,12 @@ protected:
     std::vector<std::vector<uint8_t*>> mirror_spare_;   ///< per trade class: free slots
     std::vector<size_t> mirror_stride_;             ///< per trade class: a slot's bytes
     bool mirror_registered_ = false;                ///< the pieces are cudaHostRegister()'s, not cudaMallocHost()'s
+    struct PinnedSpan {
+        void* base = nullptr;
+        size_t bytes = 0;
+    };
+    std::vector<PinnedSpan> pinned_mmap_;           ///< in-place hipHostRegister()'d file-backed mmap spans
+    bool mmap_pinned_ = false;                      ///< routed expert tensors in gg_ are pinned for zero-copy DMA
     // Options::lock_experts: lock_loop()'s thread, the experts asked of it (layer * n_expert + expert) and the copies
     // it has made, with their slots, under lock_m_; lock_done_n_ is lock_done_'s size, for lock_settle() to look at
     // without the lock.  lock_blocks_ are the thread's pinned pieces, freed once it is joined.  lock_idle_: no request

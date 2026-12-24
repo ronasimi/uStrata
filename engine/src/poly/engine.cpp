@@ -822,6 +822,10 @@ Engine::~Engine() {
 #endif
     free_pieces(mirror_blocks_);
     free_pieces(lock_blocks_);
+    for (const PinnedSpan& s : pinned_mmap_)
+        if (s.base) cudaHostUnregister(s.base);
+    pinned_mmap_.clear();
+    mmap_pinned_ = false;
     for (void* e : gather_ev_)
         if (e) cudaEventDestroy((cudaEvent_t) e);
     for (void* p : dev_allocs_) cudaFree(p);
@@ -2812,6 +2816,14 @@ void Engine::follow_loop() {
             err = cudaMemcpyAsync(spare, s->slot, L.slot_bytes, cudaMemcpyDeviceToHost, cs(swap_st_));
         if (err == cudaSuccess && mirrored) {
             err = cudaMemcpyAsync(s->slot, mirrored, gu2 + L.d_bytes, cudaMemcpyHostToDevice, cs(swap_st_));
+        } else if (err == cudaSuccess && mmap_pinned_ && from < 0) {
+            err = cudaMemcpyAsync(s->slot, L.exp_gate + e * L.gu_stride, gu, cudaMemcpyHostToDevice, cs(swap_st_));
+            if (err == cudaSuccess && L.u_bytes)
+                err = cudaMemcpyAsync(s->slot + gu, L.exp_up + e * L.u_stride, L.u_bytes, cudaMemcpyHostToDevice,
+                                      cs(swap_st_));
+            if (err == cudaSuccess)
+                err = cudaMemcpyAsync(s->slot + gu2, L.exp_down + e * L.d_bytes, L.d_bytes, cudaMemcpyHostToDevice,
+                                      cs(swap_st_));
         } else if (err == cudaSuccess && (err = cudaEventSynchronize((cudaEvent_t) swap_pin_ev_[b])) == cudaSuccess) {
             // h's last upload has left it
             const auto get = [&](uint8_t* dst, const uint8_t* src, size_t n) {
@@ -3527,15 +3539,16 @@ void Engine::load(const Options& o) {
     start_swaps();
     reset();
     build_mirror();
+    pin_mmap();
     std::vector<std::pair<int, int>> outside;
-    if (opt_.lock_experts && mirror_of_.empty()) {   // the mirror's pages are pinned already
+    if (opt_.lock_experts && mirror_of_.empty() && !mmap_pinned_) {   // the mirror or pinned mmap is locked already
         locked_.assign(layers_.size() * (size_t) n_expert_, 0);
         for (size_t il = 0; il < layers_.size(); ++il)
             for (int e = 0; layers_[il].moe && e < n_expert_; ++e)
                 if (!layers_[il].slot[(size_t) e]) outside.emplace_back((int) il, e);
     }
-    // nothing is read from the files when every expert is in VRAM, nor through the mapping for the mirror
-    if (!all_cached() && mirror_of_.empty()) {
+    // nothing is read from the files when every expert is in VRAM, nor through the mapping for the mirror/pinned mmap
+    if (!all_cached() && mirror_of_.empty() && !mmap_pinned_) {
 #if defined(STRATA_GPU_METAL)
         if (opt_.metal_balanced) {
             if (metal_warm_bytes_ > 0) {
@@ -4194,7 +4207,9 @@ void Engine::trim() {
     std::partial_sort(held.begin(), held.begin() + (ptrdiff_t) n, held.end(), [](const Held& a, const Held& b) {
         return a.recent != b.recent ? a.recent > b.recent : a.used > b.used;
     });
-    for (size_t i = 0; i < n; ++i) expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);
+    if (!mmap_pinned_)
+        for (size_t i = 0; i < n; ++i)
+            expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);
     if (pool_)   // and the CPU's outside kept_, which come from pool_; kept_'s stay for the next answer
         for (size_t il = 0; il < layers_.size(); ++il) {
             const Layer& L = layers_[il];
@@ -5562,6 +5577,29 @@ void Engine::stage(const Layer& L, const int32_t* experts, int m, void* stream, 
         ck(cudaMemsetAsync(stage_ + down_at + (size_t) m * L.d_bytes, 0, kTail, cs(stream)), "expert staging");
         return;
     }
+    if (mmap_pinned_ && !pool_) {
+        const bool dma = stream == up_;
+        GatherPiece* q = dma ? nullptr : gather_slot();
+        int k = 0;
+        const auto piece = [&](const void* src, void* dst, size_t n) {
+            if (!dma && (((uintptr_t) src | (uintptr_t) dst) % 16) == 0 && n % 16 == 0) q[k++] = {src, dst, n, 0};
+            else ck(cudaMemcpyAsync(dst, src, n, cudaMemcpyHostToDevice, cs(stream)), "expert staging");
+        };
+        for (int j = 0; j < m; ++j) {
+            const size_t e = (size_t) experts[j];
+            piece(L.exp_gate + e * L.gu_stride, stage_ + (size_t) j * step, L.gu_bytes);
+            if (L.u_bytes)
+                piece(L.exp_up + e * L.u_stride, stage_ + (size_t) j * step + L.gu_bytes, L.u_bytes);
+            piece(L.exp_down + e * L.d_bytes, stage_ + down_at + (size_t) j * L.d_bytes, L.d_bytes);
+        }
+        if (!dma && k > 0) {
+            gather_pieces(q, k, stream);
+            ck(cudaGetLastError(), "expert staging");
+            ck(cudaEventRecord((cudaEvent_t) gather_ev_[gather_at_], cs(stream)), "expert staging");
+        }
+        ck(cudaMemsetAsync(stage_ + down_at + (size_t) m * L.d_bytes, 0, kTail, cs(stream)), "expert staging");
+        return;
+    }
 #endif
     stage_pins();
     const int per = (int) (chunk_bytes_ / (step + L.d_bytes));
@@ -5634,7 +5672,7 @@ void Engine::stage_rest(const Layer& L, const int32_t* experts, const std::vecto
 // The next of the gathers' piece lists, once the card has read it for the gather before (they take turns).
 GatherPiece* Engine::gather_slot() {
     constexpr int kRing = (int) (sizeof(gather_ev_) / sizeof(gather_ev_[0]));
-    const size_t per = 2 * (size_t) n_expert_;
+    const size_t per = 3 * (size_t) n_expert_;
     if (!gather_ring_) {
         gather_ring_ = (GatherPiece*) hmalloc(kRing * per * sizeof(GatherPiece), "pinned memory");
         for (void*& e : gather_ev_) {
@@ -5975,6 +6013,128 @@ void Engine::build_mirror() {
         }
     }
     prefetch_k_ = kAheadGuesses;   // moe_router() scores the next layer's router
+#endif
+}
+
+// In-place pinned mmap for HIP: register the file-backed MAP_SHARED routed expert tensor spans directly with
+// cudaHostRegister(Portable | Mapped | ReadOnly) so follow_loop() swaps and stage() prompt transfers use zero-copy
+// SDMA / GPU gather straight from the GGUF mapping with zero extra RAM duplication and zero CPU memcpy contention.
+void Engine::pin_mmap() {
+#if !(defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) || defined(STRATA_GPU_METAL)
+    return;
+#else
+    const char* asked = std::getenv("STRATA_POLY_PIN_MMAP");
+    const bool forced = asked && asked[0] == '1';
+    if ((asked && asked[0] == '0') || !mirror_of_.empty() || opt_.ram_experts_mib != -1 || pool_ || all_cached() ||
+        split_ || !gg_) {
+        return;
+    }
+    const auto views = gg_->views();
+    if (views.empty()) return;
+
+    constexpr uintptr_t kPage = 4096;
+    constexpr uintptr_t kMergeGap = 64 * 1024;   // merge nearby expert tensors within a file view into fewer KFD VMAs
+    struct Span {
+        size_t view_idx;
+        uintptr_t lo, hi;
+    };
+    std::vector<Span> raw;
+    bool all_in_views = true;
+    auto add_tensor = [&](const uint8_t* ptr, size_t bytes) {
+        if (!ptr || !bytes) return;
+        const uintptr_t p = (uintptr_t) ptr;
+        const uintptr_t end = p + bytes;
+        for (size_t vi = 0; vi < views.size(); ++vi) {
+            if (!views[vi].first || !views[vi].second) continue;
+            const uintptr_t vlo = (uintptr_t) views[vi].first;
+            const uintptr_t vhi = vlo + views[vi].second;
+            if (p >= vlo && end <= vhi) {
+                const uintptr_t vhi_pg = (vhi + kPage - 1) & ~(kPage - 1);
+                const uintptr_t lo = p & ~(kPage - 1);
+                const uintptr_t hi = std::min((end + kPage - 1) & ~(kPage - 1), vhi_pg);
+                raw.push_back({vi, lo, hi});
+                return;
+            }
+        }
+        all_in_views = false;
+    };
+    for (const Layer& L : layers_) {
+        if (!L.moe) continue;
+        add_tensor(L.exp_gate, (size_t) n_expert_ * L.gu_stride);
+        if (L.u_bytes && L.gu_stride == L.gu_bytes) add_tensor(L.exp_up, (size_t) n_expert_ * L.u_stride);
+        add_tensor(L.exp_down, (size_t) n_expert_ * L.d_bytes);
+    }
+    if (raw.empty() || !all_in_views) return;
+
+    std::sort(raw.begin(), raw.end(), [](const Span& a, const Span& b) {
+        return a.view_idx != b.view_idx ? a.view_idx < b.view_idx : a.lo < b.lo;
+    });
+    std::vector<Span> merged;
+    merged.reserve(raw.size());
+    for (const Span& s : raw) {
+        if (!merged.empty() && merged.back().view_idx == s.view_idx && s.lo <= merged.back().hi + kMergeGap) {
+            merged.back().hi = std::max(merged.back().hi, s.hi);
+        } else {
+            merged.push_back(s);
+        }
+    }
+
+    size_t total = 0;
+    for (const Span& s : merged) total += (size_t) (s.hi - s.lo);
+    constexpr size_t kRamHeadroom = size_t(2) << 30;
+    const size_t avail = ram_available();
+    if (!forced && (!avail || total + kRamHeadroom > avail)) {
+        std::fprintf(stderr,
+                     "strata-poly: %.1f GiB RAM available for %.2f GiB pinned mmap: keeping unpinned mmap "
+                     "(STRATA_POLY_PIN_MMAP=1 forces)\n",
+                     (double) avail / (1 << 30), (double) total / (1 << 30));
+        return;
+    }
+#ifdef __linux__
+    if (!forced) {
+        if (std::FILE* f = std::fopen("/sys/module/ttm/parameters/pages_limit", "r")) {
+            unsigned long long pages = 0;
+            if (std::fscanf(f, "%llu", &pages) == 1 && pages > 0) {
+                const size_t ttm_bytes = (size_t) pages * 4096u;
+                constexpr size_t kTtmHeadroom = size_t(1) << 30;
+                if (total + kTtmHeadroom > ttm_bytes) {
+                    std::fclose(f);
+                    std::fprintf(stderr,
+                                 "strata-poly: TTM limit %.1f GiB too tight for %.2f GiB pinned mmap: keeping unpinned "
+                                 "mmap (STRATA_POLY_PIN_MMAP=1 forces)\n",
+                                 (double) ttm_bytes / (1 << 30), (double) total / (1 << 30));
+                    return;
+                }
+            }
+            std::fclose(f);
+        }
+    }
+#endif
+
+    const Clock::time_point t0 = Clock::now();
+    std::vector<PinnedSpan> reg;
+    reg.reserve(merged.size());
+    constexpr unsigned kFlags = cudaHostRegisterPortable | cudaHostRegisterMapped | cudaHostRegisterReadOnly;
+    for (const Span& s : merged) {
+        void* base = (void*) s.lo;
+        const size_t bytes = (size_t) (s.hi - s.lo);
+        const cudaError_t err = cudaHostRegister(base, bytes, kFlags);
+        if (err != cudaSuccess) {
+            cudaGetLastError();
+            for (const PinnedSpan& prev : reg) cudaHostUnregister(prev.base);
+            std::fprintf(stderr,
+                         "strata-poly: pinned mmap unavailable (%s); falling back to unpinned mmap\n",
+                         cudaGetErrorString(err));
+            return;
+        }
+        reg.push_back({base, bytes});
+    }
+    pinned_mmap_ = std::move(reg);
+    mmap_pinned_ = true;
+    std::fprintf(stderr,
+                 "strata-poly: pinned %.2f GiB of mmap'd experts in %zu span%s in %.0f ms (zero-copy DMA)%s\n",
+                 (double) total / (1 << 30), pinned_mmap_.size(), pinned_mmap_.size() == 1 ? "" : "s", ms_since(t0),
+                 opt_.lock_experts ? " [--lock-experts satisfied]" : "");
 #endif
 }
 
