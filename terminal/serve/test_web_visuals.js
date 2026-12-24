@@ -12,6 +12,10 @@ assert.equal(V.kindOf("chart"), "chart");
 assert.equal(V.kindOf("chartjs"), "chart");
 assert.equal(V.kindOf("mermaid"), "mermaid");
 assert.equal(V.kindOf("infographic"), "infographic");
+assert.equal(V.kindOf("genui"), "genui");
+assert.equal(V.kindOf("widget"), "genui");
+assert.ok(V.canRender("genui", "<button data-genui-send='hi'>Go</button>"));
+assert.ok(V.buildGenUiDoc("<div>ok</div>", { dark: true }, "w1").includes("strata-genui-send"));
 assert.equal(V.kindOf("python"), null);
 
 assert.ok(V.canRender("chart", '{"type":"bar","labels":["A"],"values":[1]}'));

@@ -983,7 +983,7 @@ function codeBlock(lang, code, complete) {
   const vis = complete && window.StrataVisuals && StrataVisuals.canRender(lang || "", code);
   if (vis) {
     const vkind = StrataVisuals.kindOf(lang);
-    const vlabel = vkind === "chart" ? "Chart" : vkind === "mermaid" ? "Diagram" : "Infographic";
+    const vlabel = vkind === "chart" ? "Chart" : vkind === "mermaid" ? "Diagram" : vkind === "genui" ? "Interactive UI" : "Infographic";
     const head = `<div class="st-code__head"><span>${esc(lang)} · ${vlabel}</span><span class="st-code__btns">` +
       `<button class="st-btn st-btn--icon" data-code-canvas aria-label="Expand in Canvas" title="Expand in Canvas">⤢</button>` +
       `<button class="st-btn st-btn--icon" data-visual-toggle aria-label="Show code" title="Toggle visual / code" aria-pressed="true">${icon("image")}</button>` +
@@ -1288,28 +1288,43 @@ function toolHtml(t, k) {
 }
 // Raster tool results are same-origin cached files; credentials stay in request headers.
 const mediaBlobs = new Map();
+const mediaBlobUrls = new Map();
 let mediaEpoch = 0;
 function clearToolMedia() {
   mediaEpoch++;
   for (const pending of mediaBlobs.values()) pending.then((url) => URL.revokeObjectURL(url), () => {});
   mediaBlobs.clear();
+  mediaBlobUrls.clear();
 }
 window.addEventListener("pagehide", clearToolMedia);
 window.addEventListener("pageshow", (event) => { if (event.persisted) hydrateToolImages(document); });
 function safeToolMedia(url) { return typeof url === "string" && /^tool-media\/[0-9a-f]{64}\.(png|jpg|webp)$/.test(url); }
 function toolImages(t) {
-  return (t.images || []).filter((im) => safeToolMedia(im.url)).map((im) =>
-    `<figure class="tool-image"><img data-tool-image="${esc(im.url)}" alt="Tool image" loading="lazy">` +
-    `<figcaption><a class="st-btn" data-tool-download="${esc(im.url)}" download="${esc(im.name || "generated-image.png")}">Download image</a></figcaption></figure>`).join("");
+  return (t.images || []).filter((im) => safeToolMedia(im.url)).map((im) => {
+    const ready = mediaBlobUrls.get(im.url);
+    return `<figure class="tool-image"><img data-tool-image="${esc(im.url)}"${ready ? ` src="${esc(ready)}"` : ""} alt="Tool image" loading="lazy">` +
+      `<figcaption><a class="st-btn" data-tool-download="${esc(im.url)}"${ready ? ` href="${esc(ready)}"` : ""} download="${esc(im.name || "generated-image.png")}">Download image</a></figcaption></figure>`;
+  }).join("");
 }
 function hydrateToolImages(root) {
   root.querySelectorAll("[data-tool-image]").forEach((img) => {
     const url = img.dataset.toolImage, epoch = mediaEpoch;
     if (!safeToolMedia(url)) return;
+    if (mediaBlobUrls.has(url)) {
+      const blob = mediaBlobUrls.get(url);
+      if (img.getAttribute("src") !== blob) img.src = blob;
+      const a = img.closest("figure").querySelector("[data-tool-download]");
+      if (a && a.getAttribute("href") !== blob) a.href = blob;
+      return;
+    }
     if (!mediaBlobs.has(url)) mediaBlobs.set(url, fetch(url, {headers: headers()}).then((r) => {
       if (!r.ok) throw new Error("Image unavailable");
       return r.blob();
-    }).then((b) => URL.createObjectURL(b)).catch((e) => {if (epoch === mediaEpoch) mediaBlobs.delete(url); throw e;}));
+    }).then((b) => {
+      const u = URL.createObjectURL(b);
+      if (epoch === mediaEpoch) mediaBlobUrls.set(url, u);
+      return u;
+    }).catch((e) => {if (epoch === mediaEpoch) mediaBlobs.delete(url); throw e;}));
     mediaBlobs.get(url).then((blob) => {
       if (epoch !== mediaEpoch || !img.isConnected) return;
       img.src = blob;
@@ -1368,10 +1383,11 @@ function updateAssistant(el, m, streaming) {
   } else if (!m.text && streaming && !(m.tools && m.tools.length)) {
     bubble.innerHTML = m.reasoning ? `<span class="muted cursor">Writing</span>` : `<span class="cursor"></span>`;
   } else {
+    const snap = window.StrataVisuals ? StrataVisuals.snapshot(bubble) : null;
     bubble.innerHTML = answerHtml(m);
     hydrateToolImages(bubble);
     if (settings.math) StrataMath.hydrate(bubble);
-    if (window.StrataVisuals) StrataVisuals.hydrate(bubble, pageTheme());
+    if (window.StrataVisuals) StrataVisuals.hydrate(bubble, pageTheme(), snap);
     if (window.StrataFrontier && !streaming) StrataFrontier.highlightCode(bubble);
     if (streaming) bubble.classList.add("cursor"); else bubble.classList.remove("cursor");
   }
@@ -1387,6 +1403,17 @@ function updateAssistant(el, m, streaming) {
   const count = el.querySelector("[data-swipe-count]");
   count.hidden = one;
   count.textContent = one ? "" : `${(m.swipeIndex || 0) + 1}/${n}`;
+}
+function appendMessageEl(m, idx) {
+  $("chat-empty").hidden = true;
+  const el = msgEl(m, idx);
+  $("chat").appendChild(el);
+  syncVariantButtons();
+  renderSidebar();
+  renderParent();
+  renderUndoBar();
+  scrollDown(true);
+  return el;
 }
 function renderChat() {
   const chat = $("chat");
@@ -1519,6 +1546,11 @@ function apiMessages() {
 }
 // An answer that used MCP tools goes back as the model wrote it: per round the text before the calls, the calls and
 // their results (as the model read them), then the rest - so the next question can build on what the tools found.
+function stableJson(v) {
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return "[" + v.map(stableJson).join(",") + "]";
+  return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stableJson(v[k])).join(",") + "}";
+}
 function assistantMessages(m) {
   const ran = (m.tools || []).filter((t) => t.round != null && t.result != null && t.state !== "skipped");
   // #1392: a turn with no answer text (only reasoning, a stop before the first content token, or an error) still goes
@@ -1535,7 +1567,7 @@ function assistantMessages(m) {
     const calls = ran.filter((t) => t.round === r);
     const at = Math.min(Math.max(pos, calls[0].at || 0), m.text.length);
     out.push({role: "assistant", content: m.text.slice(pos, at).trim(),
-              tool_calls: calls.map((t) => ({id: t.id, type: "function", function: {name: t.name, arguments: JSON.stringify(t.arguments || {})}}))});
+              tool_calls: calls.map((t) => ({id: t.id, type: "function", function: {name: t.name, arguments: stableJson(t.arguments || {})}}))});
     for (const t of calls) {
       const pictures = t.vision ? (t.images || []).filter((im) => safeToolMedia(im.url)) : [];
       const content = pictures.length ? [{type: "text", text: t.result}, ...pictures.map((im) =>
@@ -1649,14 +1681,16 @@ async function send(payload) {
   if (panel) return;                                  // something is open above (an edit): finish it first
   if (busy) { park(p, own); return; }
   clearUndo();
-  messages.push({role: "user", text: p.text, images: p.images, files: p.files, time: Date.now()});
+  const userMsg = {role: "user", text: p.text, images: p.images, files: p.files, time: Date.now()};
+  messages.push(userMsg);
+  appendMessageEl(userMsg, messages.length - 1);
   if (own) {
     attachments = [];
     renderAttachments();
     $("input").value = "";
     autosize();
   }
-  return generateReply();
+  return generateReply({appendedUser: true});
 }
 // #5508: Stop stays a plain stop. When it left thinking but no answer, the reply offers "Answer from this thinking": one new request,
 // with thinking off, that hands the model what it worked out and asks for the answer only (history.js finishTurn).
@@ -1679,6 +1713,11 @@ async function generateReply(opts = {}) {
   if (variant) {                                       // drawn anew where it is: the view stays on an earlier answer
     el = msgEl(m, messages.indexOf(m));
     $("chat").querySelector(`.st-msg[data-i="${messages.indexOf(m)}"]`).replaceWith(el);
+  } else if (finishing) {
+    el = $("chat").querySelector(`.st-msg[data-i="${messages.indexOf(m)}"]`) || appendMessageEl(m, messages.indexOf(m));
+    updateAssistant(el, m, true);
+  } else if (opts.appendedUser) {
+    el = appendMessageEl(m, messages.length - 1);
   } else {
     renderChat();
     el = $("chat").lastElementChild;
@@ -1710,8 +1749,19 @@ async function generateReply(opts = {}) {
   if (projectionLoaded()) body.experimental_speed_projection = !!settings.esp;
   if (settings.mcp !== false && mcpInfo.tools > 0) body.strata_mcp = true;   // this server may run MCP tools for it
 
-  let firstAt = null, thinkStart = null, usage = null, frame = 0;
-  const paint = () => { frame = 0; updateAssistant(el, m, true); scrollDown(); };
+  let firstAt = null, thinkStart = null, usage = null, frame = 0, paintTimer = 0, lastPaint = 0;
+  const paint = () => {
+    frame = 0;
+    lastPaint = performance.now();
+    updateAssistant(el, m, true);
+    scrollDown();
+  };
+  const schedulePaint = () => {
+    if (frame || paintTimer) return;
+    const wait = 45 - (performance.now() - lastPaint);
+    if (wait <= 0) frame = requestAnimationFrame(paint);
+    else paintTimer = setTimeout(() => { paintTimer = 0; frame = requestAnimationFrame(paint); }, wait);
+  };
   try {
     const r = await fetch("v1/chat/completions", {method: "POST", headers: headers(true), body: JSON.stringify(body),
                                                    signal: controller.signal});
@@ -1757,7 +1807,7 @@ async function generateReply(opts = {}) {
           if (lastTool && m.text && lastTool.at === m.text.length) m.text += "\n\n";
           m.text += d.content;
         }
-        if (!frame) frame = requestAnimationFrame(paint);
+        schedulePaint();
       }
     }
   } catch (e) {
@@ -1786,6 +1836,7 @@ async function generateReply(opts = {}) {
   busy = null;
   setBusy(false);
   paintLive();
+  if (paintTimer) clearTimeout(paintTimer);
   if (frame) cancelAnimationFrame(frame);
   if (variant) {                                             // the old answer may be back, with or without its thinking
     const again = msgEl(m, messages.indexOf(m));
@@ -1798,6 +1849,17 @@ async function generateReply(opts = {}) {
 }
 
 $("composer").onsubmit = (e) => { e.preventDefault(); send(); };
+// Interactive GenUI iframe bridge (auto-height + send prompt back to chat)
+window.addEventListener("message", (e) => {
+  const d = e && e.data;
+  if (!d || typeof d !== "object") return;
+  if (d.type === "strata-genui-height" && d.id && Number.isFinite(d.height)) {
+    const fr = document.querySelector(`iframe.st-genui-frame[data-genui-id="${CSS.escape(String(d.id))}"]`);
+    if (fr) fr.style.height = Math.max(120, Math.min(720, Math.ceil(d.height) + 4)) + "px";
+  } else if (d.type === "strata-genui-send" && typeof d.text === "string" && d.text.trim()) {
+    send({text: d.text.trim(), images: [], files: []});
+  }
+});
 $("stop-btn").onclick = () => { if (busy) busy.controller.abort(); };
 const composerIme = StrataIme.watch($("input"));    // the Enter that commits an IME conversion does not send (#5071; Safari)
 $("input").addEventListener("keydown", (e) => {

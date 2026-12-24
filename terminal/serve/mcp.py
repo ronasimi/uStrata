@@ -634,7 +634,7 @@ class McpHub:
         """The tools in the chat template's form ({name, description, parameters}); `exclude`: names the request
         brought itself (those win)."""
         out = []
-        for name, (s, tool) in self.routes().items():
+        for name, (s, tool) in sorted(self.routes().items(), key=lambda kv: kv[0]):
             if name in exclude:
                 continue
             t = next(x for x in s.tools if x["name"] == tool)

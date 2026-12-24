@@ -20,6 +20,7 @@
     chart: /^(?:chart|chartjs)$/i,
     mermaid: /^mermaid$/i,
     infographic: /^infographic$/i,
+    genui: /^(?:genui|ui|app|widget|html-app)$/i,
   };
 
   function kindOf(lang) {
@@ -27,6 +28,7 @@
     if (KIND_RE.chart.test(l)) return "chart";
     if (KIND_RE.mermaid.test(l)) return "mermaid";
     if (KIND_RE.infographic.test(l)) return "infographic";
+    if (KIND_RE.genui.test(l)) return "genui";
     return null;
   }
 
@@ -92,7 +94,7 @@
     plugins.legend = Object.assign({ labels: {} }, plugins.legend);
     plugins.legend.labels = Object.assign({ color: ink }, plugins.legend.labels);
 
-    const options = Object.assign({ responsive: true, maintainAspectRatio: false }, userOpts, { plugins });
+    const options = Object.assign({ responsive: true, maintainAspectRatio: false, animation: false }, userOpts, { plugins });
     if (!isPie && type !== "radar") {
       const scales = options.scales || {};
       for (const axis of ["x", "y"]) {
@@ -172,7 +174,37 @@
   }
 
   let _mermaidSeq = 0;
+  let _genuiSeq = 0;
   const _charts = new WeakMap();
+
+  function buildGenUiDoc(raw, theme, widgetId) {
+    const dark = !!(theme && theme.dark);
+    const vars = dark
+      ? "--bg:#111317;--surface:#191d24;--surface2:#222834;--ink:#e8eaed;--muted:#9aa3b2;--accent:#60a5fa;--border:rgba(255,255,255,0.12);"
+      : "--bg:#ffffff;--surface:#f7f8fa;--surface2:#eef1f6;--ink:#1b1f24;--muted:#5b6472;--accent:#2563eb;--border:rgba(15,23,42,0.12);";
+    const shellCss =
+      `<style data-strata-genui>:root{${vars}color-scheme:${dark ? "dark" : "light"}}` +
+      `*{box-sizing:border-box}html,body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}` +
+      `button,input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px}` +
+      `button{cursor:pointer;background:var(--surface2);font-weight:500}button:hover{border-color:var(--accent)}` +
+      `button.primary{background:var(--accent);color:#fff;border-color:transparent}` +
+      `table{border-collapse:collapse;width:100%}th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}` +
+      `.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px}` +
+      `</style>`;
+    const bridgeJs =
+      `<script>(function(){const ID=${JSON.stringify(widgetId)};` +
+      `function send(t){if(t==null)return;const s=String(t).trim();if(s)window.parent.postMessage({type:"strata-genui-send",id:ID,text:s},"*");}` +
+      `window.genui={send:send,id:ID,dark:${dark ? "true" : "false"}};` +
+      `document.addEventListener("click",function(e){const el=e.target&&e.target.closest&&e.target.closest("[data-genui-send]");if(el){e.preventDefault();send(el.getAttribute("data-genui-send"));}});` +
+      `let lastH=0;function postH(){const h=Math.ceil(Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0));if(h>0&&Math.abs(h-lastH)>2){lastH=h;window.parent.postMessage({type:"strata-genui-height",id:ID,height:h},"*");}}` +
+      `window.addEventListener("load",postH);if(window.ResizeObserver){new ResizeObserver(postH).observe(document.documentElement);}setTimeout(postH,60);setTimeout(postH,250);` +
+      `})();<\/script>`;
+    const trimmed = String(raw || "").trim();
+    if (/<!doctype|<html[\s>]/i.test(trimmed)) {
+      return trimmed.replace(/<\/head>/i, shellCss + bridgeJs + "</head>");
+    }
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${shellCss}${bridgeJs}</head><body>${trimmed}</body></html>`;
+  }
 
   function destroyChart(el) {
     const prev = _charts.get(el);
@@ -204,9 +236,36 @@
     destroyChart(host);
     host.innerHTML = "";
 
+    if (kind === "genui") {
+      const wid = "st-genui-" + (++_genuiSeq);
+      const wrap = document.createElement("div");
+      wrap.className = "st-genui-wrap";
+      const iframe = document.createElement("iframe");
+      iframe.className = "st-genui-frame";
+      iframe.dataset.genuiId = wid;
+      iframe.setAttribute("sandbox", "allow-scripts allow-forms");
+      iframe.setAttribute("referrerpolicy", "no-referrer");
+      iframe.setAttribute("title", "Interactive GenUI widget");
+      iframe.srcdoc = buildGenUiDoc(raw, theme, wid);
+      const reload = document.createElement("button");
+      reload.type = "button";
+      reload.className = "st-btn st-btn--secondary st-visual-dl";
+      reload.textContent = "↻";
+      reload.title = "Reload widget";
+      reload.addEventListener("click", () => {
+        iframe.srcdoc = buildGenUiDoc(raw, theme, wid);
+      });
+      wrap.appendChild(iframe);
+      wrap.appendChild(reload);
+      host.appendChild(wrap);
+      host.dataset.mountedKey = lang + "\0" + raw;
+      return;
+    }
+
     if (kind === "infographic") {
       try {
         host.innerHTML = renderInfographicHtml(raw);
+        host.dataset.mountedKey = lang + "\0" + raw;
       } catch (e) {
         host.innerHTML = `<div class="st-visual-err">Infographic JSON error: ${esc(e.message)}</div>`;
       }
@@ -237,6 +296,7 @@
         host.appendChild(wrap);
         const inst = new root.Chart(canvas.getContext("2d"), cfg);
         _charts.set(host, inst);
+        host.dataset.mountedKey = lang + "\0" + raw;
       } catch (e) {
         host.innerHTML = `<div class="st-visual-err">Chart error: ${esc(e.message)}</div>`;
       }
@@ -273,6 +333,7 @@
           wrap.appendChild(dl);
           host.innerHTML = "";
           host.appendChild(wrap);
+          host.dataset.mountedKey = lang + "\0" + raw;
         }).catch((e) => {
           host.innerHTML = `<div class="st-visual-err">Mermaid syntax error: ${esc(e && e.message ? e.message : e)}</div>`;
         });
@@ -282,9 +343,32 @@
     }
   }
 
-  function hydrate(container, theme) {
+  function snapshot(container) {
+    const map = new Map();
+    if (!container) return map;
+    for (const host of container.querySelectorAll(".st-code[data-visual='true'] > .st-code__visual")) {
+      const k = host.dataset.mountedKey;
+      if (!k) continue;
+      let list = map.get(k);
+      if (!list) { list = []; map.set(k, list); }
+      list.push(host);
+    }
+    return map;
+  }
+
+  function hydrate(container, theme, snap) {
     if (!container) return;
     for (const box of container.querySelectorAll(".st-code[data-visual='true']")) {
+      const host = box.querySelector(".st-code__visual");
+      const raw = (box.querySelector("pre") || {}).textContent || "";
+      const key = (host ? host.dataset.vlang || "" : "") + "\0" + raw;
+      if (snap && snap.has(key)) {
+        const list = snap.get(key);
+        if (list && list.length) {
+          const prev = list.shift();
+          if (host && prev) { host.replaceWith(prev); continue; }
+        }
+      }
       mountBox(box, theme);
     }
   }
@@ -296,7 +380,7 @@
     }
   }
 
-  const api = { kindOf, canRender, normalizeChartConfig, renderInfographicHtml, hydrate, refreshAll, mountBox };
+  const api = { kindOf, canRender, normalizeChartConfig, renderInfographicHtml, buildGenUiDoc, snapshot, hydrate, refreshAll, mountBox };
   root.StrataVisuals = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -32,7 +32,16 @@
       label: "Visual Analyst",
       prompt:
         "Explain concepts visually whenever helpful. Use fenced ```chart (Chart.js JSON), ```mermaid (diagrams), " +
-        "```infographic (JSON KPI/bar/section cards), ```svg, or the make_chart MCP tool for data plots.",
+        "```infographic (JSON KPI/bar/section cards), ```genui (self-contained interactive HTML/CSS/JS widgets), ```svg, or the make_chart MCP tool for data plots.",
+    },
+    {
+      id: "genui",
+      label: "Interactive GenUI",
+      prompt:
+        "Whenever an interactive tool, calculator, dashboard, simulator, comparison table, quiz, or form would help the user, " +
+        "render it inline using a fenced ```genui block containing clean, self-contained HTML/CSS/JS (no external CDN links). " +
+        "Use CSS variables (--bg, --surface, --surface2, --ink, --muted, --accent, --border) for automatic dark/light theming, " +
+        "and call window.genui.send('...') or add data-genui-send='...' on buttons when an interaction should send a follow-up prompt to chat.",
     },
     {
       id: "memory",
