@@ -1783,7 +1783,8 @@ void on_terminate() {
     std::abort();
 }
 
-int main(int argc, char** argv) {
+namespace strata::poly {
+int poly_main(int argc, char** argv) {
     std::set_terminate(on_terminate);
     no_power_throttling();
 #if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
@@ -2084,3 +2085,4 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+}  // namespace strata::poly

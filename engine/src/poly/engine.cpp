@@ -2179,8 +2179,8 @@ void Engine::fill_expert_cache() {
     ck(cudaMemGetInfo(&free_b, &total_b), "cudaMemGetInfo");
     const size_t ram = ram_available(), files = gg_->bytes() + (dg_ ? dg_->bytes() : 0);
     ram_tight_ = ram > 0 && files + (5ULL << 30) > ram;
-    // 256 MiB at least, whatever was asked: the launches recorded later take theirs out of the reserve (mind_vram())
-    reserve_mib_ = opt_.vram_reserve_mib >= 0 ? std::max(opt_.vram_reserve_mib, 256) :
+    // 128 MiB floor when explicitly requested (e.g. headless Linux cards); default_reserve_mib() stays conservative.
+    reserve_mib_ = opt_.vram_reserve_mib >= 0 ? std::max(opt_.vram_reserve_mib, 128) :
 #if defined(STRATA_GPU_METAL)
                    opt_.metal_balanced ? 256 :
 #endif

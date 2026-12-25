@@ -1,5 +1,5 @@
 {
- "exe": "/home/ron/repos/ministrata1034/terminal/build-tune/strata-poly",
+ "exe": "/home/ron/repos/ministrata1034/terminal/build-q4lite/strata",
  "args": [
   "--model",
   "/home/ron/.models/inkling2/Inkling-2-Mini-UD-Q2_K_XL.gguf",
@@ -12,7 +12,7 @@
   "--loop-bf16",
   "--vram-pool",
   "--vram-reserve-mib",
-  "256",
+  "128",
   "--expert-swaps",
   "0",
   "--threads",

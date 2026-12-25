@@ -1,5 +1,5 @@
 {
- "exe": "/home/ron/repos/ministrata1034/terminal/build-tune/strata-poly",
+ "exe": "/home/ron/repos/ministrata1034/terminal/build-q4lite/strata",
  "args": [
   "--model",
   "/home/ron/.models/MiniCPM5-15B-A2.5B-IQ3_M-imat.gguf",
@@ -13,13 +13,15 @@
   "--prompt-batch",
   "2048",
   "--vram-reserve-mib",
-  "256",
+  "128",
   "--stage-mib",
   "128",
   "--stage-read-mib",
   "512",
   "--threads",
-  "4"
+  "4",
+  "--expert-profile",
+  "/home/ron/.models/packs/minicpm5/expert-profile.txt"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/minicpm5/tokenizer",

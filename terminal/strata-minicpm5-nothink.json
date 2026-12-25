@@ -1,8 +1,8 @@
 {
- "exe": "/home/jerr/mellum1034/terminal/build-tune/strata-poly",
+ "exe": "/home/ron/repos/ministrata1034/terminal/build-q4lite/strata",
  "args": [
   "--model",
-  "/home/jerr/mellum1034/models/MiniCPM5-15B-A2.5B-IQ3_M-imat.gguf",
+  "/home/ron/.models/MiniCPM5-15B-A2.5B-IQ3_M-imat.gguf",
   "--max-context",
   "65536",
   "--kv",
@@ -13,13 +13,21 @@
   "--prompt-batch",
   "2048",
   "--vram-reserve-mib",
-  "512"
+  "128",
+  "--stage-mib",
+  "128",
+  "--stage-read-mib",
+  "512",
+  "--threads",
+  "4",
+  "--expert-profile",
+  "/home/ron/.models/packs/minicpm5/expert-profile.txt"
  ],
- "cwd": "/home/jerr/mellum1034/terminal",
- "tokenizer": "/home/jerr/mellum1034/models/packs/minicpm5/tokenizer",
+ "cwd": "/home/ron/repos/ministrata1034/terminal",
+ "tokenizer": "/home/ron/.models/packs/minicpm5/tokenizer",
  "model_name": "minicpm5-nothink",
- "display_name": "MiniCPM5 15B-A2.5B IQ3_M imatrix (no thinking, 64k)",
- "log": "/home/jerr/mellum1034/terminal/strata-minicpm5-nothink.log",
+ "display_name": "MiniCPM5 15B-A2.5B IQ3_M imatrix (no thinking, tuned, 64k)",
+ "log": "/home/ron/repos/ministrata1034/terminal/strata-minicpm5-nothink.log",
  "lib_dirs": [
   "/opt/rocm/lib"
  ],
@@ -33,7 +41,10 @@
   "STRATA_HIP_SPLIT_ATTEND": "2",
   "STRATA_HIP_FA_PREFILL": "1",
   "STRATA_HIP_FA_DECODE": "2",
-  "STRATA_ROCBLAS_TUNING": "/home/jerr/mellum1034/terminal/tools/hip"
+  "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
+  "STRATA_POLY_PIN_MMAP": "1",
+  "STRATA_POLY_CPU_IQ8": "1"
  },
- "thinking": false
+ "thinking": false,
+ "switch_on_request": true
 }

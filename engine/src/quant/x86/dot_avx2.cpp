@@ -12,6 +12,27 @@ namespace avx2 {
 #include "x86_helpers.inc"
 #include "x86_dots.inc"
 
+// 32-byte aligned odd-scale vectors (2*ls + 1, ls in 0..15) so Haswell loads via Port 2/3 instead of stalling Port 5
+// with vmovd + vpbroadcastw inside the IQ2_XXS / IQ3_XXS inner loops.
+alignas(32) static constexpr int16_t kOddScale16[16][16] = {
+    { 1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1},
+    { 3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3},
+    { 5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5},
+    { 7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7},
+    { 9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9},
+    {11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11},
+    {13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13},
+    {15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17},
+    {19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19},
+    {21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21},
+    {23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23},
+    {25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25},
+    {27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27},
+    {29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29},
+    {31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31},
+};
+
 // dot_iq3_xxs_q8_K for R activation rows at once.  A block's grid values, signs and scales are looked up once for
 // all of them, and each row's terms, integer sums and float sums are the one-row function's in the same order, so
 // s[r] is its bits.  The lookups were most of that function's time: 226 ns a row of 2,048 on lab-pro6000's cores.
@@ -46,7 +67,8 @@ void rows_iq3_xxs_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTR
                                                    signs64[(aux32[1] >> 7) & 127], signs64[(aux32[1] >> 0) & 127]);
             const uint16_t ls1 = aux32[0] >> 28;
             const uint16_t ls2 = aux32[1] >> 28;
-            const __m256i sc1 = _mm256_set1_epi16(2 * ls1 + 1), sc2 = _mm256_set1_epi16(2 * ls2 + 1);
+            const __m256i sc1 = _mm256_load_si256((const __m256i*) kOddScale16[ls1]);
+            const __m256i sc2 = _mm256_load_si256((const __m256i*) kOddScale16[ls2]);
             for (int r = 0; r < R; ++r) {
                 const int8_t* STRATA_RESTRICT q8 = y[r][i].qs + ib32 * 32;
                 const __m256i q8s_1 = _mm256_sign_epi8(_mm256_loadu_si256((const __m256i*) q8), s2_1);
@@ -57,7 +79,7 @@ void rows_iq3_xxs_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTR
         }
         for (int r = 0; r < R; ++r) {
             const float d = dw * y[r][i].d;
-            accumf[r] = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi1[r], sumi2[r])),
+            accumf[r] = _mm256_fmadd_ps(_mm256_broadcast_ss(&d), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi1[r], sumi2[r])),
                                         accumf[r]);
         }
     }
@@ -92,7 +114,8 @@ void rows_iq2_xxs_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTR
                                                    signs64[(aux32[3] >> 7) & 127], signs64[(aux32[3] >> 0) & 127]);
             const uint16_t ls1 = aux32[1] >> 28;
             const uint16_t ls2 = aux32[3] >> 28;
-            const __m256i sc1 = _mm256_set1_epi16(2 * ls1 + 1), sc2 = _mm256_set1_epi16(2 * ls2 + 1);
+            const __m256i sc1 = _mm256_load_si256((const __m256i*) kOddScale16[ls1]);
+            const __m256i sc2 = _mm256_load_si256((const __m256i*) kOddScale16[ls2]);
             for (int r = 0; r < R; ++r) {
                 const int8_t* STRATA_RESTRICT q8 = y[r][i].qs + ib32 * 32;
                 const __m256i q8s_1 = _mm256_sign_epi8(_mm256_loadu_si256((const __m256i*) q8), s2_1);
@@ -103,7 +126,7 @@ void rows_iq2_xxs_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTR
         }
         for (int r = 0; r < R; ++r) {
             const float d = dw * y[r][i].d;
-            accumf[r] = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi1[r], sumi2[r])),
+            accumf[r] = _mm256_fmadd_ps(_mm256_broadcast_ss(&d), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi1[r], sumi2[r])),
                                         accumf[r]);
         }
     }
@@ -169,7 +192,7 @@ void rows_iq2_s_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRIC
         }
         for (int r = 0; r < R; ++r) {
             const float d = dw * y[r][i].d;
-            accumf[r] = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi1[r], sumi2[r])),
+            accumf[r] = _mm256_fmadd_ps(_mm256_broadcast_ss(&d), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi1[r], sumi2[r])),
                                         accumf[r]);
         }
     }

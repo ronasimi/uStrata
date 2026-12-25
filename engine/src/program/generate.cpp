@@ -3605,10 +3605,26 @@ namespace {
 std::atomic<bool> g_prompt_stop_req{false};
 }
 
+#ifdef STRATA_HAVE_POLY
+namespace strata::poly {
+int poly_main(int argc, char** argv);
+}
+#endif
+
 #if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(_WIN32)
 static int engine_main(int argc, char** argv) {   // main() is at the end of this file (#3431)
 #else
 int main(int argc, char** argv) {
+#endif
+#ifdef STRATA_HAVE_POLY
+    {
+        bool has_model = false, has_pack = false;
+        for (int i = 1; i < argc; ++i) {
+            if (std::strcmp(argv[i], "--model") == 0) has_model = true;
+            else if (std::strcmp(argv[i], "--pack") == 0) has_pack = true;
+        }
+        if (has_model && !has_pack) return strata::poly::poly_main(argc, argv);
+    }
 #endif
     // **UNBUFFERED, BECAUSE THE INTERESTING OUTPUT IS THE OUTPUT BEFORE A CRASH.**  `stdout` redirected to a
     // pipe or a file is block-buffered, so a program that dies loses every line it had already printed - which

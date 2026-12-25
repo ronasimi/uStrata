@@ -745,9 +745,16 @@ class ConvCacheLog:
         return dict(self.state)
 
 
+def _is_poly_spawn(exe: str, args: list[str] | None) -> bool:
+    if Path(str(exe or "")).stem.lower() in ("strata-poly", "strata-glm"):
+        return True
+    a = args or []
+    return "--model" in a and "--pack" not in a
+
+
 def poly_engine(cfg: dict) -> bool:
-    """The run config starts strata-poly (the engine of the models PolyStrata adds), not the Strata project's."""
-    return Path(str(cfg.get("exe") or "")).stem.lower() in ("strata-poly", "strata-glm")   # its name before 10-05
+    """The run config starts the PolyStrata engine (either standalone strata-poly or unified strata --model)."""
+    return _is_poly_spawn(str(cfg.get("exe") or ""), cfg.get("args"))
 
 
 EOS_IDS = {248044, 248046}   # <|endoftext|>, <|im_end|>: the engine's default --eos-ids
@@ -812,7 +819,7 @@ class StrataEngine:
     def disk_sessions(self) -> bool:
         """SAVE / RESTORE: the Strata project's engine has them.  strata-poly says so in its INFO line (sessions=1);
         one from before that, and strata-glm, answer them with a refusal (issue 114)."""
-        if Path(str(self.spawn[0])).stem.lower() not in ("strata-poly", "strata-glm"):
+        if not _is_poly_spawn(str(self.spawn[0]), self.spawn[1]):
             return True
         return bool((self.info or {}).get("sessions"))
 
