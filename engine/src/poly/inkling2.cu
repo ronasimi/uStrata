@@ -1919,7 +1919,7 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
     }
 
     const int ntok = min(TOK, a.rows - t0);
-    const long long hi = a.n_keys > 0 ? (long long) a.n_keys : (a.pos + ntok);
+    const long long hi = a.n_keys > 0 ? (long long) a.n_keys : (a.pos + t0 + ntok);
     const long long lo = a.n_keys > 0 ? 0LL : (a.window > 0 ? max(0LL, a.pos + t0 - a.window + 1) : 0LL);
     const __half* kc_h = reinterpret_cast<const __half*>(a.keys);
     const __half* vc_h = reinterpret_cast<const __half*>(a.vals);
