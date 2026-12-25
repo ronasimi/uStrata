@@ -1,0 +1,56 @@
+{
+ "exe": "/home/ron/repos/ministrata1034/terminal/build-q4lite/strata",
+ "args": [
+  "--model",
+  "/home/ron/.models/gemma4/gemma-4-26B_q4_0-it.gguf",
+  "--draft-model",
+  "/home/ron/.models/gemma4/mtp-gemma-4-26B-A4B-it-Q4_0-ggml.gguf",
+  "--max-context",
+  "131072",
+  "--kv",
+  "int8",
+  "--prompt-batch",
+  "768",
+  "--vram-reserve-mib",
+  "192",
+  "--window",
+  "2",
+  "--lookup",
+  "3",
+  "--expert-profile",
+  "/home/ron/.models/gemma4/expert-profile.bin"
+ ],
+ "cwd": "/home/ron/repos/ministrata1034/terminal",
+ "tokenizer": "/home/ron/.models/packs/gemma4-26b/tokenizer",
+ "model_name": "gemma4-26b",
+ "arch": "gemma4",
+ "display_name": "Gemma 4 26B-A4B QAT Q4_0 (MTP Q4_0 win=2, int8 KV, CPU Vision, 128k)",
+ "log": "/home/ron/repos/ministrata1034/terminal/strata-gemma4-26b.log",
+ "lib_dirs": [
+  "/opt/rocm/lib"
+ ],
+ "port": 8080,
+ "gpu": 0,
+ "gpus_asked": true,
+ "backend": "hip",
+ "parallel": 1,
+ "switch_on_request": true,
+ "vision": {
+  "exe": "/home/ron/repos/ministrata1034/terminal/build-vision/bin/strata-vision",
+  "mmproj": "/home/ron/.models/gemma4/gemma-4-26B-it-mmproj.gguf",
+  "model": "/home/ron/.models/gemma4/gemma-4-26B_q4_0-it.gguf",
+  "gpu": false,
+  "max_tokens": 512,
+  "idle_s": 120
+ },
+ "env": {
+  "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
+  "STRATA_POLY_PIN_MMAP": "1"
+ },
+ "reasoning_budget_tokens": 8192,
+ "sampling": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 64
+ }
+}
