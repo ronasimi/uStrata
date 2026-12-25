@@ -200,17 +200,41 @@ __device__ __forceinline__ uint8_t e4m3_of(float x) {
     const uint8_t code = (uint8_t) ((e << 3) | m);
     return sign | (code > 0x7Eu ? 0x7Eu : code);
 }
-__device__ __forceinline__ float e4m3_val(uint8_t c) {
-    const uint32_t s = (uint32_t(c) & 0x80u) << 24;
-    const uint32_t e = (c >> 3) & 0x0Fu;
-    const uint32_t m = c & 0x07u;
-    if (e == 0) {
-        const float v = (float) m * (1.0f / 512.0f);
-        return (c & 0x80u) ? -v : v;
-    }
-    const uint32_t f = s | ((e + 120u) << 23) | (m << 20);
-    return __uint_as_float(f);
-}
+__device__ __constant__ float kE4m3Lut[256] = {
+    0.0f, 0.001953125f, 0.00390625f, 0.005859375f, 0.0078125f, 0.009765625f, 0.01171875f, 0.013671875f,
+    0.015625f, 0.017578125f, 0.01953125f, 0.021484375f, 0.0234375f, 0.025390625f, 0.02734375f, 0.029296875f,
+    0.03125f, 0.03515625f, 0.0390625f, 0.04296875f, 0.046875f, 0.05078125f, 0.0546875f, 0.05859375f,
+    0.0625f, 0.0703125f, 0.078125f, 0.0859375f, 0.09375f, 0.1015625f, 0.109375f, 0.1171875f,
+    0.125f, 0.140625f, 0.15625f, 0.171875f, 0.1875f, 0.203125f, 0.21875f, 0.234375f,
+    0.25f, 0.28125f, 0.3125f, 0.34375f, 0.375f, 0.40625f, 0.4375f, 0.46875f,
+    0.5f, 0.5625f, 0.625f, 0.6875f, 0.75f, 0.8125f, 0.875f, 0.9375f,
+    1.0f, 1.125f, 1.25f, 1.375f, 1.5f, 1.625f, 1.75f, 1.875f,
+    2.0f, 2.25f, 2.5f, 2.75f, 3.0f, 3.25f, 3.5f, 3.75f,
+    4.0f, 4.5f, 5.0f, 5.5f, 6.0f, 6.5f, 7.0f, 7.5f,
+    8.0f, 9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f,
+    16.0f, 18.0f, 20.0f, 22.0f, 24.0f, 26.0f, 28.0f, 30.0f,
+    32.0f, 36.0f, 40.0f, 44.0f, 48.0f, 52.0f, 56.0f, 60.0f,
+    64.0f, 72.0f, 80.0f, 88.0f, 96.0f, 104.0f, 112.0f, 120.0f,
+    128.0f, 144.0f, 160.0f, 176.0f, 192.0f, 208.0f, 224.0f, 240.0f,
+    256.0f, 288.0f, 320.0f, 352.0f, 384.0f, 416.0f, 448.0f, 0.0f,
+    -0.0f, -0.001953125f, -0.00390625f, -0.005859375f, -0.0078125f, -0.009765625f, -0.01171875f, -0.013671875f,
+    -0.015625f, -0.017578125f, -0.01953125f, -0.021484375f, -0.0234375f, -0.025390625f, -0.02734375f, -0.029296875f,
+    -0.03125f, -0.03515625f, -0.0390625f, -0.04296875f, -0.046875f, -0.05078125f, -0.0546875f, -0.05859375f,
+    -0.0625f, -0.0703125f, -0.078125f, -0.0859375f, -0.09375f, -0.1015625f, -0.109375f, -0.1171875f,
+    -0.125f, -0.140625f, -0.15625f, -0.171875f, -0.1875f, -0.203125f, -0.21875f, -0.234375f,
+    -0.25f, -0.28125f, -0.3125f, -0.34375f, -0.375f, -0.40625f, -0.4375f, -0.46875f,
+    -0.5f, -0.5625f, -0.625f, -0.6875f, -0.75f, -0.8125f, -0.875f, -0.9375f,
+    -1.0f, -1.125f, -1.25f, -1.375f, -1.5f, -1.625f, -1.75f, -1.875f,
+    -2.0f, -2.25f, -2.5f, -2.75f, -3.0f, -3.25f, -3.5f, -3.75f,
+    -4.0f, -4.5f, -5.0f, -5.5f, -6.0f, -6.5f, -7.0f, -7.5f,
+    -8.0f, -9.0f, -10.0f, -11.0f, -12.0f, -13.0f, -14.0f, -15.0f,
+    -16.0f, -18.0f, -20.0f, -22.0f, -24.0f, -26.0f, -28.0f, -30.0f,
+    -32.0f, -36.0f, -40.0f, -44.0f, -48.0f, -52.0f, -56.0f, -60.0f,
+    -64.0f, -72.0f, -80.0f, -88.0f, -96.0f, -104.0f, -112.0f, -120.0f,
+    -128.0f, -144.0f, -160.0f, -176.0f, -192.0f, -208.0f, -224.0f, -240.0f,
+    -256.0f, -288.0f, -320.0f, -352.0f, -384.0f, -416.0f, -448.0f, -0.0f
+};
+__device__ __forceinline__ float e4m3_val(uint8_t c) { return kE4m3Lut[c]; }
 #endif
 
 // A head of dim values v (a thread's values those of i = tid, tid + blockDim.x, ...) into row `cell` of an FP8
@@ -1891,7 +1915,21 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
             }
         }
 
-        // 3. Relative bias + sink + causal/window mask + online softmax
+        // 3. Relative bias (hoisted once per key across all G heads) + sink + causal/window mask + online softmax
+        float4 rb_cache[4][NR / 4];
+        bool key_ok[4], key_has_rb[4];
+#pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            const long long key = k0 + tx + 16 * c;
+            key_ok[c] = my_live && key <= my_pos && (a.window <= 0 || key > my_pos - a.window);
+            const long long dist = my_pos - key;
+            key_has_rb[c] = key_ok[c] && dist < a.extent;
+            if (key_has_rb[c]) {
+                const float4* col = reinterpret_cast<const float4*>(a.rel_bias + (size_t) dist * NR);
+#pragma unroll
+                for (int q = 0; q < NR / 4; ++q) rb_cache[c][q] = __ldg(col + q);
+            }
+        }
         float w[G][4];
 #pragma unroll
         for (int h = 0; h < G; ++h) {
@@ -1899,16 +1937,13 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
             float mx = -INFINITY;
 #pragma unroll
             for (int c = 0; c < 4; ++c) {
-                const long long key = k0 + tx + 16 * c;
                 float v = -INFINITY;
-                if (my_live && key <= my_pos && (a.window <= 0 || key > my_pos - a.window)) {
-                    const long long dist = my_pos - key;
+                if (key_ok[c]) {
                     float add = 0.0f;
-                    if (dist < a.extent) {
-                        const float4* col = reinterpret_cast<const float4*>(a.rel_bias + (size_t) dist * NR);
+                    if (key_has_rb[c]) {
 #pragma unroll
                         for (int q = 0; q < NR / 4; ++q) {
-                            const float4 cb = __ldg(col + q);
+                            const float4 cb = rb_cache[c][q];
                             add += cb.x * rp[4 * q + 0] + cb.y * rp[4 * q + 1] + cb.z * rp[4 * q + 2] + cb.w * rp[4 * q + 3];
                         }
                     }
