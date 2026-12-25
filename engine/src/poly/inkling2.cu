@@ -173,9 +173,11 @@ __device__ __forceinline__ float block_max(float x, float* part) {
     return m;
 }
 
-// ---- the attention caches in FP8 E4M3 (InkAttn::kv8): a row the n_kv heads' dim codes, then a float scale a head,
-// the head's largest magnitude over 448, so that its codes span E4M3's range ----
+// ---- the attention caches in FP8 E4M3 (kv_fmt == 1) and Q4_0 (kv_fmt == 2) ----
 __device__ __forceinline__ size_t kv8_row(int n_kv, int dim) { return (size_t) n_kv * dim + (size_t) n_kv * 4; }
+__device__ __forceinline__ size_t kv4_row(int n_kv, int dim) {
+    return (size_t) n_kv * (dim / 2) + (size_t) n_kv * (dim / 32) * 2;
+}
 
 #if !defined(__HIPCC__)
 __device__ __forceinline__ uint8_t e4m3_of(float x) { return (uint8_t) __nv_cvt_float_to_fp8(x, __NV_SATFINITE, __NV_E4M3); }
@@ -247,6 +249,28 @@ __device__ void kv8_store(const float* v, uint8_t* cache, long long cell, int n_
     uint8_t* row = cache + (size_t) cell * kv8_row(n_kv, dim);
     for (int i = threadIdx.x; i < dim; i += blockDim.x) row[(size_t) h * dim + i] = e4m3_of(v[i] * inv);
     if (threadIdx.x == 0) reinterpret_cast<float*>(row + (size_t) n_kv * dim)[h] = sc;
+}
+
+// Symmetric Q4_0 per 32-element block (dim must be a multiple of 32, launched with 128 threads):
+// packs consecutive pairs (2*i, 2*i+1) into one byte for coalesced half2 / 4-element loads, and stores
+// fp16 scales after the nibble payload.
+__device__ void kv4_store(const float* v, uint8_t* cache, long long cell, int n_kv, int dim, int h) {
+    uint8_t* row = cache + (size_t) cell * kv4_row(n_kv, dim);
+    uint8_t* qs = row + (size_t) h * (dim / 2);
+    __half* scales = reinterpret_cast<__half*>(row + (size_t) n_kv * (dim / 2)) + (size_t) h * (dim / 32);
+    const int lane = threadIdx.x & 31;
+    for (int base = (threadIdx.x >> 5) * 32; base < dim; base += (blockDim.x >> 5) * 32) {
+        const float x = v[base + lane];
+        float a = fabsf(x);
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) a = fmaxf(a, __shfl_xor(a, off, 32));
+        const float sc = a > 0.0f ? a / 7.0f : 1.0f;
+        const float inv = a > 0.0f ? 7.0f / a : 0.0f;
+        const int q = min(15, max(0, __float2int_rn(x * inv) + 8));
+        const int q_hi = __shfl_xor(q, 1, 32);
+        if ((lane & 1) == 0) qs[(base + lane) >> 1] = (uint8_t) ((q & 0xF) | (q_hi << 4));
+        if (lane == 0) scales[base >> 5] = __float2half(sc);
+    }
 }
 
 constexpr int kQueries = 4;
@@ -810,7 +834,7 @@ __global__ void ink_clip_kernel(float* x, const float* __restrict__ scale, float
 }
 
 // ink_clip() and ink_head_rms() of InkClips' four jobs in one launch, a block a token's head as each of them
-template <bool KV8>
+template <int KV_FMT>
 __global__ void ink_clips_kernel(InkClips c) {
     __shared__ float part[128 / WARP];
     int b = blockIdx.x, j = 0;
@@ -824,8 +848,12 @@ __global__ void ink_clips_kernel(InkClips c) {
     if (!c.cache[j]) return;   // each thread its own values, as clip_head() and rms_head() left them
     long long cell = (c.at ? c.at[0] : c.pos) + row;
     if (c.ring > 0) cell %= c.ring;
-    if (KV8) {
+    if constexpr (KV_FMT == 1) {
         kv8_store(v, (uint8_t*) c.cache[j], cell, c.heads[j], c.dim[j], head, part);
+        return;
+    }
+    if constexpr (KV_FMT == 2) {
+        kv4_store(v, (uint8_t*) c.cache[j], cell, c.heads[j], c.dim[j], head);
         return;
     }
     __half* to = (__half*) c.cache[j] + (size_t) cell * c.heads[j] * c.dim[j] + (size_t) head * c.dim[j];
@@ -881,7 +909,7 @@ struct QkvArgs {
 };
 
 // ink_qkv(): blocks [0, n_head) Q's heads, then K's n_kv, V's n_kv, and the relative positions' n_head; 128 threads.
-template <bool KV8>
+template <int KV_FMT>
 __global__ void ink_qkv_kernel(QkvArgs g) {
     pdl_trigger();   // PDL (pdl.hpp): the launch after this one may start
     pdl_wait();
@@ -911,7 +939,8 @@ __global__ void ink_qkv_kernel(QkvArgs g) {
         if (is_v) rms_head(head, a.dim, a.eps, part);
         else clip_head(head, nullptr, a.qk_thr, a.dim, 0.0f, 1.0f, p, part);
         const long long row = a.ring > 0 ? p % a.ring : p;
-        if (KV8) kv8_store(head, (uint8_t*) (is_v ? a.vals : a.keys), row, a.n_kv, a.dim, h, part);
+        if constexpr (KV_FMT == 1) kv8_store(head, (uint8_t*) (is_v ? a.vals : a.keys), row, a.n_kv, a.dim, h, part);
+        else if constexpr (KV_FMT == 2) kv4_store(head, (uint8_t*) (is_v ? a.vals : a.keys), row, a.n_kv, a.dim, h);
         else if (i < a.dim)
             ((__half*) (is_v ? a.vals : a.keys))[size_t(row) * channels + size_t(h) * a.dim + i] = __float2half(head[i]);
         return;
@@ -961,6 +990,26 @@ __device__ __forceinline__ void lane_fp8(const void* cache, long long row, int n
     for (int c = 0; c < kLaneHalves; ++c) out[c] = c < n ? e4m3_val(p[c]) * sc : 0.0f;
 }
 
+__device__ __forceinline__ void lane_q4(const void* cache, long long row, int n_kv, int dim, int g, int lane, int n,
+                                        float* out) {
+    const uint8_t* r = (const uint8_t*) cache + (size_t) row * kv4_row(n_kv, dim);
+    const uint8_t* qs = r + (size_t) g * (dim / 2);
+    const __half* scales = reinterpret_cast<const __half*>(r + (size_t) n_kv * (dim / 2)) + (size_t) g * (dim / 32);
+    const int base = lane * n;
+    const float sc = __half2float(scales[base >> 5]);
+#pragma unroll
+    for (int c = 0; c < kLaneHalves / 2; ++c) {
+        if (2 * c < n) {
+            const uint8_t b = qs[(base >> 1) + c];
+            out[2 * c + 0] = (float) ((int) (b & 0xF) - 8) * sc;
+            out[2 * c + 1] = (float) ((int) (b >> 4) - 8) * sc;
+        } else {
+            out[2 * c + 0] = 0.0f;
+            out[2 * c + 1] = 0.0f;
+        }
+    }
+}
+
 __device__ __forceinline__ void lane_halves(const __half* head, int lane, int n, float* out) {
     const __half2* p = (const __half2*) (head + lane * n);
 #pragma unroll
@@ -976,7 +1025,7 @@ __device__ __forceinline__ void lane_halves(const __half* head, int lane, int n,
 // kScoreKeys keys, one at a time: its lanes read the key side by side, once for all of the group's heads, and
 // their products with the queries are summed across the warp.  The bias's products are the first n_rel lanes'.
 // t0 is the launch's first token among the call's, nk_max the scores a head has room for.
-template <bool KV8>
+template <int KV_FMT>
 __global__ void ink_score_kernel(InkAttn a, int t0, int nk_max) {
     pdl_trigger();   // PDL (pdl.hpp): the launch after this one may start
     pdl_wait();
@@ -1012,7 +1061,8 @@ __global__ void ink_score_kernel(InkAttn a, int t0, int nk_max) {
 #pragma unroll
     for (int u = 0; u < kScoreKeys; ++u) {
         if (j0 + u < j1) {
-            if (KV8) lane_fp8(a.keys, row, a.n_kv, a.dim, g, lane, lh, k[u]);
+            if constexpr (KV_FMT == 1) lane_fp8(a.keys, row, a.n_kv, a.dim, g, lane, lh, k[u]);
+            else if constexpr (KV_FMT == 2) lane_q4(a.keys, row, a.n_kv, a.dim, g, lane, lh, k[u]);
             else lane_halves((const __half*) a.keys + (size_t(row) * a.n_kv + g) * a.dim, lane, lh, k[u]);
             const long long dist = p - (lo + j0 + u);
             rb[u] = lane < a.n_rel && dist < a.extent ? a.rel_bias[size_t(dist) * a.n_rel + lane] : 0.0f;
@@ -1064,7 +1114,7 @@ __global__ void ink_softmax_kernel(InkAttn a, int t0, int nk_max, float* norm) {
 // as the score kernel reads a key; a lane holds one of the warp's weights, a head and a key each.  The warps'
 // sums are added in their order.  value_warps() launches up to 32 warps, so the registers must fit 1,024 threads on
 // every card: sm_86 and sm_89 gave this kernel 66 a thread without the bound, and the launch failed there.
-template <bool KV8>
+template <int KV_FMT>
 __global__ void __launch_bounds__(1024) ink_value_kernel(InkAttn a, int t0, int nk_max, float* parts, int n_parts) {
     pdl_trigger();   // PDL (pdl.hpp): the launch after this one may start
     pdl_wait();
@@ -1092,7 +1142,8 @@ __global__ void __launch_bounds__(1024) ink_value_kernel(InkAttn a, int t0, int 
 #pragma unroll
     for (int u = 0; u < kValueKeys; ++u) {
         if (j0 + u < j1) {
-            if (KV8) lane_fp8(a.vals, row, a.n_kv, a.dim, g, lane, lh, v[u]);
+            if constexpr (KV_FMT == 1) lane_fp8(a.vals, row, a.n_kv, a.dim, g, lane, lh, v[u]);
+            else if constexpr (KV_FMT == 2) lane_q4(a.vals, row, a.n_kv, a.dim, g, lane, lh, v[u]);
             else lane_halves((const __half*) a.vals + (size_t(row) * a.n_kv + g) * a.dim, lane, lh, v[u]);
             if (++row == a.ring) row = 0;
         }
@@ -1241,7 +1292,7 @@ __global__ void __launch_bounds__(kFlashTokens / 16 * G * 32, 1) ink_flash_kerne
             const int r = i / (DIM / 8), c = 8 * (i % (DIM / 8));
             const long long key = k0 + r;
             const bool whole = key >= lo && key < hi;   // the others are zeros, which no weight reads
-            if (a.kv8) {   // eight codes of the key and of the value, as halves times their head's scale
+            if (a.kv_fmt == 1) {   // eight codes of the key and of the value, as halves times their head's scale
                 uint4 kh = make_uint4(0, 0, 0, 0), vh = make_uint4(0, 0, 0, 0);
                 if (whole) {
                     const size_t rb = (size_t) (a.ring > 0 ? key % a.ring : key) * kv8_row(a.n_kv, DIM);
@@ -1712,8 +1763,8 @@ void ink_qkv(const InkQkv& a, void* stream) {
         throw std::invalid_argument("ink_qkv: heads of up to 128 values, 2 to 8 taps");
     QkvArgs g{a, 1.0f / std::sqrt((float) ((a.kdyn ? 2 : 1) * a.taps + 1)),
               1.0f / std::sqrt((float) ((a.vdyn ? 2 : 1) * a.taps + 1))};
-    launch_pdl(a.kv8 ? ink_qkv_kernel<true> : ink_qkv_kernel<false>, dim3(2 * a.n_head + 2 * a.n_kv), dim3(128), 0,
-               cs(stream), g);
+    auto* qkv_k = a.kv_fmt == 1 ? ink_qkv_kernel<1> : a.kv_fmt == 2 ? ink_qkv_kernel<2> : ink_qkv_kernel<0>;
+    launch_pdl(qkv_k, dim3(2 * a.n_head + 2 * a.n_kv), dim3(128), 0, cs(stream), g);
     launched("ink_qkv");
 }
 
@@ -1727,7 +1778,7 @@ void ink_clip(float* x, const float* scale, float thr, int dim, int heads, int r
 
 void ink_clips(const InkClips& c, void* stream) {
     if (c.rows <= 0) return;
-    auto* k = c.kv8 ? ink_clips_kernel<true> : ink_clips_kernel<false>;
+    auto* k = c.kv_fmt == 1 ? ink_clips_kernel<1> : c.kv_fmt == 2 ? ink_clips_kernel<2> : ink_clips_kernel<0>;
     k<<<c.rows * (c.heads[0] + c.heads[1] + c.heads[2] + c.heads[3]), 128, 0, cs(stream)>>>(c);
     launched("ink_clips");
 }
@@ -1788,14 +1839,14 @@ void ink_attend(const InkAttn& a, void* stream) {
     float* parts = norm + (size_t) chunk * a.n_head;
     for (int t0 = 0; t0 < a.rows; t0 += chunk) {
         const int m = std::min(chunk, a.rows - t0);
-        launch_pdl(a.kv8 ? ink_score_kernel<true> : ink_score_kernel<false>, dim3(m * a.n_kv, score_blocks),
-                   dim3(kScoreWarps * 32), 0, cs(stream), a, t0, nk_max);
+        auto* sk = a.kv_fmt == 1 ? ink_score_kernel<1> : a.kv_fmt == 2 ? ink_score_kernel<2> : ink_score_kernel<0>;
+        launch_pdl(sk, dim3(m * a.n_kv, score_blocks), dim3(kScoreWarps * 32), 0, cs(stream), a, t0, nk_max);
         launched("ink_score");
         launch_pdl(ink_softmax_kernel, dim3(m * a.n_head), dim3(kAttnThreads), 0, cs(stream), a, t0, nk_max, norm);
         launched("ink_softmax");
-        launch_pdl(a.kv8 ? ink_value_kernel<true> : ink_value_kernel<false>, dim3(m * a.n_kv, n_parts),
-                   dim3(warps * 32), (size_t) warps * group * a.dim * sizeof(float), cs(stream), a, t0, nk_max, parts,
-                   n_parts);
+        auto* vk = a.kv_fmt == 1 ? ink_value_kernel<1> : a.kv_fmt == 2 ? ink_value_kernel<2> : ink_value_kernel<0>;
+        launch_pdl(vk, dim3(m * a.n_kv, n_parts), dim3(warps * 32), (size_t) warps * group * a.dim * sizeof(float),
+                   cs(stream), a, t0, nk_max, parts, n_parts);
         launched("ink_value");
         launch_pdl(ink_join_kernel, dim3(m * a.n_head), dim3(128), 0, cs(stream), a, t0, parts, n_parts, norm);
         launched("ink_join");
@@ -1873,6 +1924,7 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
     const __half* kc_h = reinterpret_cast<const __half*>(a.keys);
     const __half* vc_h = reinterpret_cast<const __half*>(a.vals);
     const size_t kv8_stride = kv8_row(a.n_kv, DIM);
+    const size_t kv4_stride = kv4_row(a.n_kv, DIM);
 
     for (long long k0 = lo; k0 < hi; k0 += BC) {
         // 1. Load BC keys into Kh[kc * QS + d]
@@ -1882,11 +1934,17 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
             ink_h2_vec kv = ink_pair(0.0f, 0.0f);
             if (key < hi) {
                 const long long row = a.ring > 0 ? key % a.ring : key;
-                if (a.kv8) {
+                if (a.kv_fmt == 1) {
                     const uint8_t* rp = (const uint8_t*) a.keys + (size_t) row * kv8_stride;
                     const float sc = reinterpret_cast<const float*>(rp + (size_t) a.n_kv * DIM)[g];
                     const uint8_t* bp = rp + (size_t) g * DIM + 2 * d;
                     kv = ink_pair(e4m3_val(bp[0]) * sc, e4m3_val(bp[1]) * sc);
+                } else if (a.kv_fmt == 2) {
+                    const uint8_t* rp = (const uint8_t*) a.keys + (size_t) row * kv4_stride;
+                    const float sc = __half2float(
+                        reinterpret_cast<const __half*>(rp + (size_t) a.n_kv * (DIM / 2))[g * (DIM / 32) + (d >> 4)]);
+                    const uint8_t b = rp[(size_t) g * (DIM / 2) + d];
+                    kv = ink_pair((float) ((int) (b & 0xF) - 8) * sc, (float) ((int) (b >> 4) - 8) * sc);
                 } else {
                     const __half* hp = kc_h + ((size_t) row * a.n_kv + g) * DIM + 2 * d;
                     kv = ink_pair(__half2float(hp[0]), __half2float(hp[1]));
@@ -1989,18 +2047,30 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
             float v0 = 0.0f, v1 = 0.0f;
             if (key0 < hi) {
                 const long long row0 = a.ring > 0 ? key0 % a.ring : key0;
-                if (a.kv8) {
+                if (a.kv_fmt == 1) {
                     const uint8_t* rp = (const uint8_t*) a.vals + (size_t) row0 * kv8_stride;
                     v0 = e4m3_val(rp[(size_t) g * DIM + d]) * reinterpret_cast<const float*>(rp + (size_t) a.n_kv * DIM)[g];
+                } else if (a.kv_fmt == 2) {
+                    const uint8_t* rp = (const uint8_t*) a.vals + (size_t) row0 * kv4_stride;
+                    const float sc = __half2float(
+                        reinterpret_cast<const __half*>(rp + (size_t) a.n_kv * (DIM / 2))[g * (DIM / 32) + (d >> 5)]);
+                    const uint8_t b = rp[(size_t) g * (DIM / 2) + (d >> 1)];
+                    v0 = (float) ((int) ((d & 1) ? (b >> 4) : (b & 0xF)) - 8) * sc;
                 } else {
                     v0 = __half2float(vc_h[((size_t) row0 * a.n_kv + g) * DIM + d]);
                 }
             }
             if (key1 < hi) {
                 const long long row1 = a.ring > 0 ? key1 % a.ring : key1;
-                if (a.kv8) {
+                if (a.kv_fmt == 1) {
                     const uint8_t* rp = (const uint8_t*) a.vals + (size_t) row1 * kv8_stride;
                     v1 = e4m3_val(rp[(size_t) g * DIM + d]) * reinterpret_cast<const float*>(rp + (size_t) a.n_kv * DIM)[g];
+                } else if (a.kv_fmt == 2) {
+                    const uint8_t* rp = (const uint8_t*) a.vals + (size_t) row1 * kv4_stride;
+                    const float sc = __half2float(
+                        reinterpret_cast<const __half*>(rp + (size_t) a.n_kv * (DIM / 2))[g * (DIM / 32) + (d >> 5)]);
+                    const uint8_t b = rp[(size_t) g * (DIM / 2) + (d >> 1)];
+                    v1 = (float) ((int) ((d & 1) ? (b >> 4) : (b & 0xF)) - 8) * sc;
                 } else {
                     v1 = __half2float(vc_h[((size_t) row1 * a.n_kv + g) * DIM + d]);
                 }

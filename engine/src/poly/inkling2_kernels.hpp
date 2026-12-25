@@ -110,7 +110,7 @@ struct InkClips {
     /// modulo ring where ring > 0, as store_f16(), store_f16_at() and ink_store_ring() store them.
     uint16_t* cache[4] = {};
     int ring = 0;
-    bool kv8 = false;   ///< the caches are FP8 (InkAttn::kv8)
+    int kv_fmt = 0;   ///< 0 = fp16, 1 = fp8 (E4M3), 2 = q4_0 (4-bit per 32-value block)
 };
 void ink_clips(const InkClips& c, void* stream);
 
@@ -167,7 +167,7 @@ struct InkQkv {
     int64_t pos = 0;
     float qk_thr = 0.f, rel_thr = 0.f, alpha = 0.f, floor = 1.f, eps = 0.f;
     int n_head = 0, n_kv = 0, dim = 0, n_rel = 0, taps = 0, ring = 0;
-    bool kv8 = false;   ///< the caches are FP8 (InkAttn::kv8)
+    int kv_fmt = 0;   ///< 0 = fp16, 1 = fp8, 2 = q4_0
 };
 void ink_qkv(const InkQkv& a, void* stream);
 
@@ -197,9 +197,8 @@ struct InkAttn {
     int room = 0;
     int rows = 0, n_head = 0, n_kv = 0, dim = 0, n_rel = 0, extent = 0, window = 0, ring = 0;
     float scale = 1.f;
-    /// the caches are FP8 E4M3: a row the n_kv heads' dim codes, then a float scale a head (its largest magnitude
-    /// over 448), ink_kv8_row() bytes; else fp16, n_kv * dim halves a row
-    bool kv8 = false;
+    /// 0 = fp16, 1 = FP8 E4M3 (ink_kv8_row), 2 = Q4_0 per-32 symmetric (ink_kv4_row)
+    int kv_fmt = 0;
     /// --kv-resident streaming: sequence position of row 0 in keys/vals, row count in this piece (0 = normal),
     /// and (max, sum) output buffer [rows * n_head * 2] for merge_attn_piece() (omits sink & gate until finalize).
     int64_t key_offset = 0;
@@ -217,6 +216,10 @@ bool ink_attend_batch(const InkAttn& a, void* stream);
 
 /// An FP8 cache row's bytes.
 inline size_t ink_kv8_row(int n_kv, int dim) { return (size_t) n_kv * dim + (size_t) n_kv * sizeof(float); }
+/// A Q4_0 cache row's bytes: n_kv * (dim / 2) packed nibble bytes + n_kv * (dim / 32) fp16 scales.
+inline size_t ink_kv4_row(int n_kv, int dim) {
+    return (size_t) n_kv * (dim / 2) + (size_t) n_kv * (dim / 32) * sizeof(uint16_t);
+}
 /// Whether ink_attend_batch() runs here (FP8 caches need it: attend_batch() reads fp16 only).
 bool ink_kv8_ok();
 

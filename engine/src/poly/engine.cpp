@@ -1884,7 +1884,7 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         {"nemotron_h_moe", kArchKvQ8_0, kArchFeatNone, &make_poly_engine<NemotronH>},
         {"flint",         kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Flint>},
         {"kolibri1",      kArchKvQ8_0, kArchFeatNone, &make_poly_engine<Kolibri1>},
-        {"inkling2_loop", kArchKvFp8,  kArchFeatLoop | kArchFeatExpertGpu | kArchFeatKvResident, &make_poly_engine<Inkling2>},
+        {"inkling2_loop", kArchKvFp8 | kArchKvQ4_0,  kArchFeatLoop | kArchFeatExpertGpu | kArchFeatKvResident, &make_poly_engine<Inkling2>},
 #if !defined(STRATA_GPU_METAL)
         {"laguna",        kArchKvQ8_0, kArchFeatKvResident, &make_poly_engine<Laguna>},
         {"minicpm5_moe",  kArchKvQ8_0, kArchFeatKvResident, &make_poly_engine<Laguna>},     // Laguna's layer, no q/k norms, sigmoid gate

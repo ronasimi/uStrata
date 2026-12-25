@@ -6,9 +6,7 @@
   "--max-context",
   "131072",
   "--kv",
-  "fp8",
-  "--kv-resident",
-  "16384",
+  "q4_0",
   "--attn-requant",
   "q5_0",
   "--loop-bf16",
@@ -16,7 +14,7 @@
   "--vram-reserve-mib",
   "128",
   "--expert-swaps",
-  "0",
+  "32",
   "--threads",
   "4",
   "--prompt-batch",
@@ -31,7 +29,7 @@
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/inkling-2-mini/tokenizer",
  "model_name": "inkling-2-mini",
- "display_name": "Inkling 2 Mini UD-Q2_K_XL (unified strata, FP8 KV, RDNA2 FlashAttn, 128k streamed)",
+ "display_name": "Inkling 2 Mini UD-Q2_K_XL (unified strata, Q4_0 KV, RDNA2 FlashAttn, 128k)",
  "log": "/home/ron/repos/ministrata1034/terminal/strata-inkling-2-mini.log",
  "lib_dirs": [
   "/opt/rocm/lib"

@@ -38,7 +38,8 @@ void Inkling2::load_geometry() {
     opt_.draft = false;
     need(opt_.batch == 0, "Inkling 2 runs one sequence (--batch is not supported for it yet)");
     need(opt_.layer_split.empty(), "Inkling 2 runs on one card (--layer-split is not supported for it yet)");
-    need(opt_.kv_format == KvFmt::kFp16 || opt_.kv_format == KvFmt::kFp8, "Inkling 2's attention caches are fp16 or fp8");
+    need(opt_.kv_format == KvFmt::kFp16 || opt_.kv_format == KvFmt::kFp8 || opt_.kv_format == KvFmt::kQ4_0,
+         "Inkling 2's attention caches are fp16, fp8 or q4_0");
     load_shape();
     auto find = [&](const char* key) { return meta_in(*gg_, key); };
     auto first_u = [&](const char* key) {   // a number, or a list's first where every layer has the same
@@ -122,9 +123,9 @@ void Inkling2::load_geometry() {
     // v0.2.19's Inkling engine has them on small cards (ink_cuda_backend.cu): at 32K tokens the eight full-attention
     // runs' caches are 1 GiB in fp16, VRAM the expert cache does without.  Only where the flash kernel reads prompts
     // (attend_batch() reads fp16 only).
-    kv8_ = opt_.kv_format == KvFmt::kFp8;
-    need(!kv8_ || (ink_kv8_ok() && head_dim_ == 128 && n_rel_ == 16),
-         "--kv fp8 needs ink_attend_batch(): an NVIDIA card from Ampere on, STRATA_INK_FLASH not 0");
+    kv_fmt_ = opt_.kv_format == KvFmt::kFp8 ? 1 : opt_.kv_format == KvFmt::kQ4_0 ? 2 : 0;
+    need(kv_fmt_ == 0 || (ink_kv8_ok() && head_dim_ == 128 && n_rel_ == 16),
+         "--kv fp8 / --kv q4_0 needs ink_attend_batch(): head_dim=128, n_rel=16, STRATA_INK_FLASH not 0");
 
     const MetaValue* pattern = find("attention.sliding_window_pattern");
     need(pattern && pattern->type == MetaType::ARRAY && (int) pattern->items.size() >= n_layer_,
@@ -650,7 +651,7 @@ void Inkling2::assign_scratch() {
     score_ = fbuf(score_n_);
     zeros_ = fbuf((size_t) n_head_);
     xqo_ = fbuf((kernels::native_q8_1_bytes(n_head_ * head_dim_) + sizeof(float) - 1) / sizeof(float));
-    awork_ = (buf_rows_ >= kStageRows && !kv8_) ? fbuf(heads + heads / 2 + 1 + 3 * n * n_head_) : nullptr;   // a prompt batch's attention
+    awork_ = (buf_rows_ >= kStageRows && kv_fmt_ == 0) ? fbuf(heads + heads / 2 + 1 + 3 * n * n_head_) : nullptr;   // a prompt batch's attention
     part_out_ = kv_r > 0 ? fbuf(heads) : nullptr;
     part_ml_ = kv_r > 0 ? fbuf(4 * n * n_head_) : nullptr;
     if (ds_file_) {   // the drafter's: a call's features and mixes, and a block's rows
@@ -1097,7 +1098,7 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
         c.n_rel = n_rel_;
         c.taps = taps_;
         c.ring = B.swa ? ring_ : kv_ring();
-        c.kv8 = kv8_;
+        c.kv_fmt = kv_fmt_;
         ink_qkv(c, st_);
         if (!B.swa && kv_ring() > 0) {
             const int kv_r = kv_ring();
@@ -1145,7 +1146,7 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
         c.cache[1] = S.keys;   // and the keys and values to their caches
         c.cache[2] = S.vals;
         c.ring = B.swa ? ring_ : kv_ring();
-        c.kv8 = kv8_;
+        c.kv_fmt = kv_fmt_;
         if (!B.swa && kv_ring() > 0) {
             const int kv_r = kv_ring();
             const size_t row = kv_row();
@@ -1196,11 +1197,11 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
         a.ring = B.swa ? ring_ : 0;
         a.scale = 1.f / std::sqrt((float) head_dim_);
         a.gate = gate_;   // the output gate in the join's launch, or the flash kernel's
-        a.kv8 = kv8_;
+        a.kv_fmt = kv_fmt_;
         if (n >= kStageRows && ink_attend_batch(a, st_)) {
             // a prompt batch on the tensor cores with no score written out: attend_batch()'s path below wrote 1.6e11
             // scores of a 30,954-token read and read them back, 8.9 of its 16.8 s of attention on the RTX 4070 Laptop
-        } else if (n >= kStageRows && !kv8_) {
+        } else if (n >= kStageRows && kv_fmt_ == 0) {
             // a prompt batch: the engine's products on the tensor cores, which round the queries and the softmax's
             // weights to halves; the sink's own term of the softmax has score 0 (zeros_)
             AttnBias bias;
@@ -1483,7 +1484,7 @@ void Inkling2::attn_stream(const Block& B, const Slot& S, int n) {
         a.q = q_; a.r = rr_; a.sink = sink_; a.keys = S.keys; a.vals = S.vals;
         a.rel_bias = fp(B.rel_bias); a.out = att_; a.score = score_; a.score_n = score_n_;
         a.pos = pos_; a.rows = n; a.n_head = n_head_; a.n_kv = n_kv_; a.dim = head_dim_;
-        a.n_rel = n_rel_; a.extent = B.extent; a.scale = scale; a.gate = gate_; a.kv8 = kv8_;
+        a.n_rel = n_rel_; a.extent = B.extent; a.scale = scale; a.gate = gate_; a.kv_fmt = kv_fmt_;
         if (n >= kStageRows && ink_attend_batch(a, st_)) return;
         if (n == 1) a.q8 = xqo_;
         ink_attend(a, st_);
@@ -1505,7 +1506,7 @@ void Inkling2::attn_stream(const Block& B, const Slot& S, int n) {
         a.score = score_; a.score_n = score_n_;
         a.pos = pos_; a.rows = n; a.n_head = n_head_; a.n_kv = n_kv_; a.dim = head_dim_;
         a.n_rel = n_rel_; a.extent = B.extent; a.scale = scale;
-        a.gate = nullptr; a.kv8 = kv8_;
+        a.gate = nullptr; a.kv_fmt = kv_fmt_;
         a.key_offset = r0; a.n_keys = m;
         a.ml_out = first_piece ? acc_ml : piece_ml;
         if (!ink_attend_batch(a, st_))
