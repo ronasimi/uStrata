@@ -1925,6 +1925,8 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
                                  name + "' model");
     if (!o.attn_requant.empty() && o.attn_requant != "q4_0" && o.attn_requant != "q5_0" && o.attn_requant != "iq4_nl")
         throw std::runtime_error("--attn-requant takes q4_0, q5_0 or iq4_nl");
+    if (!o.head_requant.empty() && o.head_requant != "q4_0" && o.head_requant != "q5_0" && o.head_requant != "iq4_nl")
+        throw std::runtime_error("--head-requant takes q4_0, q5_0 or iq4_nl");
     const auto make = [&]() -> std::unique_ptr<Engine> { return spec->make(); };
     int cards = 1, devices = 1;
     if (!o.layer_split.empty()) ck(cudaGetDeviceCount(&devices), "cudaGetDeviceCount");
@@ -2196,6 +2198,14 @@ void Engine::fill_expert_cache() {
     }
     if (!claim_later && free_b <= reserve) return;
 
+    // Cold-start layer visit weights: looped-core layers (e.g. Inkling 2 layers 6..17 visited 3x/token) get
+    // proportional priority in VRAM even before an --expert-profile is warmed.
+    std::vector<int> layer_visits(layers_.size(), 0);
+    for (int il = lo_; il < hi_; il = next_layer(il))
+        if (il >= 0 && il < (int) layer_visits.size()) ++layer_visits[(size_t) il];
+    for (int& v : layer_visits)
+        if (v < 1) v = 1;
+
     struct Cand {
         int il, e;
         size_t bytes;
@@ -2221,10 +2231,11 @@ void Engine::fill_expert_cache() {
         if (std::find(sizes.begin(), sizes.end(), bytes) == sizes.end()) sizes.push_back(bytes);
         L.trade = (int) (std::find(sizes.begin(), sizes.end(), bytes) - sizes.begin());
         slot_max_ = std::max(slot_max_, bytes);
+        const double visit_w = (double) layer_visits[(size_t) il];
         for (int e = 0; e < n_expert_; ++e) {
             const size_t i = (size_t) il * n_expert_ + e;
             const double used = (double) ((prior_.empty() ? 0 : prior_[i]) + use_[i]);
-            cands.push_back({il, e, bytes, used / (double) bytes});
+            cands.push_back({il, e, bytes, (used > 0.0 ? used : visit_w) / (double) bytes});
             all += bytes;
         }
     }
@@ -3273,8 +3284,16 @@ void Engine::load(const Options& o) {
             out_norm_ = upload(norm, "output_norm.weight", n_embd_, 1, kF32);
             // a file without an output matrix ties the output to the token table
             const TensorInfo* head = gg_->find("output.weight");
-            output_ = upload(head ? head : gg_->find("token_embd.weight"), "output.weight", n_embd_, n_vocab_,
-                             kAnyMat);
+            if (!opt_.head_requant.empty()) {
+                const uint32_t saved_gt = guess_type_;
+                guess_type_ = opt_.head_requant == "q5_0" ? 6u : opt_.head_requant == "iq4_nl" ? 20u : 2u;
+                output_ = upload(head ? head : gg_->find("token_embd.weight"), "output.weight", n_embd_, n_vocab_,
+                                 kGuessMat);
+                guess_type_ = saved_gt;
+            } else {
+                output_ = upload(head ? head : gg_->find("token_embd.weight"), "output.weight", n_embd_, n_vocab_,
+                                 kAnyMat);
+            }
         }
         if (draft_) load_drafter();
         if (pass == 0) {
@@ -6112,6 +6131,31 @@ void Engine::pin_mmap() {
 #endif
 
     const Clock::time_point t0 = Clock::now();
+#ifdef __linux__
+    // Issue sequential kernel readahead + 4-thread page warmup across spans before hipHostRegister so cold SSD
+    // model switches overlap I/O instead of faulting 4 KiB pages synchronously one span at a time.
+    for (const Span& s : merged) madvise((void*) s.lo, (size_t) (s.hi - s.lo), MADV_WILLNEED);
+    {
+        const unsigned nt = std::min<unsigned>(4u, std::max<unsigned>(1u, (unsigned) merged.size()));
+        std::atomic<size_t> next_span{0};
+        std::vector<std::thread> warmers;
+        warmers.reserve(nt);
+        for (unsigned ti = 0; ti < nt; ++ti) {
+            warmers.emplace_back([&] {
+                volatile uint8_t sink = 0;
+                for (;;) {
+                    const size_t idx = next_span.fetch_add(1, std::memory_order_relaxed);
+                    if (idx >= merged.size()) break;
+                    const volatile uint8_t* p = (const volatile uint8_t*) merged[idx].lo;
+                    const size_t len = (size_t) (merged[idx].hi - merged[idx].lo);
+                    for (size_t off = 0; off < len; off += kPage) sink ^= p[off];
+                }
+                (void) sink;
+            });
+        }
+        for (std::thread& th : warmers) th.join();
+    }
+#endif
     std::vector<PinnedSpan> reg;
     reg.reserve(merged.size());
     constexpr unsigned kFlags = cudaHostRegisterPortable | cudaHostRegisterMapped | cudaHostRegisterReadOnly;
@@ -7672,7 +7716,10 @@ bool Engine::read(const int32_t* tokens, int n, const Mark* marks, int n_marks,
     if (n < (n_co > 0 ? 0 : 1) || all > read_rows_)
         throw std::logic_error("read takes 1 to max_read() tokens, co-reads among them");
     lock_idle_.store(false, std::memory_order_relaxed);
-    if (all >= kStageRows) take_prompt();
+    const bool short_keep_lent = two_scratch_ && prompt_lent_ && n_co == 0 && !next_ && all >= kStageRows &&
+                                 all <= 3 * (kStageRows - 1);
+    const int call_cap = short_keep_lent ? (kStageRows - 1) : rows_;
+    if (all >= kStageRows && !short_keep_lent) take_prompt();
     for (const Image& im : images_)
         if (im.at < pos_ + n && im.at + im.n > pos_)
             throw std::logic_error("read takes no rows of a picture: eval() does, a picture a call");
@@ -7680,10 +7727,10 @@ bool Engine::read(const int32_t* tokens, int n, const Mark* marks, int n_marks,
         if (marks[k].at <= (k ? marks[k - 1].at : 0) || marks[k].at >= n)
             throw std::logic_error("read: the marks rise, above 0 and below the tokens read");
 
-    // the calls: up to max_rows() tokens each, and none across a mark; then each co-read's, from its row 0
+    // the calls: up to call_cap tokens each, and none across a mark; then each co-read's, from its row 0
     calls_.clear();
     for (int at = 0, k = 0; at < n;) {
-        const int m = std::min(rows_, (k < n_marks ? marks[k].at : n) - at);
+        const int m = std::min(call_cap, (k < n_marks ? marks[k].at : n) - at);
         const bool ends = k < n_marks && at + m == marks[k].at;
         calls_.push_back({at, m, ends ? k : -1, lead, pos_ + at, tokens + at});
         at += m;

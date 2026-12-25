@@ -1735,6 +1735,8 @@ void usage() {
                  "  --attn-requant TYPE    Inkling 2: its attention's matrices quantized again to TYPE (q5_0, q4_0\n"
                  "                         or iq4_nl) at load: fewer bytes a token, and the answers move a little\n"
                  "                         (default: the file's types; setup gives an 8 GB card q5_0)\n"
+                 "  --head-requant TYPE    output.weight (lm_head) quantized again to TYPE (q5_0, q4_0 or iq4_nl)\n"
+                 "                         at load: frees VRAM for experts and cuts per-token head bandwidth\n"
                  "  --loop-bf16            Inkling 2: its loop controllers' matrices in BF16, not F32\n"
                  "  --skip-weight F        in place of --tail-skip: an expert outside VRAM that every token of a\n"
                  "                         window weighs under F of its experts' weight is left out (default 0 = off)\n"
@@ -1864,6 +1866,7 @@ int main(int argc, char** argv) {
         else if (a == "--tail-skip") o.tail_skip = std::atoi(val());
         else if (a == "--route-top") o.route_top = std::atoi(val());
         else if (a == "--attn-requant") o.attn_requant = val();
+        else if (a == "--head-requant") o.head_requant = val();
         else if (a == "--loop-bf16") o.loop_bf16 = true;
         else if (a == "--skip-weight") o.skip_weight = (float) std::atof(val());
         else if (a == "--cache-bias") o.cache_bias = (float) std::atof(val());
