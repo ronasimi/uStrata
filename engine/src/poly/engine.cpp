@@ -7753,7 +7753,8 @@ bool Engine::read(const int32_t* tokens, int n, const Mark* marks, int n_marks,
     };
     // An architecture whose calls keep rows of their own between layer runs takes them through the runs a group at a
     // time (read_groups()), where the staging buffer can grow for the read.
-    const bool groups = carry_rows() > 0 && n_co == 0 && !next_ && !draft_ && stage_wide_ > stage_narrow_;
+    const bool groups = carry_rows() > 0 && n_co == 0 && !next_ && !draft_ &&
+                        (stage_wide_ > stage_narrow_ || (vmm_ && stage_bytes_ >= (size_t) (128ULL << 20)));
     // co-reads go through the layers in packs whatever the experts: one by one their calls would wait as long
     if (n_co == 0 &&
         (n_calls == 1 || !mmq_ || all_cached() || all < opt_.stage_ahead || !(reads_by_layer() || groups))) {

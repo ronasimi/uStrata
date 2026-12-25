@@ -28,6 +28,7 @@ protected:
     void begin_pass() override;
     size_t recurrent_floats() const override { return 0; }
     void alloc_caches() override;
+    bool scratch_layouts() const override { return true; }
     void assign_scratch() override;
     int widest() const override { return std::max(max_head_ * head_dim_, 2 * n_embd_); }
     int streams() const override { return 1; }

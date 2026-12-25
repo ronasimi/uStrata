@@ -181,8 +181,36 @@ __device__ __forceinline__ size_t kv8_row(int n_kv, int dim) { return (size_t) n
 __device__ __forceinline__ uint8_t e4m3_of(float x) { return (uint8_t) __nv_cvt_float_to_fp8(x, __NV_SATFINITE, __NV_E4M3); }
 __device__ __forceinline__ float e4m3_val(uint8_t c) { return __half2float(__half(__nv_cvt_fp8_to_halfraw(c, __NV_E4M3))); }
 #else
-__device__ __forceinline__ uint8_t e4m3_of(float) { return 0; }   // (ink_kv8_ok() is false under HIP)
-__device__ __forceinline__ float e4m3_val(uint8_t) { return 0.0f; }
+// OCP FP8 E4M3FN (SATFINITE, max 448.0f, bias 7) for HIP/ROCm
+__device__ __forceinline__ uint8_t e4m3_of(float x) {
+    const uint32_t u = __float_as_uint(x);
+    const uint8_t sign = (uint8_t) ((u >> 24) & 0x80u);
+    const float ax = fabsf(x);
+    if (!(ax > 0.0f)) return sign;
+    if (ax >= 448.0f) return sign | 0x7Eu;
+    if (ax < (1.0f / 64.0f)) {
+        const int m = __float2int_rn(ax * 512.0f);
+        return sign | (uint8_t) (m >= 8 ? 0x08u : m);
+    }
+    const uint32_t au = u & 0x7FFFFFFFu;
+    const uint32_t lsb = (au >> 20) & 1u;
+    const uint32_t rounded = au + 0x0007FFFFu + lsb;
+    const uint32_t e = (rounded >> 23) - 120u;
+    const uint32_t m = (rounded >> 20) & 0x07u;
+    const uint8_t code = (uint8_t) ((e << 3) | m);
+    return sign | (code > 0x7Eu ? 0x7Eu : code);
+}
+__device__ __forceinline__ float e4m3_val(uint8_t c) {
+    const uint32_t s = (uint32_t(c) & 0x80u) << 24;
+    const uint32_t e = (c >> 3) & 0x0Fu;
+    const uint32_t m = c & 0x07u;
+    if (e == 0) {
+        const float v = (float) m * (1.0f / 512.0f);
+        return (c & 0x80u) ? -v : v;
+    }
+    const uint32_t f = s | ((e + 120u) << 23) | (m << 20);
+    return __uint_as_float(f);
+}
 #endif
 
 // A head of dim values v (a thread's values those of i = tid, tid + blockDim.x, ...) into row `cell` of an FP8
@@ -1750,10 +1778,256 @@ void ink_attend(const InkAttn& a, void* stream) {
     }
 }
 
+#if defined(__HIPCC__)
+typedef _Float16 ink_h2_vec __attribute__((ext_vector_type(2)));
+
+__device__ __forceinline__ float ink_fdot2(ink_h2_vec a, ink_h2_vec b, float c) {
+#if defined(__GFX9__) && !defined(__gfx906__) && !defined(__gfx908__) && !defined(__gfx90a__) && !defined(__gfx942__)
+    return fmaf((float) a.x, (float) b.x, fmaf((float) a.y, (float) b.y, c));
+#else
+    return __builtin_amdgcn_fdot2(a, b, c, false);
+#endif
+}
+
+__device__ __forceinline__ ink_h2_vec ink_pair(float a, float b) {
+    ink_h2_vec r;
+    r.x = (_Float16) a;
+    r.y = (_Float16) b;
+    return r;
+}
+
+// Fused RDNA2 fdot2 FlashAttention-2 prefill kernel for Inkling 2 (dim=128, n_rel=16, G=1..4, fp8 or fp16 KV).
+// 256 threads = 16 tokens (ty = 0..15) x 16 lanes (tx = 0..15). Each row-group handles all G query heads of one KV
+// head for one token; online softmax stays in registers and no score matrix touches global VRAM.
+template <int G>
+__global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
+    constexpr int TOK = 16, BC = 64, DIM = 128, NR = 16, QS = DIM / 2 + 2, PS = BC / 2 + 2;
+    constexpr int BR = TOK * G;
+    __shared__ __attribute__((aligned(16))) ink_h2_vec Qh[BR * QS];
+    __shared__ __attribute__((aligned(16))) ink_h2_vec Kh[BC * QS];
+    __shared__ __attribute__((aligned(16))) ink_h2_vec Vh[(BC / 2) * DIM];
+    __shared__ __attribute__((aligned(16))) float Rs[BR * NR];
+    ink_h2_vec* Ph = Kh;
+    static_assert(BR * PS <= BC * QS, "Ph fits in Kh");
+
+    const int g = blockIdx.y, t0 = blockIdx.x * TOK, tid = threadIdx.x;
+    const int ty = tid >> 4, tx = tid & 15;
+    const int my_t = t0 + ty;
+    const bool my_live = my_t < a.rows;
+    const long long my_pos = a.pos + my_t;
+
+    // Load Q (rounded to half pairs) and R into LDS
+    for (int i = tid; i < BR * (DIM / 2); i += 256) {
+        const int r = i / (DIM / 2), d = i % (DIM / 2);
+        const int tok = t0 + r / G, head = g * G + r % G;
+        ink_h2_vec v = ink_pair(0.0f, 0.0f);
+        if (tok < a.rows) {
+            const float2 q2 = *reinterpret_cast<const float2*>(a.q + (size_t(tok) * a.n_head + head) * DIM + 2 * d);
+            v = ink_pair(q2.x, q2.y);
+        }
+        Qh[r * QS + d] = v;
+    }
+    for (int i = tid; i < BR * NR; i += 256) {
+        const int r = i / NR, q = i % NR;
+        const int tok = t0 + r / G, head = g * G + r % G;
+        Rs[i] = tok < a.rows ? a.r[(size_t(tok) * a.n_head + head) * NR + q] : 0.0f;
+    }
+
+    float sink[G], m[G], l[G], o[G][8];
+#pragma unroll
+    for (int h = 0; h < G; ++h) {
+        sink[h] = my_live ? a.sink[size_t(my_t) * a.n_head + g * G + h] : 0.0f;
+        m[h] = -INFINITY;
+        l[h] = 0.0f;
+#pragma unroll
+        for (int k = 0; k < 8; ++k) o[h][k] = 0.0f;
+    }
+
+    const int ntok = min(TOK, a.rows - t0);
+    const long long hi = a.pos + ntok;
+    const long long lo = a.window > 0 ? max(0LL, a.pos + t0 - a.window + 1) : 0LL;
+    const __half* kc_h = reinterpret_cast<const __half*>(a.keys);
+    const __half* vc_h = reinterpret_cast<const __half*>(a.vals);
+    const size_t kv8_stride = kv8_row(a.n_kv, DIM);
+
+    for (long long k0 = lo; k0 < hi; k0 += BC) {
+        // 1. Load BC keys into Kh[kc * QS + d]
+        for (int i = tid; i < BC * (DIM / 2); i += 256) {
+            const int kc = i / (DIM / 2), d = i % (DIM / 2);
+            const long long key = k0 + kc;
+            ink_h2_vec kv = ink_pair(0.0f, 0.0f);
+            if (key < hi) {
+                const long long row = a.ring > 0 ? key % a.ring : key;
+                if (a.kv8) {
+                    const uint8_t* rp = (const uint8_t*) a.keys + (size_t) row * kv8_stride;
+                    const float sc = reinterpret_cast<const float*>(rp + (size_t) a.n_kv * DIM)[g];
+                    const uint8_t* bp = rp + (size_t) g * DIM + 2 * d;
+                    kv = ink_pair(e4m3_val(bp[0]) * sc, e4m3_val(bp[1]) * sc);
+                } else {
+                    const __half* hp = kc_h + ((size_t) row * a.n_kv + g) * DIM + 2 * d;
+                    kv = ink_pair(__half2float(hp[0]), __half2float(hp[1]));
+                }
+            }
+            Kh[kc * QS + d] = kv;
+        }
+        __syncthreads();
+
+        // 2. Q @ K^T via fdot2: lane tx computes keys tx, tx+16, tx+32, tx+48
+        float s[G][4];
+#pragma unroll
+        for (int h = 0; h < G; ++h) s[h][0] = s[h][1] = s[h][2] = s[h][3] = 0.0f;
+        for (int d = 0; d < DIM / 2; ++d) {
+            const ink_h2_vec kv0 = Kh[(tx + 0) * QS + d];
+            const ink_h2_vec kv1 = Kh[(tx + 16) * QS + d];
+            const ink_h2_vec kv2 = Kh[(tx + 32) * QS + d];
+            const ink_h2_vec kv3 = Kh[(tx + 48) * QS + d];
+#pragma unroll
+            for (int h = 0; h < G; ++h) {
+                const ink_h2_vec qv = Qh[(ty * G + h) * QS + d];
+                s[h][0] = ink_fdot2(qv, kv0, s[h][0]);
+                s[h][1] = ink_fdot2(qv, kv1, s[h][1]);
+                s[h][2] = ink_fdot2(qv, kv2, s[h][2]);
+                s[h][3] = ink_fdot2(qv, kv3, s[h][3]);
+            }
+        }
+
+        // 3. Relative bias + sink + causal/window mask + online softmax
+        float w[G][4];
+#pragma unroll
+        for (int h = 0; h < G; ++h) {
+            const float* rp = Rs + (ty * G + h) * NR;
+            float mx = -INFINITY;
+#pragma unroll
+            for (int c = 0; c < 4; ++c) {
+                const long long key = k0 + tx + 16 * c;
+                float v = -INFINITY;
+                if (my_live && key <= my_pos && (a.window <= 0 || key > my_pos - a.window)) {
+                    const long long dist = my_pos - key;
+                    float add = 0.0f;
+                    if (dist < a.extent) {
+                        const float4* col = reinterpret_cast<const float4*>(a.rel_bias + (size_t) dist * NR);
+#pragma unroll
+                        for (int q = 0; q < NR / 4; ++q) {
+                            const float4 cb = __ldg(col + q);
+                            add += cb.x * rp[4 * q + 0] + cb.y * rp[4 * q + 1] + cb.z * rp[4 * q + 2] + cb.w * rp[4 * q + 3];
+                        }
+                    }
+                    v = s[h][c] * a.scale + add - sink[h];
+                }
+                s[h][c] = v;
+                mx = fmaxf(mx, v);
+            }
+            mx = fmaxf(mx, __shfl_xor(mx, 1, 16));
+            mx = fmaxf(mx, __shfl_xor(mx, 2, 16));
+            mx = fmaxf(mx, __shfl_xor(mx, 4, 16));
+            mx = fmaxf(mx, __shfl_xor(mx, 8, 16));
+            const float now = fmaxf(m[h], mx);
+            const float base = now == -INFINITY ? 0.0f : now;
+            const float f = expf(m[h] - base);
+            m[h] = now;
+            l[h] *= f;
+#pragma unroll
+            for (int k = 0; k < 8; ++k) o[h][k] *= f;
+#pragma unroll
+            for (int c = 0; c < 4; ++c) {
+                const float wt = __half2float(__float2half(expf(s[h][c] - base)));
+                w[h][c] = wt;
+                l[h] += wt;
+            }
+        }
+        __syncthreads();   // done reading Kh; safe to write Ph (aliasing Kh) and load Vh
+
+        // 4. Write weights into Ph and load V pairs into Vh[p * DIM + d]
+        _Float16* Ph_f16 = reinterpret_cast<_Float16*>(Ph);
+#pragma unroll
+        for (int h = 0; h < G; ++h) {
+            _Float16* dst = Ph_f16 + (ty * G + h) * (PS * 2);
+            dst[tx + 0] = (_Float16) w[h][0];
+            dst[tx + 16] = (_Float16) w[h][1];
+            dst[tx + 32] = (_Float16) w[h][2];
+            dst[tx + 48] = (_Float16) w[h][3];
+        }
+        for (int i = tid; i < (BC / 2) * DIM; i += 256) {
+            const int p = i / DIM, d = i % DIM;
+            const long long key0 = k0 + 2 * p, key1 = key0 + 1;
+            float v0 = 0.0f, v1 = 0.0f;
+            if (key0 < hi) {
+                const long long row0 = a.ring > 0 ? key0 % a.ring : key0;
+                if (a.kv8) {
+                    const uint8_t* rp = (const uint8_t*) a.vals + (size_t) row0 * kv8_stride;
+                    v0 = e4m3_val(rp[(size_t) g * DIM + d]) * reinterpret_cast<const float*>(rp + (size_t) a.n_kv * DIM)[g];
+                } else {
+                    v0 = __half2float(vc_h[((size_t) row0 * a.n_kv + g) * DIM + d]);
+                }
+            }
+            if (key1 < hi) {
+                const long long row1 = a.ring > 0 ? key1 % a.ring : key1;
+                if (a.kv8) {
+                    const uint8_t* rp = (const uint8_t*) a.vals + (size_t) row1 * kv8_stride;
+                    v1 = e4m3_val(rp[(size_t) g * DIM + d]) * reinterpret_cast<const float*>(rp + (size_t) a.n_kv * DIM)[g];
+                } else {
+                    v1 = __half2float(vc_h[((size_t) row1 * a.n_kv + g) * DIM + d]);
+                }
+            }
+            Vh[p * DIM + d] = ink_pair(v0, v1);
+        }
+        __syncthreads();
+
+        // 5. P @ V via fdot2
+        for (int p = 0; p < BC / 2; ++p) {
+            ink_h2_vec pv[G];
+#pragma unroll
+            for (int h = 0; h < G; ++h) pv[h] = Ph[(ty * G + h) * PS + p];
+#pragma unroll
+            for (int k = 0; k < 8; ++k) {
+                const ink_h2_vec vv = Vh[p * DIM + tx + 16 * k];
+#pragma unroll
+                for (int h = 0; h < G; ++h) o[h][k] = ink_fdot2(pv[h], vv, o[h][k]);
+            }
+        }
+        __syncthreads();
+    }
+
+    // 6. Normalize (with extra 0-score softmax term), apply sigmoid gate, and write out
+#pragma unroll
+    for (int h = 0; h < G; ++h) {
+        l[h] += __shfl_xor(l[h], 1, 16);
+        l[h] += __shfl_xor(l[h], 2, 16);
+        l[h] += __shfl_xor(l[h], 4, 16);
+        l[h] += __shfl_xor(l[h], 8, 16);
+        if (!my_live) continue;
+        const float inv = 1.0f / (l[h] + expf(0.0f - m[h]));
+        const size_t at = (size_t(my_t) * a.n_head + g * G + h) * DIM;
+#pragma unroll
+        for (int k = 0; k < 8; ++k) {
+            const int d = tx + 16 * k;
+            float val = o[h][k] * inv;
+            if (a.gate) val *= 1.0f / (1.0f + expf(-a.gate[at + d]));
+            a.out[at + d] = val;
+        }
+    }
+}
+#endif
+
 bool ink_attend_batch(const InkAttn& a, void* stream) {
 #if defined(__HIPCC__)
-    (void) a, (void) stream;
-    return false;   // the kernel is NVIDIA's tensor cores' (INK_FLASH)
+    if (a.rows <= 0) return true;
+    static const bool off = [] {
+        const char* v = std::getenv("STRATA_INK_FLASH");
+        return v && v[0] == '0';
+    }();
+    const int per = a.n_kv > 0 && a.n_head % a.n_kv == 0 ? a.n_head / a.n_kv : 0;
+    if (off) return false;
+    if (a.dim != 128 || a.n_rel != kFlashRel || per < 1 || per > kMaxPer || a.at || a.q8) return false;
+    const dim3 gr(grid((size_t) a.rows, 16), a.n_kv);
+    switch (per) {
+        case 1: ink_flash_hip_kernel<1><<<gr, 256, 0, cs(stream)>>>(a); break;
+        case 2: ink_flash_hip_kernel<2><<<gr, 256, 0, cs(stream)>>>(a); break;
+        case 3: ink_flash_hip_kernel<3><<<gr, 256, 0, cs(stream)>>>(a); break;
+        default: ink_flash_hip_kernel<4><<<gr, 256, 0, cs(stream)>>>(a); break;
+    }
+    launched("ink_flash_hip");
+    return true;
 #else
     if (a.rows <= 0) return true;
     static const bool off = [] {   // STRATA_INK_FLASH=0: attend_batch()'s path

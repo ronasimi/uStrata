@@ -242,9 +242,9 @@ void Mellum::alloc_caches() {
     chunk_ = (int) std::clamp<size_t>(kScoreFloats / ((size_t) max_head_ * opt_.max_context), 1, (size_t) rows_);
 }
 
-// Per-token buffers hold rows_ tokens, row after row, sized for the layer with the most query heads.
+// Per-token buffers hold buf_rows_ tokens, row after row, sized for the layer with the most query heads.
 void Mellum::assign_scratch() {
-    const size_t n = (size_t) rows_, heads = n * max_head_ * head_dim_, kv = n * n_kv_ * head_dim_;
+    const size_t n = (size_t) buf_rows_, heads = n * max_head_ * head_dim_, kv = n * n_kv_ * head_dim_;
     qraw_ = fbuf(heads);
     q_ = fbuf(heads);
     kraw_ = fbuf(kv);
@@ -253,10 +253,13 @@ void Mellum::assign_scratch() {
     att_ = fbuf(heads);
     score_n_ = (size_t) chunk_ * max_head_ * opt_.max_context;
     score_ = fbuf(score_n_);
-    if (rows_ >= kStageRows) awork_ = fbuf(heads + heads / 2 + 1 + 3 * n * max_head_);   // a prompt batch's attention
-    if (rows_ >= kStageRows && opt_.kv_format == KvFmt::kQ8_0) {
+    awork_ = buf_rows_ >= kStageRows ? fbuf(heads + heads / 2 + 1 + 3 * n * max_head_) : nullptr;   // a prompt batch's attention
+    if (buf_rows_ >= kStageRows && opt_.kv_format == KvFmt::kQ8_0) {
         work_halves_ = kQ8WorkRows * (size_t) n_kv_ * head_dim_;
         q8w_ = fbuf((2 * work_halves_ + 1) / 2);
+    } else {
+        work_halves_ = 0;
+        q8w_ = nullptr;
     }
 }
 

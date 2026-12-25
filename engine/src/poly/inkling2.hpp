@@ -37,6 +37,7 @@ protected:
     size_t extra_bytes() const override;
     void load_extra(const uint8_t* src, int64_t pos) override;
     void alloc_caches() override;
+    bool scratch_layouts() const override { return true; }
     void assign_scratch() override;
     int widest() const override;
     int streams() const override { return 1; }
