@@ -8,10 +8,8 @@
   "--kv",
   "fp8",
   "--attn-requant",
-  "q4_0",
+  "q5_0",
   "--loop-bf16",
-  "--tail-skip",
-  "4",
   "--vram-pool",
   "--vram-reserve-mib",
   "256",
@@ -48,5 +46,11 @@
   "STRATA_POLY_PIN_MMAP": "1",
   "STRATA_POLY_CPU_IQ8": "1"
  },
- "reasoning_budget_tokens": 8192
+ "reasoning_budget_tokens": 8192,
+ "sampling": {
+  "temperature": 0.7,
+  "top_p": 0.95,
+  "presence_penalty": 0.5,
+  "repetition_penalty": 1.05
+ }
 }
