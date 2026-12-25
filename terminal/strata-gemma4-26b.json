@@ -45,7 +45,7 @@
  },
  "env": {
   "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
-  "STRATA_POLY_PIN_MMAP": "1"
+  "STRATA_POLY_PIN_MMAP": "0"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {
