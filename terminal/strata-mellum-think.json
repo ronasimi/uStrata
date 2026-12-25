@@ -4,7 +4,7 @@
   "--model",
   "/home/ron/.models/Mellum2.1-Thinking-MTP-static-Q3_K_M.gguf",
   "--max-context",
-  "65536",
+  "131072",
   "--kv",
   "q8_0",
   "--expert-swaps",
@@ -28,7 +28,7 @@
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/think/tokenizer",
  "model_name": "mellum-think",
- "display_name": "Mellum 2.1 Thinking-MTP Q3_K_M (tuned, 64k)",
+ "display_name": "Mellum 2.1 Thinking-MTP Q3_K_M (tuned, 128k)",
  "log": "/home/ron/repos/ministrata1034/terminal/strata-mellum-think.log",
  "lib_dirs": [
   "/opt/rocm/lib"

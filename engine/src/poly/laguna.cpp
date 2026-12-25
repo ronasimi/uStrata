@@ -182,7 +182,7 @@ void Laguna::load_layer(int il) {
     B.yarn = !B.swa && yarn_on_;
     L.attn_norm = f32("attn_norm.weight", n_embd_);
     L.ffn_norm = f32("ffn_norm.weight", n_embd_);
-    L.fixed = true;   // the attention's launches read the position on the card when they are recorded
+    L.fixed = B.swa || kv_ring() == 0;   // streamed full layers issue host-driven DMAs in attn_stream()
     B.wq = mat("attn_q.weight", n_embd_, (int64_t) B.n_head * head_dim_);
     B.wk = mat("attn_k.weight", n_embd_, (int64_t) n_kv_ * head_dim_);
     B.wv = mat("attn_v.weight", n_embd_, (int64_t) n_kv_ * head_dim_);
@@ -210,8 +210,22 @@ void Laguna::load_layer(int il) {
     }
 }
 
+Laguna::~Laguna() {
+    if (kv_stream_) cudaStreamSynchronize(cs(kv_stream_));
+    if (kv_store_ev_) cudaEventDestroy((cudaEvent_t) kv_store_ev_);
+    for (int b = 0; b < 2; ++b) {
+        if (kv_ev_[b]) cudaEventDestroy((cudaEvent_t) kv_ev_[b]);
+        if (kv_use_ev_[b]) cudaEventDestroy((cudaEvent_t) kv_use_ev_[b]);
+    }
+    if (kv_stream_) cudaStreamDestroy(cs(kv_stream_));
+}
+
 // The caches: a full layer keeps a row a position, a window layer a ring of the rows a call can read (Flint's).
 void Laguna::alloc_caches() {
+    const int kv_r = kv_ring();
+    if (kv_r > 0)
+        std::fprintf(stderr, "strata-poly: laguna KV resident: %d cells in VRAM, %d in pinned RAM (ping-pong streaming)\n",
+                     kv_r, opt_.max_context);
     ring_ = window_ > 0 ? std::min(opt_.max_context, window_ + rows_) : 0;
     keep_ = std::min(window_, ring_);
     const bool q8 = opt_.kv_format == KvFmt::kQ8_0;
@@ -255,12 +269,53 @@ void Laguna::alloc_caches() {
             B.k_scales = (uint16_t*) kv_alloc(scale_row, 1);
             B.v_codes = (int8_t*) kv_alloc(row, 1);
             B.v_scales = (uint16_t*) kv_alloc(scale_row, 1);
+            if (kv_r > 0 && !B.h_k_codes) {
+                const size_t full = (size_t) opt_.max_context;
+                B.h_k_codes = (int8_t*) hmalloc(full * row, "pinned RAM laguna k_codes");
+                B.h_k_scales = (uint16_t*) hmalloc(full * scale_row, "pinned RAM laguna k_scales");
+                B.h_v_codes = (int8_t*) hmalloc(full * row, "pinned RAM laguna v_codes");
+                B.h_v_scales = (uint16_t*) hmalloc(full * scale_row, "pinned RAM laguna v_scales");
+            }
         } else {
             B.keys = (uint16_t*) kv_alloc(row * sizeof(uint16_t), 1);
             B.vals = (uint16_t*) kv_alloc(row * sizeof(uint16_t), 1);
+            if (kv_r > 0 && !B.h_keys) {
+                const size_t full = (size_t) opt_.max_context;
+                B.h_keys = (uint16_t*) hmalloc(full * row * sizeof(uint16_t), "pinned RAM laguna keys");
+                B.h_vals = (uint16_t*) hmalloc(full * row * sizeof(uint16_t), "pinned RAM laguna vals");
+            }
         }
     }
-    chunk_ = (int) std::clamp<size_t>(kScoreFloats / ((size_t) max_head_ * opt_.max_context), 1, (size_t) rows_);
+    const int score_ctx = kv_r > 0 ? std::max(kv_r, kv_stage_rows()) : opt_.max_context;
+    chunk_ = (int) std::clamp<size_t>(kScoreFloats / ((size_t) max_head_ * score_ctx), 1, (size_t) rows_);
+    if (kv_r > 0 && !kv_stream_) {
+        const size_t srows = (size_t) kv_stage_rows();
+        for (int b = 0; b < 2; ++b) {
+            KvStage& S = kv_stage_[b];
+            if (q8) {
+                S.k_codes = (int8_t*) dmalloc(srows * row, "KV ping-pong k_codes");
+                S.k_scales = (uint16_t*) dmalloc(srows * scale_row, "KV ping-pong k_scales");
+                S.v_codes = (int8_t*) dmalloc(srows * row, "KV ping-pong v_codes");
+                S.v_scales = (uint16_t*) dmalloc(srows * scale_row, "KV ping-pong v_scales");
+            } else {
+                S.keys = (uint16_t*) dmalloc(srows * row * sizeof(uint16_t), "KV ping-pong keys");
+                S.vals = (uint16_t*) dmalloc(srows * row * sizeof(uint16_t), "KV ping-pong vals");
+            }
+        }
+        cudaStream_t kst = nullptr;
+        ck(cudaStreamCreateWithFlags(&kst, cudaStreamNonBlocking), "kv_stream");
+        kv_stream_ = kst;
+        for (int b = 0; b < 2; ++b) {
+            cudaEvent_t ev = nullptr, uev = nullptr;
+            ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "kv_ev");
+            ck(cudaEventCreateWithFlags(&uev, cudaEventDisableTiming), "kv_use_ev");
+            kv_ev_[b] = ev;
+            kv_use_ev_[b] = uev;
+        }
+        cudaEvent_t sev = nullptr;
+        ck(cudaEventCreateWithFlags(&sev, cudaEventDisableTiming), "kv_store_ev");
+        kv_store_ev_ = sev;
+    }
 }
 
 // Per-token buffers hold rows_ tokens, row after row, sized for the layer with the most query heads.
@@ -273,12 +328,18 @@ void Laguna::assign_scratch() {
     v_ = fbuf(kv);
     att_ = fbuf(heads);
     gate_ = fbuf(n * max_gate_);
-    score_n_ = (size_t) chunk_ * max_head_ * opt_.max_context;
+    const int kv_r = kv_ring();
+    const int score_ctx = kv_r > 0 ? std::max(kv_r, kv_stage_rows()) : opt_.max_context;
+    score_n_ = (size_t) chunk_ * max_head_ * score_ctx;
     score_ = fbuf(score_n_);
     if (rows_ >= kStageRows) awork_ = fbuf(heads + heads / 2 + 1 + 3 * n * max_head_);   // a prompt batch's attention
     if (rows_ >= kStageRows && opt_.kv_format == KvFmt::kQ8_0) {
         work_halves_ = kQ8WorkRows * (size_t) n_kv_ * head_dim_;
         q8w_ = fbuf((2 * work_halves_ + 1) / 2);
+    }
+    if (kv_r > 0) {
+        part_out_ = fbuf(heads);
+        part_ml_ = fbuf(4 * n * max_head_);
     }
 }
 
@@ -298,6 +359,8 @@ void Laguna::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
     if (first < 0 || n < 0 || first + n > opt_.max_context)
         throw std::logic_error("save_rows: the rows are outside the context");
     ck(cudaStreamSynchronize(cs(st_)), "save rows");
+    if (kv_stream_) ck(cudaStreamSynchronize(cs(kv_stream_)), "save rows kv_stream");
+    const int kv_r = kv_ring();
     const bool q8 = opt_.kv_format == KvFmt::kQ8_0;
     const size_t code_row = (size_t) n_kv_ * head_dim_ * (q8 ? 1 : sizeof(uint16_t));
     const size_t scale_row = q8 ? (size_t) n_kv_ * (head_dim_ / 32) * sizeof(uint16_t) : 0;
@@ -305,6 +368,18 @@ void Laguna::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
     const size_t n_c = (size_t) n * code_row, n_s = (size_t) n * scale_row;
     for (const Block& B : blocks_) {
         if (B.swa || n == 0 || !(q8 ? B.k_codes != nullptr : B.keys != nullptr)) continue;
+        if (kv_r > 0) {
+            if (q8) {
+                std::memcpy(dst, (const uint8_t*) B.h_k_codes + at_c, n_c); dst += n_c;
+                std::memcpy(dst, (const uint8_t*) B.h_k_scales + at_s, n_s); dst += n_s;
+                std::memcpy(dst, (const uint8_t*) B.h_v_codes + at_c, n_c); dst += n_c;
+                std::memcpy(dst, (const uint8_t*) B.h_v_scales + at_s, n_s); dst += n_s;
+            } else {
+                std::memcpy(dst, (const uint8_t*) B.h_keys + at_c, n_c); dst += n_c;
+                std::memcpy(dst, (const uint8_t*) B.h_vals + at_c, n_c); dst += n_c;
+            }
+            continue;
+        }
         if (q8) {
             ck(cudaMemcpy(dst, (const uint8_t*) B.k_codes + at_c, n_c, cudaMemcpyDeviceToHost), "save rows");
             dst += n_c;
@@ -323,11 +398,42 @@ void Laguna::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
     }
 }
 
+void Laguna::sync_hot_ring(int64_t pos) {
+    const int ring = kv_ring();
+    if (ring <= 0 || pos <= 0) return;
+    ck(cudaStreamSynchronize(cs(st_)), "sync_hot_ring");
+    if (kv_stream_) ck(cudaStreamSynchronize(cs(kv_stream_)), "sync_hot_ring kv_stream");
+    const int64_t first = std::max<int64_t>(0, pos - ring);
+    cover(std::min<int64_t>(pos, ring));
+    const bool q8 = opt_.kv_format == KvFmt::kQ8_0;
+    const size_t code_row = (size_t) n_kv_ * head_dim_ * (q8 ? 1 : sizeof(uint16_t));
+    const size_t scale_row = q8 ? (size_t) n_kv_ * (head_dim_ / 32) * sizeof(uint16_t) : 0;
+    for (const Block& B : blocks_) {
+        if (B.swa || !(q8 ? B.k_codes != nullptr : B.keys != nullptr)) continue;
+        for (int64_t p = first; p < pos;) {
+            const int slot = (int) (p % ring);
+            const int m = (int) std::min<int64_t>(pos - p, ring - slot);
+            if (q8) {
+                ck(cudaMemcpy((uint8_t*) B.k_codes + (size_t) slot * code_row, (const uint8_t*) B.h_k_codes + (size_t) p * code_row, (size_t) m * code_row, cudaMemcpyHostToDevice), "sync hot k_codes");
+                ck(cudaMemcpy((uint8_t*) B.k_scales + (size_t) slot * scale_row, (const uint8_t*) B.h_k_scales + (size_t) p * scale_row, (size_t) m * scale_row, cudaMemcpyHostToDevice), "sync hot k_scales");
+                ck(cudaMemcpy((uint8_t*) B.v_codes + (size_t) slot * code_row, (const uint8_t*) B.h_v_codes + (size_t) p * code_row, (size_t) m * code_row, cudaMemcpyHostToDevice), "sync hot v_codes");
+                ck(cudaMemcpy((uint8_t*) B.v_scales + (size_t) slot * scale_row, (const uint8_t*) B.h_v_scales + (size_t) p * scale_row, (size_t) m * scale_row, cudaMemcpyHostToDevice), "sync hot v_scales");
+            } else {
+                ck(cudaMemcpy((uint8_t*) B.keys + (size_t) slot * code_row, (const uint8_t*) B.h_keys + (size_t) p * code_row, (size_t) m * code_row, cudaMemcpyHostToDevice), "sync hot keys");
+                ck(cudaMemcpy((uint8_t*) B.vals + (size_t) slot * code_row, (const uint8_t*) B.h_vals + (size_t) p * code_row, (size_t) m * code_row, cudaMemcpyHostToDevice), "sync hot vals");
+            }
+            p += m;
+        }
+    }
+}
+
 void Laguna::load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) {
     if (from < 0 || first < from || n < 0 || first + n > from + count || first + n > opt_.max_context)
         throw std::logic_error("load_rows: the rows are outside what was saved");
-    cover(first + n);
+    const int kv_r = kv_ring();
+    cover(kv_r > 0 ? std::min<int64_t>(first + n, kv_r) : first + n);
     ck(cudaStreamSynchronize(cs(st_)), "load rows");
+    if (kv_stream_) ck(cudaStreamSynchronize(cs(kv_stream_)), "load rows kv_stream");
     const bool q8 = opt_.kv_format == KvFmt::kQ8_0;
     const size_t code_row = (size_t) n_kv_ * head_dim_ * (q8 ? 1 : sizeof(uint16_t));
     const size_t scale_row = q8 ? (size_t) n_kv_ * (head_dim_ / 32) * sizeof(uint16_t) : 0;
@@ -337,6 +443,18 @@ void Laguna::load_card_rows(const uint8_t* src, int64_t from, int64_t count, int
     const size_t all_c = (size_t) count * code_row, all_s = (size_t) count * scale_row;
     for (const Block& B : blocks_) {
         if (B.swa || n == 0 || !(q8 ? B.k_codes != nullptr : B.keys != nullptr)) continue;
+        if (kv_r > 0) {
+            if (q8) {
+                std::memcpy((uint8_t*) B.h_k_codes + at_c, src + sk_c, n_c); src += all_c;
+                std::memcpy((uint8_t*) B.h_k_scales + at_s, src + sk_s, n_s); src += all_s;
+                std::memcpy((uint8_t*) B.h_v_codes + at_c, src + sk_c, n_c); src += all_c;
+                std::memcpy((uint8_t*) B.h_v_scales + at_s, src + sk_s, n_s); src += all_s;
+            } else {
+                std::memcpy((uint8_t*) B.h_keys + at_c, src + sk_c, n_c); src += all_c;
+                std::memcpy((uint8_t*) B.h_vals + at_c, src + sk_c, n_c); src += all_c;
+            }
+            continue;
+        }
         if (q8) {
             ck(cudaMemcpy((uint8_t*) B.k_codes + at_c, src + sk_c, n_c, cudaMemcpyHostToDevice), "load rows");
             src += all_c;
@@ -353,6 +471,7 @@ void Laguna::load_card_rows(const uint8_t* src, int64_t from, int64_t count, int
             src += all_c;
         }
     }
+    if (kv_r > 0 && n > 0) sync_hot_ring(first + n);
 }
 
 // The last keep_ positions before `pos` as runs of a ring's rows: f(the run's place among the keep_, its first
@@ -438,24 +557,50 @@ void Laguna::load_extra(const uint8_t* src, int64_t pos) {
 int Laguna::head_key(int il, int n) const { return blocks_[(size_t) il].swa ? 0 : room_key(n); }
 
 // A side of a layer's cache: a full layer's at the positions, a window layer's at their places in the ring.
+// Under --kv-resident, a full layer writes modulo kv_ring() AND mirrors each chunk to its pinned host copy
+// before any subsequent chunk can wrap around and overwrite those ring slots.
 void Laguna::store(const float* x, const Block& B, int64_t pos, int n, bool value) {
     const int width = n_kv_ * head_dim_;
+    const int kv_r = B.swa ? 0 : kv_ring();
+    const int r = B.swa ? ring_ : kv_r;
     if (opt_.kv_format == KvFmt::kQ8_0) {
         int8_t* codes = value ? B.v_codes : B.k_codes;
         uint16_t* scales = value ? B.v_scales : B.k_scales;
         if (recording_) return store_q8_at(x, codes, scales, width, at_, n, B.swa ? ring_ : 0, st_);
-        if (!B.swa) return store_q8(x, codes, scales, width, pos, n, st_);
-        const int at = (int) (pos % ring_), head = std::min(n, ring_ - at);
-        store_q8(x, codes, scales, width, at, head, st_);
-        if (head < n) store_q8(x + (size_t) head * width, codes, scales, width, 0, n - head, st_);
+        if (r == 0) return store_q8(x, codes, scales, width, pos, n, st_);
+        const size_t crow = (size_t) width, srow = (size_t) (width / 32) * sizeof(uint16_t);
+        int8_t* h_c = value ? B.h_v_codes : B.h_k_codes;
+        uint16_t* h_s = value ? B.h_v_scales : B.h_k_scales;
+        for (int off = 0; off < n;) {
+            const int at = (int) ((pos + off) % r);
+            const int m = std::min(n - off, r - at);
+            store_q8(x + (size_t) off * width, codes, scales, width, at, m, st_);
+            if (kv_r > 0) {
+                ck(cudaMemcpyAsync(h_c + (size_t) (pos + off) * crow, codes + (size_t) at * crow, (size_t) m * crow,
+                                   cudaMemcpyDeviceToHost, cs(st_)), "kv store h_codes");
+                ck(cudaMemcpyAsync((uint8_t*) h_s + (size_t) (pos + off) * srow, (const uint8_t*) scales + (size_t) at * srow,
+                                   (size_t) m * srow, cudaMemcpyDeviceToHost, cs(st_)), "kv store h_scales");
+            }
+            off += m;
+        }
+        if (kv_r > 0 && value && kv_store_ev_) ck(cudaEventRecord((cudaEvent_t) kv_store_ev_, cs(st_)), "kv_store_ev");
         return;
     }
     uint16_t* cache = value ? B.vals : B.keys;
     if (recording_) return store_f16_at(x, cache, width, at_, n, B.swa ? ring_ : 0, st_);
-    if (!B.swa) return store_f16(x, cache, width, pos, n, st_);
-    const int at = (int) (pos % ring_), head = std::min(n, ring_ - at);
-    store_f16(x, cache, width, at, head, st_);
-    if (head < n) store_f16(x + (size_t) head * width, cache, width, 0, n - head, st_);
+    if (r == 0) return store_f16(x, cache, width, pos, n, st_);
+    const size_t row = (size_t) width * sizeof(uint16_t);
+    uint16_t* h_p = value ? B.h_vals : B.h_keys;
+    for (int off = 0; off < n;) {
+        const int at = (int) ((pos + off) % r);
+        const int m = std::min(n - off, r - at);
+        store_f16(x + (size_t) off * width, cache, width, at, m, st_);
+        if (kv_r > 0)
+            ck(cudaMemcpyAsync((uint8_t*) h_p + (size_t) (pos + off) * row, (const uint8_t*) cache + (size_t) at * row,
+                               (size_t) m * row, cudaMemcpyDeviceToHost, cs(st_)), "kv store h_f16");
+        off += m;
+    }
+    if (kv_r > 0 && value && kv_store_ev_) ck(cudaEventRecord((cudaEvent_t) kv_store_ev_, cs(st_)), "kv_store_ev");
 }
 
 // A head's norm and its turn, the layer's kind: a full layer of a scaled file by YaRN, else plain RoPE.  Without
@@ -505,6 +650,12 @@ void Laguna::attn(Block& B, int64_t pos, int n) {
     lin(B.wg, xn_, gate_, n, xq_);
     store(k_, B, pos, n, false);
     store(v_, B, pos, n, true);
+    if (!B.swa && kv_ring() > 0) {
+        attn_stream(B, pos, n);
+        gate(B, n);
+        lin(B.wo, att_, ao_, n);
+        return;
+    }
     const float scale = 1.f / std::sqrt((float) head_dim_);
     const int window = B.swa ? window_ : 0, ring = B.swa ? ring_ : 0;
     const bool q8 = opt_.kv_format == KvFmt::kQ8_0;
@@ -522,6 +673,128 @@ void Laguna::attn(Block& B, int64_t pos, int n) {
                score_n_);   // score_ holds the flash-decoding partial sums (STRATA_HIP_SPLIT_ATTEND)
     gate(B, n);
     lin(B.wo, att_, ao_, n);
+}
+
+void Laguna::start_kv_stage_dma(const Block& B, int buf, int64_t row0, int m, bool wait_store) {
+    if (m <= 0) return;
+    if (wait_store && kv_store_ev_) ck(cudaStreamWaitEvent(cs(kv_stream_), (cudaEvent_t) kv_store_ev_, 0), "wait kv store");
+    ck(cudaStreamWaitEvent(cs(kv_stream_), (cudaEvent_t) kv_use_ev_[buf], 0), "wait kv stage free");
+    KvStage& S = kv_stage_[buf];
+    if (opt_.kv_format == KvFmt::kQ8_0) {
+        const size_t crow = (size_t) n_kv_ * head_dim_;
+        const size_t srow = (size_t) n_kv_ * (head_dim_ / 32) * sizeof(uint16_t);
+        ck(cudaMemcpyAsync(S.k_codes, (const uint8_t*) B.h_k_codes + (size_t) row0 * crow, (size_t) m * crow,
+                           cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage k_codes");
+        ck(cudaMemcpyAsync(S.k_scales, (const uint8_t*) B.h_k_scales + (size_t) row0 * srow, (size_t) m * srow,
+                           cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage k_scales");
+        ck(cudaMemcpyAsync(S.v_codes, (const uint8_t*) B.h_v_codes + (size_t) row0 * crow, (size_t) m * crow,
+                           cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage v_codes");
+        ck(cudaMemcpyAsync(S.v_scales, (const uint8_t*) B.h_v_scales + (size_t) row0 * srow, (size_t) m * srow,
+                           cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage v_scales");
+    } else {
+        const size_t row = (size_t) n_kv_ * head_dim_ * sizeof(uint16_t);
+        ck(cudaMemcpyAsync(S.keys, (const uint8_t*) B.h_keys + (size_t) row0 * row, (size_t) m * row,
+                           cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage keys");
+        ck(cudaMemcpyAsync(S.vals, (const uint8_t*) B.h_vals + (size_t) row0 * row, (size_t) m * row,
+                           cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage vals");
+    }
+    ck(cudaEventRecord((cudaEvent_t) kv_ev_[buf], cs(kv_stream_)), "kv stage ready");
+}
+
+void Laguna::attn_piece(const Block& B, const uint16_t* kc, const uint16_t* vc, Kvq8 kq, Kvq8 vq, int64_t pos, int n,
+                        bool whole, const float* q, float* out, float* ml_out) {
+    const float scale = 1.f / std::sqrt((float) head_dim_);
+    const bool q8 = opt_.kv_format == KvFmt::kQ8_0;
+    if (n >= kStageRows) {
+        attend_batch(blas_, q, kc, vc, pos, n, score_, score_n_, awork_, out, head_dim_, B.n_head, n_kv_, scale, st_,
+                     0, 0, whole, kq, vq, q8 ? (uint16_t*) q8w_ : nullptr,
+                     q8 ? (uint16_t*) q8w_ + work_halves_ : nullptr, q8 ? work_halves_ : 0, nullptr, ml_out);
+        return;
+    }
+    attend(q, kc, vc, pos, n, score_, chunk_, out, head_dim_, B.n_head, n_kv_, scale, st_, 0, 0, whole, nullptr, 0,
+           score_n_, kq, vq, nullptr, score_n_, ml_out);
+}
+
+void Laguna::attn_stream(Block& B, int64_t pos, int n) {
+    const int ring = kv_ring();
+    const bool q8 = opt_.kv_format == KvFmt::kQ8_0;
+    const float scale = 1.f / std::sqrt((float) head_dim_);
+    const Kvq8 kq = q8 ? Kvq8{B.k_codes, B.k_scales} : Kvq8{};
+    const Kvq8 vq = q8 ? Kvq8{B.v_codes, B.v_scales} : Kvq8{};
+    if (pos + n <= ring) {
+        if (n >= kStageRows)
+            attend_batch(blas_, q_, q8 ? nullptr : B.keys, q8 ? nullptr : B.vals, pos, n, score_, score_n_, awork_,
+                         att_, head_dim_, B.n_head, n_kv_, scale, st_, 0, 0, false, kq, vq,
+                         q8 ? (uint16_t*) q8w_ : nullptr, q8 ? (uint16_t*) q8w_ + work_halves_ : nullptr,
+                         q8 ? work_halves_ : 0);
+        else
+            attend(q_, q8 ? nullptr : B.keys, q8 ? nullptr : B.vals, pos, n, score_, chunk_, att_, head_dim_, B.n_head,
+                   n_kv_, scale, st_, 0, 0, false, nullptr, 0, score_n_, kq, vq, nullptr, score_n_);
+        return;
+    }
+
+    const int64_t total = pos + n;
+    const int64_t cold = total - ring;
+    const int stage_rows = kv_stage_rows();
+    const size_t kv_stride = (size_t) n_kv_ * head_dim_;
+    const size_t s_stride = kv_stride / 32;
+    const size_t hq = (size_t) B.n_head * head_dim_;
+    float* acc_ml = part_ml_;
+    float* piece_ml = part_ml_ + 2 * (size_t) n * B.n_head;
+
+    const auto eval_piece = [&](const uint16_t* kc, const uint16_t* vc, Kvq8 kp, Kvq8 vp, int64_t r0, int m,
+                                bool first_piece) {
+        const int t0 = (int) std::clamp<int64_t>(r0 - pos, 0, n);
+        const int t1 = (int) std::clamp<int64_t>(r0 + m - pos, 0, n);
+        const int n_causal = t1 - t0;
+        const int n_full = n - t1;
+        if (n_causal > 0) {
+            const float* q_sub = q_ + (size_t) t0 * hq;
+            float* dst_out = first_piece ? (att_ + (size_t) t0 * hq) : part_out_;
+            float* dst_ml = first_piece ? (acc_ml + 2 * (size_t) t0 * B.n_head) : piece_ml;
+            attn_piece(B, kc, vc, kp, vp, (pos + t0) - r0, n_causal, false, q_sub, dst_out, dst_ml);
+            if (!first_piece)
+                merge_attn_piece(att_ + (size_t) t0 * hq, acc_ml + 2 * (size_t) t0 * B.n_head, part_out_, piece_ml,
+                                 n_causal, B.n_head, head_dim_, st_);
+        }
+        if (n_full > 0) {
+            const float* q_sub = q_ + (size_t) t1 * hq;
+            float* dst_out = first_piece ? (att_ + (size_t) t1 * hq) : part_out_;
+            float* dst_ml = first_piece ? (acc_ml + 2 * (size_t) t1 * B.n_head) : piece_ml;
+            attn_piece(B, kc, vc, kp, vp, (int64_t) m - n_full, n_full, true, q_sub, dst_out, dst_ml);
+            if (!first_piece)
+                merge_attn_piece(att_ + (size_t) t1 * hq, acc_ml + 2 * (size_t) t1 * B.n_head, part_out_, piece_ml,
+                                 n_full, B.n_head, head_dim_, st_);
+        }
+    };
+
+    const int m0 = (int) std::min<int64_t>(cold, stage_rows);
+    start_kv_stage_dma(B, 0, 0, m0, true);
+    for (int64_t c0 = 0, step = 0, step_idx = 0; c0 < cold; c0 += step, ++step_idx) {
+        const int buf = (int) (step_idx & 1);
+        step = std::min<int64_t>(cold - c0, stage_rows);
+        if (c0 + step < cold) {
+            const int64_t next_c0 = c0 + step;
+            const int next_m = (int) std::min<int64_t>(cold - next_c0, stage_rows);
+            start_kv_stage_dma(B, buf ^ 1, next_c0, next_m, true);
+        }
+        ck(cudaStreamWaitEvent(cs(st_), (cudaEvent_t) kv_ev_[buf], 0), "wait kv stage");
+        const KvStage& S = kv_stage_[buf];
+        eval_piece(q8 ? nullptr : S.keys, q8 ? nullptr : S.vals, q8 ? Kvq8{S.k_codes, S.k_scales} : Kvq8{},
+                   q8 ? Kvq8{S.v_codes, S.v_scales} : Kvq8{}, c0, (int) step, c0 == 0);
+        ck(cudaEventRecord((cudaEvent_t) kv_use_ev_[buf], cs(st_)), "kv stage used");
+    }
+
+    const int p0 = (int) (cold % ring);
+    const int m1 = ring - p0;
+    const int m2 = p0;
+    eval_piece(q8 ? nullptr : B.keys + (size_t) p0 * kv_stride, q8 ? nullptr : B.vals + (size_t) p0 * kv_stride,
+               q8 ? Kvq8{B.k_codes + (size_t) p0 * kv_stride, B.k_scales + (size_t) p0 * s_stride} : Kvq8{},
+               q8 ? Kvq8{B.v_codes + (size_t) p0 * kv_stride, B.v_scales + (size_t) p0 * s_stride} : Kvq8{}, cold, m1,
+               false);
+    if (m2 > 0)
+        eval_piece(q8 ? nullptr : B.keys, q8 ? nullptr : B.vals, q8 ? Kvq8{B.k_codes, B.k_scales} : Kvq8{},
+                   q8 ? Kvq8{B.v_codes, B.v_scales} : Kvq8{}, cold + m1, m2, false);
 }
 
 // step()'s rows, each of its own sequence: the products for all of them at once, and a row at a time the turn (it

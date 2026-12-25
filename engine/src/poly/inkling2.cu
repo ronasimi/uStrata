@@ -1868,8 +1868,8 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
     }
 
     const int ntok = min(TOK, a.rows - t0);
-    const long long hi = a.pos + ntok;
-    const long long lo = a.window > 0 ? max(0LL, a.pos + t0 - a.window + 1) : 0LL;
+    const long long hi = a.n_keys > 0 ? (long long) a.n_keys : (a.pos + ntok);
+    const long long lo = a.n_keys > 0 ? 0LL : (a.window > 0 ? max(0LL, a.pos + t0 - a.window + 1) : 0LL);
     const __half* kc_h = reinterpret_cast<const __half*>(a.keys);
     const __half* vc_h = reinterpret_cast<const __half*>(a.vals);
     const size_t kv8_stride = kv8_row(a.n_kv, DIM);
@@ -1920,8 +1920,9 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
         bool key_ok[4], key_has_rb[4];
 #pragma unroll
         for (int c = 0; c < 4; ++c) {
-            const long long key = k0 + tx + 16 * c;
-            key_ok[c] = my_live && key <= my_pos && (a.window <= 0 || key > my_pos - a.window);
+            const long long local_key = k0 + tx + 16 * c;
+            const long long key = a.key_offset + local_key;
+            key_ok[c] = my_live && local_key < hi && key <= my_pos && (a.window <= 0 || key > my_pos - a.window);
             const long long dist = my_pos - key;
             key_has_rb[c] = key_ok[c] && dist < a.extent;
             if (key_has_rb[c]) {
@@ -2023,7 +2024,7 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
         __syncthreads();
     }
 
-    // 6. Normalize (with extra 0-score softmax term), apply sigmoid gate, and write out
+    // 6. Normalize (with extra 0-score softmax term unless ml_out requests un-sinked piece output), apply sigmoid gate
 #pragma unroll
     for (int h = 0; h < G; ++h) {
         l[h] += __shfl_xor(l[h], 1, 16);
@@ -2031,18 +2032,59 @@ __global__ void __launch_bounds__(256) ink_flash_hip_kernel(InkAttn a) {
         l[h] += __shfl_xor(l[h], 4, 16);
         l[h] += __shfl_xor(l[h], 8, 16);
         if (!my_live) continue;
-        const float inv = 1.0f / (l[h] + expf(0.0f - m[h]));
         const size_t at = (size_t(my_t) * a.n_head + g * G + h) * DIM;
+        if (a.ml_out) {
+            if (tx == 0) {
+                const size_t ml_at = (size_t(my_t) * a.n_head + g * G + h) * 2;
+                a.ml_out[ml_at + 0] = m[h];
+                a.ml_out[ml_at + 1] = l[h];
+            }
+            const float inv = l[h] > 0.0f ? (1.0f / l[h]) : 0.0f;
 #pragma unroll
-        for (int k = 0; k < 8; ++k) {
-            const int d = tx + 16 * k;
-            float val = o[h][k] * inv;
-            if (a.gate) val *= 1.0f / (1.0f + expf(-a.gate[at + d]));
-            a.out[at + d] = val;
+            for (int k = 0; k < 8; ++k) {
+                const int d = tx + 16 * k;
+                a.out[at + d] = o[h][k] * inv;
+            }
+        } else {
+            const float inv = 1.0f / (l[h] + expf(0.0f - m[h]));
+#pragma unroll
+            for (int k = 0; k < 8; ++k) {
+                const int d = tx + 16 * k;
+                float val = o[h][k] * inv;
+                if (a.gate) val *= 1.0f / (1.0f + expf(-a.gate[at + d]));
+                a.out[at + d] = val;
+            }
         }
     }
 }
+
+__global__ void ink_stream_finalize_kernel(float* __restrict__ out, const float* __restrict__ ml,
+                                           const float* __restrict__ gate, int n_head, int dim) {
+    const int row = blockIdx.y, head = blockIdx.x, d = threadIdx.x;
+    if (d >= dim) return;
+    const size_t ml_at = (size_t(row) * n_head + head) * 2;
+    const float m = ml[ml_at + 0];
+    const float l = ml[ml_at + 1];
+    const float sink_scale = l > 0.0f ? (l / (l + expf(0.0f - m))) : 0.0f;
+    const size_t at = (size_t(row) * n_head + head) * dim + d;
+    float val = out[at] * sink_scale;
+    if (gate) val *= 1.0f / (1.0f + expf(-gate[at]));
+    out[at] = val;
+}
 #endif
+
+void ink_stream_finalize(float* out, const float* ml, const float* gate, void* q8, int rows, int n_head, int dim,
+                         void* stream) {
+#if defined(__HIPCC__)
+    (void) q8;
+    if (rows <= 0) return;
+    ink_stream_finalize_kernel<<<dim3(n_head, rows), dim, 0, cs(stream)>>>(out, ml, gate, n_head, dim);
+    launched("ink_stream_finalize");
+#else
+    (void) out; (void) ml; (void) gate; (void) q8; (void) rows; (void) n_head; (void) dim; (void) stream;
+    throw std::runtime_error("ink_stream_finalize is only implemented on HIP");
+#endif
+}
 
 bool ink_attend_batch(const InkAttn& a, void* stream) {
 #if defined(__HIPCC__)

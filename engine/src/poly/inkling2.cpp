@@ -488,7 +488,7 @@ void Inkling2::load_layer(int il) {
         out_query_ = upload(gg_->find("output_res_query.weight"), "output_res_query.weight", e, 1, kF32);
     }
     B.swa = swa_[(size_t) il];
-    L.fixed = true;    // the launches read the position on the card when they are recorded (head_key(), tail_key())
+    L.fixed = B.swa || kv_ring() == 0;    // streamed full layers issue host-driven DMAs in attn_stream()
     B.wq = att("attn_q.weight", e, hq);
     B.wk = att("attn_k.weight", e, kv);
     B.wv = att("attn_v.weight", e, kv);
@@ -553,9 +553,13 @@ size_t Inkling2::recurrent_floats() const { return slots_.size() * past_floats()
 
 int Inkling2::widest() const { return std::max(n_head_ * head_dim_, 2 * n_embd_); }
 
-// Every application of a layer has caches of its own: a full layer's keep a row a position, a window layer's a
-// ring of the rows a call can read.  The convolutions' past inputs are in state_.
+// Every application of a layer has caches of its own: a full layer's keep a row a position (or a resident ring
+// backed by pinned host RAM under --kv-resident), a window layer's a ring of the rows a call can read.
 void Inkling2::alloc_caches() {
+    const int kv_r = kv_ring();
+    if (kv_r > 0)
+        std::fprintf(stderr, "strata-poly: inkling2 KV resident: %d cells in VRAM, %d in pinned RAM (ping-pong streaming)\n",
+                     kv_r, opt_.max_context);
     ring_ = std::min(opt_.max_context, window_ + rows_);
     keep_ = std::min(window_, ring_);
     const size_t row = kv_row();
@@ -570,7 +574,32 @@ void Inkling2::alloc_caches() {
         } else {
             s.keys = (uint16_t*) kv_alloc(row, 1);
             s.vals = (uint16_t*) kv_alloc(row, 1);
+            if (kv_r > 0 && !s.h_keys) {
+                const size_t full = (size_t) opt_.max_context;
+                s.h_keys = (uint16_t*) hmalloc(full * row, "pinned RAM inkling2 keys");
+                s.h_vals = (uint16_t*) hmalloc(full * row, "pinned RAM inkling2 vals");
+            }
         }
+    }
+    if (kv_r > 0 && !kv_stream_) {
+        const size_t srows = (size_t) kv_stage_rows();
+        for (int b = 0; b < 2; ++b) {
+            kv_stage_[b].keys = (uint16_t*) dmalloc(srows * row, "KV ping-pong keys");
+            kv_stage_[b].vals = (uint16_t*) dmalloc(srows * row, "KV ping-pong vals");
+        }
+        cudaStream_t kst = nullptr;
+        ck(cudaStreamCreateWithFlags(&kst, cudaStreamNonBlocking), "kv_stream");
+        kv_stream_ = kst;
+        for (int b = 0; b < 2; ++b) {
+            cudaEvent_t ev = nullptr, uev = nullptr;
+            ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "kv_ev");
+            ck(cudaEventCreateWithFlags(&uev, cudaEventDisableTiming), "kv_use_ev");
+            kv_ev_[b] = ev;
+            kv_use_ev_[b] = uev;
+        }
+        cudaEvent_t sev = nullptr;
+        ck(cudaEventCreateWithFlags(&sev, cudaEventDisableTiming), "kv_store_ev");
+        kv_store_ev_ = sev;
     }
 }
 
@@ -614,12 +643,16 @@ void Inkling2::assign_scratch() {
     att_ = fbuf(heads);
     aoraw_ = fbuf(e);
     fc_ = fbuf(e);
-    // a token's scores of the whole context, and what ink_attend() keeps beside them
-    score_n_ = std::max(kScoreFloats, ink_attend_floats(n_head_, n_kv_, head_dim_, opt_.max_context));
+    // a token's scores of the whole context (or resident ring when streamed), and what ink_attend() keeps beside them
+    const int kv_r = kv_ring();
+    const int score_ctx = kv_r > 0 ? std::max(kv_r, kv_stage_rows()) : opt_.max_context;
+    score_n_ = std::max(kScoreFloats, ink_attend_floats(n_head_, n_kv_, head_dim_, score_ctx));
     score_ = fbuf(score_n_);
     zeros_ = fbuf((size_t) n_head_);
     xqo_ = fbuf((kernels::native_q8_1_bytes(n_head_ * head_dim_) + sizeof(float) - 1) / sizeof(float));
     awork_ = (buf_rows_ >= kStageRows && !kv8_) ? fbuf(heads + heads / 2 + 1 + 3 * n * n_head_) : nullptr;   // a prompt batch's attention
+    part_out_ = kv_r > 0 ? fbuf(heads) : nullptr;
+    part_ml_ = kv_r > 0 ? fbuf(4 * n * n_head_) : nullptr;
     if (ds_file_) {   // the drafter's: a call's features and mixes, and a block's rows
         const size_t E = (size_t) n_embd_, hq = (size_t) n_head_ * head_dim_, kv = (size_t) n_kv_ * head_dim_,
                      B = (size_t) ds_block_, V = (size_t) n_vocab_, R = (size_t) ds_rank_;
@@ -667,9 +700,15 @@ void Inkling2::assign_scratch() {
 
 Inkling2::~Inkling2() {
     if (side_) cudaStreamSynchronize(cs(side_));
-    for (void* e : {side_go_, side_done_})
+    if (kv_stream_) cudaStreamSynchronize(cs(kv_stream_));
+    for (void* e : {side_go_, side_done_, kv_store_ev_})
         if (e) cudaEventDestroy((cudaEvent_t) e);
+    for (int b = 0; b < 2; ++b) {
+        if (kv_ev_[b]) cudaEventDestroy((cudaEvent_t) kv_ev_[b]);
+        if (kv_use_ev_[b]) cudaEventDestroy((cudaEvent_t) kv_use_ev_[b]);
+    }
     if (side_) cudaStreamDestroy(cs(side_));
+    if (kv_stream_) cudaStreamDestroy(cs(kv_stream_));
 }
 
 void Inkling2::fork() {
@@ -1057,9 +1096,19 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
         c.dim = head_dim_;
         c.n_rel = n_rel_;
         c.taps = taps_;
-        c.ring = B.swa ? ring_ : 0;
+        c.ring = B.swa ? ring_ : kv_ring();
         c.kv8 = kv8_;
         ink_qkv(c, st_);
+        if (!B.swa && kv_ring() > 0) {
+            const int kv_r = kv_ring();
+            const size_t row = kv_row();
+            const int at_r = (int) (pos_ % kv_r);
+            ck(cudaMemcpyAsync((uint8_t*) S.h_keys + (size_t) pos_ * row, (const uint8_t*) S.keys + (size_t) at_r * row,
+                               row, cudaMemcpyDeviceToHost, cs(st_)), "kv store1 h_keys");
+            ck(cudaMemcpyAsync((uint8_t*) S.h_vals + (size_t) pos_ * row, (const uint8_t*) S.vals + (size_t) at_r * row,
+                               row, cudaMemcpyDeviceToHost, cs(st_)), "kv store1 h_vals");
+            if (kv_store_ev_) ck(cudaEventRecord((cudaEvent_t) kv_store_ev_, cs(st_)), "kv_store_ev");
+        }
     } else {
         if (n <= kConvFew) {   // a window's K and V convolutions in one launch
             InkConv ck, cv;
@@ -1095,55 +1144,81 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
         c.rows = n;
         c.cache[1] = S.keys;   // and the keys and values to their caches
         c.cache[2] = S.vals;
-        c.ring = B.swa ? ring_ : 0;
+        c.ring = B.swa ? ring_ : kv_ring();
         c.kv8 = kv8_;
-        ink_clips(c, st_);
+        if (!B.swa && kv_ring() > 0) {
+            const int kv_r = kv_ring();
+            const size_t row = kv_row();
+            for (int off = 0; off < n;) {
+                const int at_r = (int) ((pos_ + off) % kv_r);
+                const int m = std::min(n - off, kv_r - at_r);
+                InkClips sub = c;
+                for (int j = 0; j < 4; ++j) sub.x[j] = xs[j] + (size_t) off * dims[j] * hs[j];
+                sub.pos = pos_ + off;
+                sub.rows = m;
+                ink_clips(sub, st_);
+                ck(cudaMemcpyAsync((uint8_t*) S.h_keys + (size_t) (pos_ + off) * row,
+                                   (const uint8_t*) S.keys + (size_t) at_r * row,
+                                   (size_t) m * row, cudaMemcpyDeviceToHost, cs(st_)), "kv store h_keys");
+                ck(cudaMemcpyAsync((uint8_t*) S.h_vals + (size_t) (pos_ + off) * row,
+                                   (const uint8_t*) S.vals + (size_t) at_r * row,
+                                   (size_t) m * row, cudaMemcpyDeviceToHost, cs(st_)), "kv store h_vals");
+                off += m;
+            }
+            if (kv_store_ev_) ck(cudaEventRecord((cudaEvent_t) kv_store_ev_, cs(st_)), "kv_store_ev");
+        } else {
+            ink_clips(c, st_);
+        }
     }
-    InkAttn a;
-    a.q = q_;
-    a.r = rr_;
-    a.sink = sink_;
-    a.keys = S.keys;
-    a.vals = S.vals;
-    a.rel_bias = fp(B.rel_bias);
-    a.out = att_;
-    a.score = score_;
-    a.score_n = score_n_;
-    a.pos = pos_;
-    a.at = at;
-    a.room = at ? room(n) : 0;
-    a.rows = n;
-    a.n_head = n_head_;
-    a.n_kv = n_kv_;
-    a.dim = head_dim_;
-    a.n_rel = n_rel_;
-    a.extent = B.extent;
-    a.window = B.swa ? window_ : 0;
-    a.ring = B.swa ? ring_ : 0;
-    a.scale = 1.f / std::sqrt((float) head_dim_);
-    a.gate = gate_;   // the output gate in the join's launch, or the flash kernel's
-    a.kv8 = kv8_;
-    if (n >= kStageRows && ink_attend_batch(a, st_)) {
-        // a prompt batch on the tensor cores with no score written out: attend_batch()'s path below wrote 1.6e11
-        // scores of a 30,954-token read and read them back, 8.9 of its 16.8 s of attention on the RTX 4070 Laptop
-    } else if (n >= kStageRows && !kv8_) {
-        // a prompt batch: the engine's products on the tensor cores, which round the queries and the softmax's
-        // weights to halves; the sink's own term of the softmax has score 0 (zeros_)
-        AttnBias bias;
-        bias.r = rr_;
-        bias.sink = sink_;
-        bias.table = fp(B.rel_bias);
-        bias.n_rel = n_rel_;
-        bias.extent = B.extent;
-        ck(cudaMemsetAsync(zeros_, 0, (size_t) n_head_ * sizeof(float), cs(st_)), "attention");
-        attend_batch(blas_, q_, S.keys, S.vals, pos_, n, score_, score_n_, awork_, att_, head_dim_, n_head_, n_kv_,
-                     a.scale, st_, a.window, a.ring, false, {}, {}, nullptr, nullptr, 0, zeros_, nullptr, &bias);
-        ink_mul_sigmoid(att_, gate_, (size_t) n * hq, st_);
+    if (!B.swa && kv_ring() > 0) {
+        attn_stream(B, S, n);
     } else {
-        if (n == 1) a.q8 = xqo_;   // and the output quantized for wo
-        ink_attend(a, st_);
+        InkAttn a;
+        a.q = q_;
+        a.r = rr_;
+        a.sink = sink_;
+        a.keys = S.keys;
+        a.vals = S.vals;
+        a.rel_bias = fp(B.rel_bias);
+        a.out = att_;
+        a.score = score_;
+        a.score_n = score_n_;
+        a.pos = pos_;
+        a.at = at;
+        a.room = at ? room(n) : 0;
+        a.rows = n;
+        a.n_head = n_head_;
+        a.n_kv = n_kv_;
+        a.dim = head_dim_;
+        a.n_rel = n_rel_;
+        a.extent = B.extent;
+        a.window = B.swa ? window_ : 0;
+        a.ring = B.swa ? ring_ : 0;
+        a.scale = 1.f / std::sqrt((float) head_dim_);
+        a.gate = gate_;   // the output gate in the join's launch, or the flash kernel's
+        a.kv8 = kv8_;
+        if (n >= kStageRows && ink_attend_batch(a, st_)) {
+            // a prompt batch on the tensor cores with no score written out: attend_batch()'s path below wrote 1.6e11
+            // scores of a 30,954-token read and read them back, 8.9 of its 16.8 s of attention on the RTX 4070 Laptop
+        } else if (n >= kStageRows && !kv8_) {
+            // a prompt batch: the engine's products on the tensor cores, which round the queries and the softmax's
+            // weights to halves; the sink's own term of the softmax has score 0 (zeros_)
+            AttnBias bias;
+            bias.r = rr_;
+            bias.sink = sink_;
+            bias.table = fp(B.rel_bias);
+            bias.n_rel = n_rel_;
+            bias.extent = B.extent;
+            ck(cudaMemsetAsync(zeros_, 0, (size_t) n_head_ * sizeof(float), cs(st_)), "attention");
+            attend_batch(blas_, q_, S.keys, S.vals, pos_, n, score_, score_n_, awork_, att_, head_dim_, n_head_, n_kv_,
+                         a.scale, st_, a.window, a.ring, false, {}, {}, nullptr, nullptr, 0, zeros_, nullptr, &bias);
+            ink_mul_sigmoid(att_, gate_, (size_t) n * hq, st_);
+        } else {
+            if (n == 1) a.q8 = xqo_;   // and the output quantized for wo
+            ink_attend(a, st_);
+        }
     }
-    lin(B.wo, att_, aoraw_, n, n == 1 && n < kStageRows ? xqo_ : nullptr);
+    lin(B.wo, att_, aoraw_, n, (!B.swa && kv_ring() > 0 && pos_ + n > kv_ring()) ? nullptr : (n == 1 && n < kStageRows ? xqo_ : nullptr));
     // the first layer of a block starts a new stream from the attention's output; the one it had joins the mixes
     if (n == 1) {   // the convolution and the stream's update in one launch
         const int mode = il % blk_ != 0 ? 0 : il == core_start_ && looped ? 2 : 1;
@@ -1388,13 +1463,96 @@ size_t Inkling2::card_row_bytes() const {
     return n * 2 * kv_row();
 }
 
+void Inkling2::start_kv_stage_dma(const Slot& S, int buf, int64_t row0, int m, bool wait_store) {
+    if (m <= 0) return;
+    if (wait_store && kv_store_ev_) ck(cudaStreamWaitEvent(cs(kv_stream_), (cudaEvent_t) kv_store_ev_, 0), "wait kv store");
+    ck(cudaStreamWaitEvent(cs(kv_stream_), (cudaEvent_t) kv_use_ev_[buf], 0), "wait kv stage free");
+    const size_t row = kv_row();
+    ck(cudaMemcpyAsync(kv_stage_[buf].keys, (const uint8_t*) S.h_keys + (size_t) row0 * row, (size_t) m * row,
+                       cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage keys");
+    ck(cudaMemcpyAsync(kv_stage_[buf].vals, (const uint8_t*) S.h_vals + (size_t) row0 * row, (size_t) m * row,
+                       cudaMemcpyHostToDevice, cs(kv_stream_)), "kv stage vals");
+    ck(cudaEventRecord((cudaEvent_t) kv_ev_[buf], cs(kv_stream_)), "kv stage ready");
+}
+
+void Inkling2::attn_stream(const Block& B, const Slot& S, int n) {
+    const int ring = kv_ring();
+    const float scale = 1.f / std::sqrt((float) head_dim_);
+    if (pos_ + n <= ring) {
+        InkAttn a;
+        a.q = q_; a.r = rr_; a.sink = sink_; a.keys = S.keys; a.vals = S.vals;
+        a.rel_bias = fp(B.rel_bias); a.out = att_; a.score = score_; a.score_n = score_n_;
+        a.pos = pos_; a.rows = n; a.n_head = n_head_; a.n_kv = n_kv_; a.dim = head_dim_;
+        a.n_rel = n_rel_; a.extent = B.extent; a.scale = scale; a.gate = gate_; a.kv8 = kv8_;
+        if (n >= kStageRows && ink_attend_batch(a, st_)) return;
+        if (n == 1) a.q8 = xqo_;
+        ink_attend(a, st_);
+        return;
+    }
+
+    const int64_t total = pos_ + n;
+    const int64_t cold = total - ring;
+    const int stage_rows = kv_stage_rows();
+    const size_t row = kv_row();
+    float* acc_ml = part_ml_;
+    float* piece_ml = part_ml_ + 2 * (size_t) n * n_head_;
+
+    const auto eval_piece = [&](const uint16_t* kc, const uint16_t* vc, int64_t r0, int m, bool first_piece) {
+        InkAttn a;
+        a.q = q_; a.r = rr_; a.sink = sink_; a.keys = kc; a.vals = vc;
+        a.rel_bias = fp(B.rel_bias);
+        a.out = first_piece ? att_ : part_out_;
+        a.score = score_; a.score_n = score_n_;
+        a.pos = pos_; a.rows = n; a.n_head = n_head_; a.n_kv = n_kv_; a.dim = head_dim_;
+        a.n_rel = n_rel_; a.extent = B.extent; a.scale = scale;
+        a.gate = nullptr; a.kv8 = kv8_;
+        a.key_offset = r0; a.n_keys = m;
+        a.ml_out = first_piece ? acc_ml : piece_ml;
+        if (!ink_attend_batch(a, st_))
+            throw std::runtime_error("strata-poly: Inkling2 --kv-resident requires ink_attend_batch()");
+        if (!first_piece)
+            merge_attn_piece(att_, acc_ml, part_out_, piece_ml, n, n_head_, head_dim_, st_);
+    };
+
+    const int m0 = (int) std::min<int64_t>(cold, stage_rows);
+    start_kv_stage_dma(S, 0, 0, m0, true);
+    for (int64_t c0 = 0, step = 0, step_idx = 0; c0 < cold; c0 += step, ++step_idx) {
+        const int buf = (int) (step_idx & 1);
+        step = std::min<int64_t>(cold - c0, stage_rows);
+        if (c0 + step < cold) {
+            const int64_t next_c0 = c0 + step;
+            const int next_m = (int) std::min<int64_t>(cold - next_c0, stage_rows);
+            start_kv_stage_dma(S, buf ^ 1, next_c0, next_m, true);
+        }
+        ck(cudaStreamWaitEvent(cs(st_), (cudaEvent_t) kv_ev_[buf], 0), "wait kv stage");
+        eval_piece(kv_stage_[buf].keys, kv_stage_[buf].vals, c0, (int) step, c0 == 0);
+        ck(cudaEventRecord((cudaEvent_t) kv_use_ev_[buf], cs(st_)), "kv stage used");
+    }
+
+    const int p0 = (int) (cold % ring);
+    const int m1 = ring - p0;
+    const int m2 = p0;
+    eval_piece((const uint16_t*) ((const uint8_t*) S.keys + (size_t) p0 * row),
+               (const uint16_t*) ((const uint8_t*) S.vals + (size_t) p0 * row), cold, m1, false);
+    if (m2 > 0) eval_piece(S.keys, S.vals, cold + m1, m2, false);
+
+    ink_stream_finalize(att_, acc_ml, gate_, n == 1 && n < kStageRows ? xqo_ : nullptr, n, n_head_, head_dim_, st_);
+}
+
 void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
     if (first < 0 || n < 0 || first + n > opt_.max_context)
         throw std::logic_error("save_rows: the rows are outside the context");
     ck(cudaStreamSynchronize(cs(st_)), "save rows");
+    if (kv_stream_) ck(cudaStreamSynchronize(cs(kv_stream_)), "save rows kv_stream");
+    const int kv_r = kv_ring();
     const size_t row = kv_row();
     for (const Slot& s : slots_) {
         if (blocks_[(size_t) s.il].swa || !s.keys || n == 0) continue;
+        if (kv_r > 0) {
+            std::memcpy(dst, (const uint8_t*) s.h_keys + (size_t) first * row, (size_t) n * row); dst += (size_t) n * row;
+            std::memcpy(dst, (const uint8_t*) s.h_vals + (size_t) first * row, (size_t) n * row); dst += (size_t) n * row;
+            continue;
+        }
         for (const uint16_t* cache : {s.keys, s.vals}) {
             ck(cudaMemcpy(dst, (const uint8_t*) cache + (size_t) first * row, (size_t) n * row,
                           cudaMemcpyDeviceToHost),
@@ -1404,14 +1562,45 @@ void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
     }
 }
 
+void Inkling2::sync_hot_ring(int64_t pos) {
+    const int ring = kv_ring();
+    if (ring <= 0 || pos <= 0) return;
+    ck(cudaStreamSynchronize(cs(st_)), "sync_hot_ring");
+    if (kv_stream_) ck(cudaStreamSynchronize(cs(kv_stream_)), "sync_hot_ring kv_stream");
+    const int64_t first = std::max<int64_t>(0, pos - ring);
+    cover(std::min<int64_t>(pos, ring));
+    const size_t row = kv_row();
+    for (const Slot& s : slots_) {
+        if (blocks_[(size_t) s.il].swa || !s.keys) continue;
+        for (int64_t p = first; p < pos;) {
+            const int slot = (int) (p % ring);
+            const int m = (int) std::min<int64_t>(pos - p, ring - slot);
+            ck(cudaMemcpy((uint8_t*) s.keys + (size_t) slot * row, (const uint8_t*) s.h_keys + (size_t) p * row,
+                          (size_t) m * row, cudaMemcpyHostToDevice), "sync hot keys");
+            ck(cudaMemcpy((uint8_t*) s.vals + (size_t) slot * row, (const uint8_t*) s.h_vals + (size_t) p * row,
+                          (size_t) m * row, cudaMemcpyHostToDevice), "sync hot vals");
+            p += m;
+        }
+    }
+}
+
 void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) {
     if (from < 0 || first < from || n < 0 || first + n > from + count || first + n > opt_.max_context)
         throw std::logic_error("load_rows: the rows are outside what was saved");
-    cover(first + n);
+    const int kv_r = kv_ring();
+    cover(kv_r > 0 ? std::min<int64_t>(first + n, kv_r) : first + n);
     ck(cudaStreamSynchronize(cs(st_)), "load rows");
+    if (kv_stream_) ck(cudaStreamSynchronize(cs(kv_stream_)), "load rows kv_stream");
     const size_t row = kv_row();
     for (const Slot& s : slots_) {
         if (blocks_[(size_t) s.il].swa || !s.keys || n == 0) continue;
+        if (kv_r > 0) {
+            std::memcpy((uint8_t*) s.h_keys + (size_t) first * row, src + (size_t) (first - from) * row, (size_t) n * row);
+            src += (size_t) count * row;
+            std::memcpy((uint8_t*) s.h_vals + (size_t) first * row, src + (size_t) (first - from) * row, (size_t) n * row);
+            src += (size_t) count * row;
+            continue;
+        }
         for (uint16_t* cache : {s.keys, s.vals}) {
             ck(cudaMemcpy((uint8_t*) cache + (size_t) first * row, src + (size_t) (first - from) * row,
                           (size_t) n * row, cudaMemcpyHostToDevice),
@@ -1419,6 +1608,7 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
             src += (size_t) count * row;
         }
     }
+    if (kv_r > 0 && n > 0) sync_hot_ring(first + n);
 }
 
 }  // namespace strata::poly

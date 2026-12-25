@@ -24,6 +24,7 @@ public:
     size_t card_row_bytes() const override;
     void save_card_rows(int64_t first, int64_t n, uint8_t* dst) override;
     void load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) override;
+    void sync_hot_ring(int64_t pos);
     // pictures (inkling2_pictures.cpp): a picture's rows go in a call of their own, and skip the token norm
     bool sees() const override { return true; }
     int64_t whole(int64_t at, int64_t m) const override;
@@ -94,10 +95,25 @@ private:
     /// What one application of a layer keeps of the sequence.
     struct Slot {
         int il = 0;
-        uint16_t* keys = nullptr;   ///< fp16, n_kv * head_dim a row: a row a position, or a window layer's ring
+        uint16_t* keys = nullptr;   ///< fp16/fp8: a row a position, or a window/resident layer's ring
         uint16_t* vals = nullptr;
+        uint16_t* h_keys = nullptr; ///< --kv-resident: full context in pinned host RAM
+        uint16_t* h_vals = nullptr;
         float* past = nullptr;      ///< the convolutions' last inputs: K, V, the attention's output, the FFN's
     };
+
+    static constexpr int kKvStageRows = 2048;
+    struct KvStage {
+        uint16_t* keys = nullptr;
+        uint16_t* vals = nullptr;
+    };
+    int kv_ring() const { return opt_.kv_resident > 0 && opt_.kv_resident < opt_.max_context ? opt_.kv_resident : 0; }
+    int kv_stage_rows() const {
+        const int r = kv_ring();
+        return r > 0 ? std::min(r, kKvStageRows) : 0;
+    }
+    void start_kv_stage_dma(const Slot& S, int buf, int64_t row0, int m, bool wait_store);
+    void attn_stream(const Block& B, const Slot& S, int n);
 
     int slot_of(int il, int pass) const {
         return pass == 0 ? il : n_layer_ + (pass - 1) * (core_end_ - core_start_) + (il - core_start_);
@@ -201,6 +217,14 @@ private:
     void *ds_yq_ = nullptr, *ds_hq_ = nullptr, *ds_latq_ = nullptr;
     void* side_ = nullptr;                             ///< fork()'s stream
     void *side_go_ = nullptr, *side_done_ = nullptr;   ///< its fork and its join
+    // --kv-resident ping-pong staging buffers and stream/events
+    KvStage kv_stage_[2];
+    void* kv_stream_ = nullptr;
+    void* kv_ev_[2] = {};
+    void* kv_use_ev_[2] = {};
+    void* kv_store_ev_ = nullptr;
+    float* part_out_ = nullptr;
+    float* part_ml_ = nullptr;
 
     // device scratch, a row a token
     float* bl_[kBlocks] = {};   ///< the residual streams the blocks started from

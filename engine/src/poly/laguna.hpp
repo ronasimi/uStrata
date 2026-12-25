@@ -23,9 +23,11 @@ namespace strata::poly {
 
 class Laguna final : public Engine {
 public:
+    ~Laguna() override;
     size_t card_row_bytes() const override;
     void save_card_rows(int64_t first, int64_t n, uint8_t* dst) override;
     void load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) override;
+    void sync_hot_ring(int64_t pos);
 
 protected:
     void load_geometry() override;
@@ -64,12 +66,39 @@ private:
         uint16_t* k_scales = nullptr;
         int8_t* v_codes = nullptr;
         uint16_t* v_scales = nullptr;
+        // --kv-resident: full context in pinned host RAM for full-attention layers
+        uint16_t* h_keys = nullptr;
+        uint16_t* h_vals = nullptr;
+        int8_t* h_k_codes = nullptr;
+        uint16_t* h_k_scales = nullptr;
+        int8_t* h_v_codes = nullptr;
+        uint16_t* h_v_scales = nullptr;
         Dev ffn_gate, ffn_up, ffn_down;   ///< a dense layer's FFN
         std::vector<float> probs_b;       ///< the bias the routed experts' pick adds to the gates (zeros without one)
         Dev probs_b_dev;
     };
 
+    static constexpr int kKvStageRows = 4096;
+    struct KvStage {
+        uint16_t* keys = nullptr;
+        uint16_t* vals = nullptr;
+        int8_t* k_codes = nullptr;
+        uint16_t* k_scales = nullptr;
+        int8_t* v_codes = nullptr;
+        uint16_t* v_scales = nullptr;
+    };
+
+    int kv_ring() const { return opt_.kv_resident > 0 && opt_.kv_resident < opt_.max_context ? opt_.kv_resident : 0; }
+    int kv_stage_rows() const {
+        const int r = kv_ring();
+        return r > 0 ? std::min(r, kKvStageRows) : 0;
+    }
+
     void attn(Block& B, int64_t pos, int n);
+    void attn_stream(Block& B, int64_t pos, int n);
+    void attn_piece(const Block& B, const uint16_t* kc, const uint16_t* vc, Kvq8 kq, Kvq8 vq, int64_t pos, int n,
+                    bool whole, const float* q, float* out, float* ml_out);
+    void start_kv_stage_dma(const Block& B, int buf, int64_t row0, int m, bool wait_store);
     void attn_rows(Block& B, int n);
     void rope_heads(const Block& B, const float* x, const Dev& norm, float* y, int heads, int64_t pos, int rows,
               const long long* at);
@@ -103,6 +132,14 @@ private:
     float* awork_ = nullptr;   ///< a prompt batch's attention (attend_batch)
     float* q8w_ = nullptr;     ///< a --kv q8_0 prompt batch's K and V, dequantized to fp16 (kwork | vwork)
     size_t work_halves_ = 0;   ///< the halves of each of q8w_'s two halves
+    // --kv-resident ping-pong staging buffers and stream/events
+    KvStage kv_stage_[2];
+    void* kv_stream_ = nullptr;
+    void* kv_ev_[2] = {};
+    void* kv_use_ev_[2] = {};
+    void* kv_store_ev_ = nullptr;
+    float* part_out_ = nullptr;
+    float* part_ml_ = nullptr;
 };
 
 }  // namespace strata::poly

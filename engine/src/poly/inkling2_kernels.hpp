@@ -200,8 +200,15 @@ struct InkAttn {
     /// the caches are FP8 E4M3: a row the n_kv heads' dim codes, then a float scale a head (its largest magnitude
     /// over 448), ink_kv8_row() bytes; else fp16, n_kv * dim halves a row
     bool kv8 = false;
+    /// --kv-resident streaming: sequence position of row 0 in keys/vals, row count in this piece (0 = normal),
+    /// and (max, sum) output buffer [rows * n_head * 2] for merge_attn_piece() (omits sink & gate until finalize).
+    int64_t key_offset = 0;
+    int n_keys = 0;
+    float* ml_out = nullptr;
 };
 void ink_attend(const InkAttn& a, void* stream);
+void ink_stream_finalize(float* out, const float* ml, const float* gate, void* q8, int rows, int n_head, int dim,
+                         void* stream);
 /// ink_attend() of a prompt batch on the tensor cores, its scores never written out (FlashAttention-2's way): the
 /// scores attend_batch() with an AttnBias makes, the weights rounded to halves for the values' product, then the gate
 /// when a.gate is set.  Heads of 128 values, up to 4 on a key head, 16 relative values, positions on the host, no q8;
