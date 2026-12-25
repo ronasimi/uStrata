@@ -1,8 +1,8 @@
 {
- "exe": "/home/jerr/mellum1034/terminal/build-tune/strata-poly",
+ "exe": "/home/ron/repos/ministrata1034/terminal/build-tune/strata-poly",
  "args": [
   "--model",
-  "/home/jerr/mellum1034/models/Mellum2.1-Instruct-MTP-IQ3_M-imat.gguf",
+  "/home/ron/.models/Mellum2.1-Instruct-MTP-IQ3_M-imat.gguf",
   "--max-context",
   "65536",
   "--kv",
@@ -13,15 +13,21 @@
   "--prompt-batch",
   "2048",
   "--vram-reserve-mib",
-  "768",
+  "256",
   "--draft-vocab",
-  "32768"
+  "32768",
+  "--stage-mib",
+  "128",
+  "--stage-read-mib",
+  "512",
+  "--threads",
+  "4"
  ],
- "cwd": "/home/jerr/mellum1034/terminal",
- "tokenizer": "/home/jerr/mellum1034/models/packs/instruct/tokenizer",
+ "cwd": "/home/ron/repos/ministrata1034/terminal",
+ "tokenizer": "/home/ron/.models/packs/instruct/tokenizer",
  "model_name": "mellum-instruct",
  "display_name": "Mellum 2.1 Instruct-MTP IQ3_M imatrix (tuned, 64k)",
- "log": "/home/jerr/mellum1034/terminal/strata-mellum-instruct.log",
+ "log": "/home/ron/repos/ministrata1034/terminal/strata-mellum-instruct.log",
  "lib_dirs": [
   "/opt/rocm/lib"
  ],
@@ -35,7 +41,10 @@
   "STRATA_HIP_SPLIT_ATTEND": "2",
   "STRATA_HIP_FA_PREFILL": "1",
   "STRATA_HIP_FA_DECODE": "2",
-  "STRATA_ROCBLAS_TUNING": "/home/jerr/mellum1034/terminal/tools/hip"
+  "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
+  "STRATA_POLY_PIN_MMAP": "1",
+  "STRATA_POLY_CPU_IQ8": "1"
  },
- "thinking": false
+ "thinking": false,
+ "switch_on_request": true
 }
