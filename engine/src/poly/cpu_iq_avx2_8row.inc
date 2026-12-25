@@ -40,9 +40,10 @@ inline uint64_t u64_le(const uint8_t* p) noexcept {
 }
 
 // 32 sign bits -> 32 bytes of -1 (bit set) / +1, computed once per 32-value half and shared across all NT tokens.
-inline __m256i sgn_vec(uint32_t m) noexcept {
+// Direct memory vbroadcastss executes on Haswell Load Ports 2/3 (0 Port-5 uops, matching commit 4116b49).
+inline __m256i sgn_vec_mem(const uint8_t* p) noexcept {
     const __m256i bits = _mm256_shuffle_epi8(
-        _mm256_set1_epi32(static_cast<int>(m)),
+        _mm256_castps_si256(_mm256_broadcast_ss(reinterpret_cast<const float*>(p))),
         _mm256_setr_epi8(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
                          2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3));
     const __m256i sel = _mm256_setr_epi8(1, 2, 4, 8, 16, 32, 64, static_cast<char>(0x80),
@@ -53,14 +54,38 @@ inline __m256i sgn_vec(uint32_t m) noexcept {
     return _mm256_or_si256(nz, _mm256_set1_epi8(1));
 }
 
-// Two 16-value scales for one 32-value half (IQ2_XS, IQ2_S): int16 lanes 0..7 = a, 8..15 = b.
-inline __m256i sc16(int a, int b) noexcept {
-    return _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_set1_epi16(static_cast<short>(a))),
-                                   _mm_set1_epi16(static_cast<short>(b)), 1);
+// Compile-time 16-lane int16 scale tables: loaded on Haswell Load Ports 2/3 (0 Port-5 vpbroadcastw uops).
+struct OddScaleTable {
+    alignas(32) int16_t v[16][16];
+    constexpr OddScaleTable() : v{} {
+        for (int i = 0; i < 16; ++i)
+            for (int k = 0; k < 16; ++k) v[i][k] = static_cast<int16_t>(2 * i + 1);
+    }
+};
+static constexpr OddScaleTable kOddScales{};
+
+struct Signed64ScaleTable {
+    alignas(32) int16_t v[64][16];
+    constexpr Signed64ScaleTable() : v{} {
+        for (int i = 0; i < 64; ++i)
+            for (int k = 0; k < 16; ++k) v[i][k] = static_cast<int16_t>(i - 32);
+    }
+};
+static constexpr Signed64ScaleTable kSigned64Scales{};
+
+// Two 16-value odd scales (2*a+1, 2*b+1) for one 32-value half (IQ2_S): int16 lanes 0..7 = 2*a+1, 8..15 = 2*b+1.
+inline __m256i sc16_odd(uint32_t a, uint32_t b) noexcept {
+    const __m128i lo = _mm_load_si128(reinterpret_cast<const __m128i*>(kOddScales.v[a & 15u]));
+    const __m128i hi = _mm_load_si128(reinterpret_cast<const __m128i*>(kOddScales.v[b & 15u]));
+    return _mm256_inserti128_si256(_mm256_castsi128_si256(lo), hi, 1);
 }
 
-inline __m256i sc32(int s) noexcept {
-    return _mm256_set1_epi16(static_cast<short>(s));
+inline __m256i sc32_odd(uint32_t idx) noexcept {
+    return _mm256_load_si256(reinterpret_cast<const __m256i*>(kOddScales.v[idx & 15u]));
+}
+
+inline __m256i sc32_signed64(uint32_t idx) noexcept {
+    return _mm256_load_si256(reinterpret_cast<const __m256i*>(kSigned64Scales.v[idx & 63u]));
 }
 
 // Compile-time even-parity 8-byte sign table (identical to ggml's keven_signs_q2xs). Zero runtime constructor!
@@ -125,7 +150,7 @@ template <> struct Fmt32<16> {  // IQ2_XXS (66 B)
                                 static_cast<long long>(kEvenSigns.v[(w1 >> 14) & 127u]),
                                 static_cast<long long>(kEvenSigns.v[(w1 >> 7) & 127u]),
                                 static_cast<long long>(kEvenSigns.v[w1 & 127u]));
-        sc = sc32(2 * static_cast<int>(w1 >> 28) + 1);
+        sc = sc32_odd(w1 >> 28);
     }
 };
 
@@ -140,9 +165,9 @@ template <> struct Fmt32<22> {  // IQ2_S (82 B)
             static_cast<long long>(iq2s_grid[qs[2] | ((h << 4) & 0x300)]),
             static_cast<long long>(iq2s_grid[qs[1] | ((h << 6) & 0x300)]),
             static_cast<long long>(iq2s_grid[qs[0] | ((h << 8) & 0x300)]));
-        sgn = sgn_vec(u32_le(b + 2 + 32 + 8 * j + 4 * half));
+        sgn = sgn_vec_mem(b + 2 + 32 + 8 * j + 4 * half);
         const uint8_t sb = b[74 + 2 * j + half];
-        sc = sc16(2 * (sb & 15) + 1, 2 * (sb >> 4) + 1);
+        sc = sc16_odd(sb & 15u, sb >> 4);
     }
 };
 
@@ -160,7 +185,7 @@ template <> struct Fmt32<18> {  // IQ3_XXS (98 B)
                                 static_cast<long long>(kEvenSigns.v[(w >> 14) & 127u]),
                                 static_cast<long long>(kEvenSigns.v[(w >> 7) & 127u]),
                                 static_cast<long long>(kEvenSigns.v[w & 127u]));
-        sc = sc32(2 * static_cast<int>(w >> 28) + 1);
+        sc = sc32_odd(w >> 28);
     }
 };
 
@@ -173,9 +198,9 @@ template <> struct Fmt32<21> {  // IQ3_S (110 B)
 #define G3(k) static_cast<int>(iq3s_grid[q[k] | ((h << (8 - (k))) & 0x100u)])
         g = _mm256_set_epi32(G3(7), G3(6), G3(5), G3(4), G3(3), G3(2), G3(1), G3(0));
 #undef G3
-        sgn = sgn_vec(u32_le(b + 74 + 8 * j + 4 * half));
+        sgn = sgn_vec_mem(b + 74 + 8 * j + 4 * half);
         const uint8_t s = b[106 + j];
-        sc = sc32(half ? 2 * (s >> 4) + 1 : 2 * (s & 15) + 1);
+        sc = sc32_odd(half ? (s >> 4) : (s & 15u));
     }
 };
 
@@ -192,8 +217,8 @@ template <> struct Fmt32<23> {  // IQ4_XS (136 B)
             _mm_shuffle_epi8(values, _mm_and_si128(_mm_srli_epi16(bits, 4), m4)), 1);
         g = _mm256_sign_epi8(q4, q4);
         sgn = _mm256_sign_epi8(_mm256_set1_epi8(1), q4);
-        const int ls = ((b[4 + (H >> 1)] >> (4 * (H & 1))) & 0xf) | (((u16_le(b + 2) >> (2 * H)) & 3) << 4);
-        sc = _mm256_set1_epi16(static_cast<short>(ls - 32));
+        const uint32_t ls = ((b[4 + (H >> 1)] >> (4 * (H & 1))) & 0xfu) | (((u16_le(b + 2) >> (2 * H)) & 3u) << 4);
+        sc = sc32_signed64(ls);
     }
 };
 
