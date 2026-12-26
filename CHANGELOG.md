@@ -2,6 +2,29 @@
 
 All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.16.0] - 2026-12-26 (Unified `strata`, 128K Context Everywhere, Gemma 4 26B QAT + RDNA2 DPP16 FlashAttention, Inkling 2 `Q4_0` KV & `STRATA_HEAD_Q4=1`)
+
+### Added
+- **Unified `strata` binary (`4928929`):** Linked `strata_poly_lib` directly into `terminal/build-q4lite/strata` (`engine/src/program/generate.cpp` dispatches `--pack` to Qwen4 and `--model` to Gemma 4 / Inkling 2 / Mellum 2.1 / MiniCPM5 / Nemotron-H) and lowered the VRAM reserve floor to `128 MiB`.
+- **Gemma 4 26B-A4B QAT `Q4_0` + MTP `Q4_0` + CPU Vision (`fad0dd6`, `9b12ed1`):** Added `terminal/strata-gemma4-26b.json` (`128K` context, `--kv int8`, `ggml-org` `mtp-gemma-4-26B-A4B-it-Q4_0-ggml.gguf` with `--window 2 --lookup 3`, on-demand CPU `strata-vision`, `"STRATA_POLY_PIN_MMAP": "0"` to prevent 16 GB RAM SVM deadlock).
+- **RDNA2 DPP16 FlashAttention for Gemma 4 (`engine/src/poly/hip_fa_r2d.cuh`, `gemma4.{hpp,cpp}`, `kernels.{hpp,cu}`, `d3e6a42`, `bba4a0c`):** Ported `opengfx1030/radiance`'s wave32 DPP16 `r2d_wmma_f16` FlashAttention directly over Gemma 4's split `--kv int8` caches (`D=256 G=2` SWA + `D=512 G=8` Full), tuned to ≤32 KiB LDS (64 threads / 2 waves, **2 WG/CU occupancy**), eliminating `twin_k_`/`twin_v_`/`awork_` buffers and unlocking `--prompt-batch 1024` + `STRATA_POLY_BLAS_H16=16` + `STRATA_POLY_CPU_IQ8=1`.
+- **Load-time `Q4_0` `lm_head` requantization (`engine/src/core/native_head.cpp`, `14f43da`):** Added `STRATA_HEAD_Q4=1` (parallel 4-thread `Q5_K`/`Q6_K` → `Q4_0` requantization in `0.2 s`), freeing **`60.6 MiB`** VRAM for **`+59` Qwen4 VRAM experts** (`558 → 617`); enabled across all 7 active Qwen4 profiles (`cyber`, `pi`, `quasar`, `selfforge`, `swift-pi`, `swift-quasar`, `uncensored`).
+- **128K context across all 14 profiles & Inkling 2 optimizations (`40d592f`, `643311c`, `502b6d6`, `b7f0cd2`, `5aeee63`, `9515e16`):**
+  - Added symmetric per-32 `--kv q4_0` (128K fits in VRAM) and RDNA2 `fdot2` FlashAttn + HIP FP8 E4M3 KV (`--kv fp8`) for Inkling 2 Mini.
+  - Ported `--kv-resident` host-RAM KV streaming to Laguna (`MiniCPM5`) and `Inkling2`.
+  - Added universal load-time GGUF `--lora` merging in `strata_poly_lib`, `qwen4-cyber` (`sergiogmn/Qwen4-35B-A3B-Cyber-GGUF`), and `inkling-2-mini-pi` (`harness-hub/Inkling-2-Mini-pi-adapted-GGUF`).
+- **Poly engine & CPU/HIP micro-optimizations (`9e718c8`, `9681175`, `1cabd02`, `e03d6da`):** In-place pinned `mmap` (`STRATA_POLY_PIN_MMAP`), 43 tuned `gfx1034` `f16n` rocBLAS shapes, Haswell Port-5 stall elimination in `cpu_iq_avx2_8row` / `dot_avx2`, parallel mmap readahead, looped-core cold weighting, short-prompt VMM bypass, and `--head-requant`.
+- **Upstream Strata & PolyStrata fixes (`4568904`):** Ported Linux AMDGPU TTM host-KV pin budget (`#11266`, `engine/include/strata/core/hip_ttm_budget.hpp`), PLE `ple_copy` sync & `ple_raw_dev` accounting (`prefill.cpp`), solo-`STOP` `drop_window()` (`#8765`), poly tight-tail checkpoint preservation (`#1037`), and `mrab-regex` workload gating (`#1309`).
+
+### Fixed
+- **Inkling 2 prefill attention bug (`5591d28`):** Fixed missing `+ t0` in `ink_flash_hip_kernel` upper bound that corrupted long-prompt attention.
+- **Inkling 2 tool-calling & sampling (`f490962`, `2565c96`, `9fc793f`):** Fixed `--attn-requant q5_0`, dropped `--tail-skip 4`, and aligned sampling to model-card defaults (`temp=1.0, top_p=1.0, top_k=64, min_p=0.0`, satisfying `server.py`'s `1..64` `top_k` validator).
+
+### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, 128K context, `0` `dmesg` faults)
+- **`gemma4-26b` (`hip_fa_r2d.cuh` + `pb=1024` + `BLAS_H16=16`):** 7.9K PP **`126.6 → 170.4 tok/s` (`+34.6%`)**, TG **`22.46 → 23.11 tok/s` (`+2.9%`)** (`26.39 tok/s` with `ggml-org` Q4_0 MTP `--window 2 --lookup 3`, `81.2%` accept), CPU vision PASS (`0` swap thrash).
+- **`qwen4-swift-pi` (`STRATA_HEAD_Q4=1` + full 256-exp MTP, 4.6k→256):** **`558 → 617` VRAM experts (`+59`)**, PP **`132.78 → 134.10 tok/s` (`+1.0%`)**, TG **`22.80 → 23.32 tok/s` (`+2.3%`)** (beat pruned `mtp-p128` at `22.53` / `21.96 tok/s`).
+- **`inkling-2-mini` (`--kv q4_0`, 128K):** **`185–223 PP / 10.9–14.4 TG`**, tool-calling verified.
+
 ## [0.15.0] - 2026-12-23 (Frontier Web UI Parity: Side Canvas, PDF Upload, Voice I/O, Personas, Syntax Highlighting & Persistent Memory)
 
 ### Added

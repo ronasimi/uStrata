@@ -6,22 +6,26 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 ## 1. Repository Layout
 
-- `engine/` — C++/HIP inference engine (`strata` q4_lite for Qwen4-35B-A3B; `strata-poly` for Mellum 2.1 / MiniCPM5 / Nemotron-H MoE).
+- `engine/` — Unified C++/HIP inference engine (`terminal/build-q4lite/strata` handles both Qwen4-35B-A3B via `--pack` and all poly architectures — Gemma 4, Inkling 2, Mellum 2.1, MiniCPM5, Nemotron-H MoE — via `--model` dispatch into `strata_poly_lib`; standalone `strata-poly` also builds via `./build.sh poly`).
   - `engine/include/strata/hip_compat/intrinsics.hpp` — `sdot4` / RDNA2 Wave32 & Vega Wave64 intrinsics (full-rate `vcmpne4`/`vsubss4`, 1-cycle `__builtin_amdgcn_perm`).
+  - `engine/include/strata/core/hip_ttm_budget.hpp` — Linux AMDGPU TTM host-KV pin budget (`#11266`) shared across `layer.cpp`, `pinned.cu`, and `expert_source.cpp`.
   - `engine/src/core/pinned.cu` — Expert arena host-memory pinning (`STRATA_ARENA_PIN_GIB`).
   - `engine/src/core/vmm.cpp`, `engine/src/core/layer.cpp` — HIP VMM chunk mapping with `settle()` page-table barrier and clear-after-map `pool_grow()`.
   - `engine/src/core/expert_source.cpp` — File-backed expert streaming (`STRATA_PARTIAL_PIN_GIB`).
-  - `engine/src/core/verify.cpp` — Speculative verify loop & persistent GDN megakernel (`STRATA_MEGAKERNEL`).
+  - `engine/src/core/verify.cpp` — Speculative verify loop (including solo-`STOP` `drop_window()` `#8765`) & persistent GDN megakernel (`STRATA_MEGAKERNEL`).
   - `engine/src/core/mtp.cpp`, `engine/src/core/dflash2.cpp` — MTP drafter (with pruned `n_exp_` support & `STRATA_MTP_DUMP`) and opt-in causal Qwen4 DFlash2 drafter (`--draft dflash2`).
   - `engine/src/core/native_dense.cpp` — Native GPU dense projection loader + load-time GGUF LoRA adapter merging (`--lora`, `--lora-scale`, `STRATA_LORA`, `STRATA_LORA_SCALE`) across all GGUF quant types (`Q8_0` for 6/8/16-bit base weights, `Q4_0` for 4/5-bit base weights to preserve VRAM headroom).
+  - `engine/src/core/native_head.cpp` — GPU `lm_head` loader with opt-in `STRATA_HEAD_Q4=1` parallel 4-thread load-time `Q5_K`/`Q6_K` → `Q4_0` requantization (`-60.6 MiB` VRAM in `0.2 s`, `+59` Qwen4 VRAM experts).
   - `engine/src/kernels/cuda/iq_kernels.cu` — RDNA2 Wave32 quantized MoE kernels including native GPU `Q2_K` gate/up (`Fmt<10>`) and `Q3_K` down (`Fmt<11>`) for `QUASAR-QAT Q2_K_XL`.
   - `engine/src/kernels/cuda/qsa_pattn.cu` — Wave32 HIP QSA prompt attention (`STRATA_PATTN_SM60`, default ON on `gfx103x` for 8 Q/KV heads, `int8`/`q4_0` KV).
-  - `engine/src/prefill/gemm.cu`, `kernels.cu`, `prefill.cpp` — Batched prompt prefill, FP16-output GEMMs (`bf16_f16_out`/`f16_f16_out`, `STRATA_LM_EXP_H=1`), event cadence (`STRATA_PREFILL_COPY_EVENT_EVERY`), CPU share (`STRATA_PREFILL_CPU_SHARE`), rocBLAS tuning.
-  - `engine/src/poly/engine.{hpp,cpp}`, `engine/src/poly/inkling2.{cpp,cu}` — Multi-architecture `strata-poly` engine with universal load-time GGUF `--lora` / `--lora-scale` merging, HIP FP8 E4M3 KV (`--kv fp8`) for Inkling-2 via `ink_attend()`, and online `pick_way()` split-halves CPU/GPU overlap.
+  - `engine/src/prefill/gemm.cu`, `kernels.cu`, `prefill.cpp` — Batched prompt prefill, FP16-output GEMMs (`bf16_f16_out`/`f16_f16_out`, `STRATA_LM_EXP_H=1`), PLE `ple_copy` sync & `ple_raw_dev` accounting, event cadence (`STRATA_PREFILL_COPY_EVENT_EVERY`), CPU share (`STRATA_PREFILL_CPU_SHARE`), rocBLAS tuning.
+  - `engine/src/poly/engine.{hpp,cpp}` — Multi-architecture `strata_poly_lib` engine with universal load-time GGUF `--lora` / `--lora-scale` merging, in-place pinned `mmap` (`STRATA_POLY_PIN_MMAP`), parallel mmap readahead, looped-core cold weighting, short-prompt VMM bypass, `--head-requant`, and online `pick_way()` split-halves CPU/GPU overlap.
+  - `engine/src/poly/hip_fa_r2d.cuh`, `engine/src/poly/gemma4.{hpp,cpp}` — Gemma 4 26B-A4B engine with RDNA2 wave32 DPP16 `r2d_wmma_f16` FlashAttention directly over split `--kv int8` caches (`D=256 G=2` SWA + `D=512 G=8` Full, ≤32 KiB LDS / 2 WG/CU occupancy, `STRATA_GEMMA4_HIP_FA=1` default).
+  - `engine/src/poly/inkling2.{cpp,cu}`, `engine/src/poly/laguna.{hpp,cpp}` — Inkling 2 Mini (RDNA2 `fdot2` FlashAttn, symmetric per-32 `--kv q4_0` & `--kv fp8`, `--kv-resident` host-RAM KV streaming) and Laguna/MiniCPM5 (`--kv-resident` 128K KV streaming).
   - `engine/src/poly/nemotron_h.{hpp,cpp}`, `engine/src/poly/kernels.cu` — `nemotron_h_moe` adapter (Mamba-2 SSM + 2-matrix `ReLU²` MoE + GQA, Wave32/Wave64 safe).
-  - `engine/src/poly/cpu_experts.cpp`, `engine/src/poly/cpu_iq_avx2_8row.{hpp,inc,cpp}` — 11-format 8-row AVX2/AVX-VNNI CPU expert dot kernels (`STRATA_POLY_CPU_IQ8=1` default) and opt-in hybrid spin-wait (`STRATA_POLY_CPU_SPIN_US`).
+  - `engine/src/poly/cpu_experts.cpp`, `engine/src/poly/cpu_iq_avx2_8row.{hpp,inc,cpp}` — 11-format 8-row AVX2/AVX-VNNI CPU expert dot kernels (`STRATA_POLY_CPU_IQ8=1` default, Haswell Port-5 stall fixes) and opt-in hybrid spin-wait (`STRATA_POLY_CPU_SPIN_US`).
   - `engine/src/quant/x86/q8k_avx2.inc` — Single-pass dual-max + SIMD-`bsums` `quantize_q8_K_avx2` (bit-exact vs `q8_K_ref`).
-  - `engine/src/program/generate.cpp` — CLI, serve loop, small-card prompt path (`--prefill auto`), adaptive overlap (`STRATA_ADAPT_OVERLAP`).
+  - `engine/src/program/generate.cpp` — Unified CLI & serve loop (`--pack` Qwen4 and `--model` poly dispatch), small-card prompt path (`--prefill auto`), adaptive overlap (`STRATA_ADAPT_OVERLAP`).
 - `terminal/` — Python server (`serve/server.py`, `serve/models.py`), run configs (`strata-*.json`), packing & tuning tools:
   - `terminal/tools/iq_pack.py` — Packs dense tensors + tokenizer from GSQ-RCO / QUASAR-QAT GGUF shard 1 (`--compat-bf16`).
   - `terminal/tools/mtp_rt_gguf.py` — Extracts `blk.40` MTP drafter from shard 1.
@@ -42,8 +46,8 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 | Target | Build Command (Linux) | Output Binary |
 |---|---|---|
-| Qwen4 engine + rocBLAS tuner | `./build.sh q4lite` | `terminal/build-q4lite/strata`, `terminal/build-q4lite/tune_rocblas` |
-| Mellum / MiniCPM5 / Nemotron-H engine | `./build.sh poly` | `terminal/build-tune/strata-poly` |
+| Unified engine (Qwen4 + Gemma 4 / Inkling 2 / Mellum / MiniCPM5 / Nemotron-H) + rocBLAS tuner | `./build.sh q4lite` | `terminal/build-q4lite/strata`, `terminal/build-q4lite/tune_rocblas` |
+| Standalone poly engine (optional) | `./build.sh poly` | `terminal/build-tune/strata-poly` |
 | CPU on-demand vision encoder | `./build.sh vision` | `terminal/build-vision/bin/strata-vision` |
 | Windows Qwen4 + tuner | `.\install.ps1 -Models none` | `terminal\build-q4lite\strata.exe`, `tune_rocblas.exe` |
 | Arch Linux package | `cd packaging/arch && makepkg -si` | `/usr/bin/ustrata{,-poly,-tune-rocblas,-vision,-serve}`, `/usr/share/ustrata/`, `/usr/lib/systemd/user/ustrata.service` |
@@ -83,7 +87,11 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 | `STRATA_LM_EXP_H` | **`1`** *(default ON on FP16 prompt path)* | **`1`** | Keeps layer-major MoE `GU` and `gr_mix` outputs in FP16 without widening to FP32; halves VRAM traffic on `gfx1034`. |
 | `STRATA_POLY_CPU_IQ8` | **`1`** *(default ON on AVX2)* | **`1`** | 11-format 8-row AVX2/VNNI CPU expert kernels in `strata-poly` (`+8.4%` Mellum PP, `+12.5%` MiniCPM5 PP, `+41–52%` Nemotron `IQ4_NL` TG; up to `3.43×` microbench on Haswell). |
 | `STRATA_POLY_RAM_HEADROOM_MIB` | **auto (`clamp(avail/6, 2G, 4G)`)** | auto | Expands `strata-poly` VRAM-complement RAM pool on 16 GiB hosts (`10,733 → 12,355 MiB`, `+41.1%` realistic Nemotron decode vs mmap-all). |
-| `STRATA_POLY_PIN_MMAP` | **`1`** *(default ON on HIP)* | — | In-place `hipHostRegister(Portable\|Mapped\|ReadOnly)` on `MAP_SHARED` expert tensor spans (respects 2 GiB RAM & 1 GiB TTM headroom; 0 extra RAM copy). Enables zero-copy SDMA swaps (`follow_loop()`) and GPU gather/DMA `stage()` (`+4.3%` Mellum 2.1 decode, `+1.3–1.7%` MiniCPM5 decode, `7.42 GiB` Inkling-2-Mini pinned in `464 ms`, `100%` frozen bit-exact parity, `0` faults; also satisfies `--lock-experts`). |
+| `STRATA_POLY_PIN_MMAP` | **`1`** *(default ON on HIP; **`0`** for 14 GB+ models with CPU vision)* | — | In-place `hipHostRegister(Portable\|Mapped\|ReadOnly)` on `MAP_SHARED` expert tensor spans (respects 2 GiB RAM & 1 GiB TTM headroom; 0 extra RAM copy). Enables zero-copy SDMA swaps (`follow_loop()`) and GPU gather/DMA `stage()` (`+4.3%` Mellum 2.1 decode, `+1.3–1.7%` MiniCPM5 decode, `7.42 GiB` Inkling-2-Mini pinned in `464 ms`, `100%` frozen bit-exact parity, `0` faults). **Must be set to `"0"` on 14 GB+ models with CPU vision on 16 GB RAM** (e.g., `gemma4-26b` 14.44 GB + 1.19 GB `mmproj`) to prevent `amdgpu` SVM deadlock. |
+| `STRATA_POLY_BLAS_H16` | **`16`** *(poly profiles)* | — | Enables FP16 rocBLAS GEMM path in `strata_poly_lib` for batch sizes `>= 16` (used on `gemma4-26b`, `mellum-*`, `minicpm5*`, `inkling-2-mini*`). |
+| `STRATA_GEMMA4_HIP_FA` | **`1`** *(default ON on HIP)* | — | RDNA2 wave32 DPP16 `r2d_wmma_f16` FlashAttention (`hip_fa_r2d.cuh`, ≤32 KiB LDS / 2 WG/CU) directly over Gemma 4's split `--kv int8` caches (`D=256 G=2` SWA + `D=512 G=8` Full). Eliminates `twin_k_`/`twin_v_`/`awork_` buffers, unlocks `--prompt-batch 1024`, and delivers **`+34.6%` 7.9K PP** (`126.6 → 170.4 tok/s`) + **`+2.9%` TG** (`22.46 → 23.11 tok/s`; `26.39` with MTP `win=2`). Set `0` to roll back. |
+| `STRATA_HEAD_Q4` | **`1`** *(enabled on all 7 Qwen4 profiles)* | optional | Parallel 4-thread load-time `Q5_K`/`Q6_K` → `Q4_0` `lm_head` requantization (`engine/src/core/native_head.cpp`, `0.2 s`). Frees **`60.6 MiB`** VRAM → **`+59` Qwen4 VRAM experts** (`558 → 617`) and delivers **`+1.0%` PP (`132.8 → 134.1`) / `+2.3%` TG (`22.80 → 23.32 tok/s`)** on `qwen4-swift-pi` (4.6k→256, 128K, `0` faults). |
+| `--kv q4_0` / `--kv-resident` *(poly)* | **`q4_0`** *(Inkling 2)* / **`--kv-resident`** *(MiniCPM5 & Inkling 2)* | optional | Symmetric per-32 `--kv q4_0` fits Inkling 2 Mini's full 128K context in VRAM (`185–223 PP / 10.9–14.4 TG` with `--expert-swaps 32`); `--kv-resident` enables host-RAM KV streaming for 128K on MiniCPM5 (`laguna.cpp`) and Inkling 2. |
 | `STRATA_POLY_CPU_SPIN_US` | **`0`** *(default on Linux)* | **`2500`** | Hybrid worker spin-wait; bridges Windows `WaitOnAddress` jitter, measured flat on Linux Haswell. |
 
 ### Ruled-Out / Do-Not-Enable Settings on `gfx1034`
@@ -108,6 +116,9 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 - **Bounce-copy PCIe cold-expert split (`--pcie-frac` on `strata-poly` HIP with unpinned mmap experts):** Tested `0.25`/`0.35` vs `0.0` interleaved on `Mellum2.1` (`50.2 → 45.0 / 40.5 tok/s`, `-10.5%` / `-19.2%`) and `MiniCPM5` (`59.5 → 56.7 tok/s`, `-4.2%`). Unlike `strata` (where the entire expert arena is pre-pinned via `cudaHostRegister`), bounce-copying unpinned mmap experts into a pinned buffer steals Haswell DDR3 bandwidth and increases `router wait`; reverted. `strata-poly`'s existing `aside_` launch thread + `pick_way()` split-halves bandit + HIP graphs already keep GPU/CPU overlap tight.
 - **`vram_ahead()` PCIe lookahead over pinned `mmap` (`STRATA_POLY_AHEAD=1` on `gfx1034` PCIe 3.0 ×4):** Tested interleaved on top of `STRATA_POLY_PIN_MMAP=1`: regressed `MiniCPM5` (`50.3 → 41.1 tok/s`, `-18%`) and `Mellum2.1` (`48.4 → 37.6 tok/s`, `-22%`) because speculative PCIe uploads saturate PCIe 3.0 ×4 (`router wait 2.4 → 3.5 ms`) and disable `halves_` overlap; reverted. Keep pinned `mmap` for `follow_loop()` swaps and `stage()` only.
 - **Oversized `15+ GiB` shard-1 quants (e.g. `UD-Q2_K_XL` `15.05 GiB`) on 16 GB RAM + 4 GB VRAM:** Pushes host RAM to `15.5 / 15.9 GiB` and triggers `amdgpu: SVM mapping failed, exceeds resident system memory limit` + GPU command-stream fault (`0x1010`) on 4k prompts. Stay within `<=13.5 GiB` shard-1 (`QUASAR-QAT Q2_K_XL` `13.04 GiB`, `GSQ-RCO-IQ2_S` `12.46 GiB`).
+- **Pruned 128-expert Qwen4 MTP (`mtp-p128`) on `qwen4-swift-pi`:** Frees `+105` VRAM expert slots (`558 → 663`, or `721` combined with `STRATA_HEAD_Q4=1`), but the acceptance drop (`70.3% → 66.1%` / `55.1%`) outweighs the extra slots (`22.53` / `21.96` vs **`23.32 tok/s`** with full 256-expert MTP + `STRATA_HEAD_Q4=1`). Keep full 256-expert MTP.
+- **Gemma 4 `bartowski` Q4_0/Q8_0 MTP drafters & `--draft-vocab` cap:** Both `bartowski` drafters ran slower than base decode (`<22.16 tok/s`) and `--draft-vocab` cap hurt acceptance; use `ggml-org` `mtp-gemma-4-26B-A4B-it-Q4_0-ggml.gguf` with `--window 2 --lookup 3` (`26.39 tok/s`, `81.2%` accept).
+- **`STRATA_POLY_PIN_MMAP=1` on 14 GB+ models with CPU vision on 16 GB RAM:** On `gemma4-26b` (`14.44 GB` GGUF + `1.19 GB` `mmproj`), pinning mmap overflows 15.5 GiB usable RAM and triggers an `amdgpu` `svm_range_restore_work` `D`-state deadlock. Keep `"STRATA_POLY_PIN_MMAP": "0"` in `terminal/strata-gemma4-26b.json`.
 - **Rounds 7–9 `gfx1034` validation (`docs/experiments/gfx1034-round{7,8,9}-2026.md`):** Re-confirmed `--pcie-frac 0.25` as the sharp concave optimum (`23.55` vs `22.37` at `0.15` and `21.84` at `0.35` `mixed-20` mean TG; `CPU host = 0.858 ms/L`, `GPU-reach wait = 0.713 ms/L`, `48.4%` hit, `24.6 swaps/win`). Audited all `2,534` compiled `gfx1034` HSACO kernels (`0` register spills across `megakernel_gdn`, `native_mmvq`, `qsa_decode_attn`, `qsa_pattn`; `37.4%` of GPU decode window is pure PCIe/CPU idle wait `waitB`/`waitCPU`). Final 7-run `mixed-20` (`--prompt-cache 0`): **`22.95 ± 0.11` tok/s** (`[22.91, 23.16]`), `R0_4k/R1_4k/R2_4k/R1_8k` TG `23.40 / 21.50 / 21.90 / 21.60`, `run_eval.py` PASS (`0` non-finite logits, `100%` 4k–32k NIAH, vision PASS), `0` `dmesg` GPU/KFD/OOM faults.
 
 ---
@@ -125,9 +136,13 @@ Concise, machine-oriented guide for coding agents and LLMs working on `μStrata`
 
 ## 5. Multi-Model Switching & On-Demand Vision
 
-- **On-demand switching:** Set `"switch_on_request": true` in each `terminal/strata-*.json`. `serve/models.py` auto-discovers all `strata-*.json` files and `Service.switch_model` enforces strictly **one resident model at a time** (~35–39 s swap).
-- **Shared PLE shard & LoRA variants:** All Qwen4-35B-A3B variants (`qwen4-swift-pi` [default], `qwen4-swift-quasar`, `qwen4-quasar`, `qwen4-pi` via `13.1 MiB` F16 LoRA, `qwen4-selfforge` via `250 MiB` Gen6 F16 LoRA, and `qwen4-uncensored` via `0.91 MB` F16 LoRA) share the single **`21.76 GB` `Q8_0`** PLE table (`Qwen4-35B-A3B-ngram-Q8_0.gguf`) via symlink.
-- **On-demand CPU vision:** Add `"--vision"` to `args` and a `"vision"` block with `"gpu": false, "idle_s": 120, "max_tokens": 512`. `strata-vision` spawns lazily on image requests and unloads after idle timeout with **0 MiB VRAM** usage.
+- **On-demand switching (14 live 128K profiles):** Set `"switch_on_request": true` in each `terminal/strata-*.json`. `serve/models.py` auto-discovers all `strata-*.json` files and `Service.switch_model` enforces strictly **one resident model at a time** (~35–39 s swap). All 14 active `turing` profiles run at **128K (`131072`) context** under the single unified `terminal/build-q4lite/strata` binary:
+  - **Qwen4-35B-A3B (7 profiles, all with `STRATA_HEAD_Q4=1`, `617` VRAM experts, shared `21.76 GB` `Q8_0` PLE symlink):** `qwen4-swift-pi` [default], `qwen4-pi` (`13.1 MiB` F16 LoRA), `qwen4-cyber` (`sergiogmn/Qwen4-35B-A3B-Cyber-GGUF` LoRA), `qwen4-quasar`, `qwen4-swift-quasar`, `qwen4-selfforge` (`250 MiB` Gen6 F16 LoRA), `qwen4-uncensored` (`0.91 MB` F16 LoRA).
+  - **Gemma 4 26B-A4B (1 profile):** `gemma4-26b` (`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`, `ggml-org` Q4_0 MTP `--window 2 --lookup 3`, `--kv int8`, `--prompt-batch 1024`, `STRATA_POLY_PIN_MMAP=0`, CPU vision).
+  - **Inkling 2 Mini (2 profiles):** `inkling-2-mini`, `inkling-2-mini-pi` (`harness-hub/Inkling-2-Mini-pi-adapted-GGUF` LoRA), `--kv q4_0 --expert-swaps 32`, sampling `temp=1.0, top_p=1.0, top_k=64, min_p=0.0`.
+  - **Mellum 2.1 (2 profiles):** `mellum-think`, `mellum-instruct` (`128K`).
+  - **MiniCPM5 (2 profiles):** `minicpm5`, `minicpm5-nothink` (`128K` via `--kv-resident`).
+- **On-demand CPU vision (Qwen4 & Gemma 4):** Add `"--vision"` to `args` and a `"vision"` block with `"gpu": false, "idle_s": 120, "max_tokens": 512`. `strata-vision` spawns lazily on image requests and unloads after idle timeout with **0 MiB VRAM** usage.
 
 ---
 
