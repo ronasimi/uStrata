@@ -52,7 +52,7 @@
  "sampling": {
   "temperature": 1.0,
   "top_p": 1.0,
-  "top_k": 0,
+  "top_k": 64,
   "min_p": 0.0
  }
 }
