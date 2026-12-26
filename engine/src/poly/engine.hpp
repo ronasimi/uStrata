@@ -170,6 +170,7 @@ struct Layer {
     bool mmq = false;     ///< the card has MMQ tiles for its routed experts' types (Engine::batched())
     bool fixed = false;   ///< one token's launches can be recorded and replayed for the next ones (eval()): they
                           ///< are the same for every token, or read the position on the card (Engine::at_)
+    bool mmap_pinned = false;  ///< this layer's file-backed expert tensors are hipHostRegister()'d for zero-copy DMA
     Dev attn_norm, ffn_norm;   ///< the norms ahead of the attention and of the FFN
     // MoE
     Dev gate_inp, sh_gate, sh_up, sh_down;
@@ -873,7 +874,8 @@ protected:
         size_t bytes = 0;
     };
     std::vector<PinnedSpan> pinned_mmap_;           ///< in-place hipHostRegister()'d file-backed mmap spans
-    bool mmap_pinned_ = false;                      ///< routed expert tensors in gg_ are pinned for zero-copy DMA
+    bool mmap_pinned_ = false;                      ///< at least one layer's routed expert tensors are pinned for zero-copy DMA
+    bool mmap_pinned_partial_ = false;              ///< true when STRATA_POLY_PIN_MAX_MIB capped pinning to a subset of layers
     // Options::lock_experts: lock_loop()'s thread, the experts asked of it (layer * n_expert + expert) and the copies
     // it has made, with their slots, under lock_m_; lock_done_n_ is lock_done_'s size, for lock_settle() to look at
     // without the lock.  lock_blocks_ are the thread's pinned pieces, freed once it is joined.  lock_idle_: no request

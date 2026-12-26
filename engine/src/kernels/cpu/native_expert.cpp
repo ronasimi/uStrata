@@ -29,8 +29,53 @@
 #include <string>
 #include <vector>
 
+#ifdef STRATA_POLY_HAVE_CPU_IQ8
+namespace strata::poly::detail {
+void cpu_iq8_dot_rows_avx2(int type, int n, int m, float* out, const uint8_t* w_row, const void* const* act_rows) noexcept;
+}  // namespace strata::poly::detail
+#endif
+
 namespace strata::kernels::cpu {
 namespace {
+
+#ifdef STRATA_POLY_HAVE_CPU_IQ8
+inline int q4_cpu_iq8_mode() noexcept {
+    static const int mode = [] {
+        const char* v = std::getenv("STRATA_Q4_CPU_IQ8");
+        return (v && *v) ? std::atoi(v) : 0;
+    }();
+    return mode;
+}
+
+inline bool q4_cpu_iq8_supported(int ty) noexcept {
+    switch (ty) {
+        case 10:  // Q2_K
+        case 11:  // Q3_K
+        case 12:  // Q4_K
+        case 13:  // Q5_K
+        case 14:  // Q6_K
+        case 16:  // IQ2_XXS
+        case 17:  // IQ2_XS
+        case 18:  // IQ3_XXS
+        case 20:  // IQ4_NL
+        case 21:  // IQ3_S
+        case 22:  // IQ2_S
+        case 23:  // IQ4_XS
+            return true;
+        default:
+            return false;
+    }
+}
+
+inline bool q4_cpu_iq8_use(int ty, int n, int nt) noexcept {
+    const int mode = q4_cpu_iq8_mode();
+    if (mode <= 0) return false;
+    const int min_nt = (mode >= 2) ? 1 : 2;
+    if (nt < min_nt || !q4_cpu_iq8_supported(ty)) return false;
+    const int align_k = (ty == 20) ? 32 : 256;
+    return (n % align_k) == 0;
+}
+#endif
 
 using namespace pq;   // Tr, traits(), row_size_of(), blck_size_of(), flavour_*(), layer_init(), kTQ8_0 ... (pool_quant.hpp)
 
@@ -677,6 +722,19 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
             up[(size_t) t] = ubuf.data() + (size_t) t * (size_t) nr - r0;
         }
         auto run_half = [&](int ty, const uint8_t* w, size_t rb, float* const* dst) {
+#ifdef STRATA_POLY_HAVE_CPU_IQ8
+            if (avx2 && Arithmetic == NativeArithmetic::Default && q4_cpu_iq8_use(ty, n, nt)) {
+                alignas(32) float tmp[64];
+                const bool use_stack = (nt <= 64);
+                std::vector<float> heap_tmp;
+                float* buf = use_stack ? tmp : (heap_tmp.resize((size_t) nt), heap_tmp.data());
+                for (int r = r0; r < r1; ++r) {
+                    strata::poly::detail::cpu_iq8_dot_rows_avx2(ty, n, nt, buf, w + (size_t) r * rb, act);
+                    for (int t = 0; t < nt; ++t) dst[t][r] = buf[t];
+                }
+                return;
+            }
+#endif
             if (avx2 && iq256_supported(ty) && Arithmetic == NativeArithmetic::Default) {
                 iq256_rows(ty, w, rb, n, act, nt, dst, r0, r1);
             } else {
@@ -726,6 +784,25 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
     // it, as before (its rows would round differently).  Each kernel only for the formats it implements: falling
     // through an empty switch would leave ff unwritten instead of falling back to ggml-cpu.
     static const bool cpu512 = cpu_vnni_ok();
+#ifdef STRATA_POLY_HAVE_CPU_IQ8
+    if (avx2 && !cpu512 && f.tail_off == 0 && Arithmetic == NativeArithmetic::Default &&
+        q4_cpu_iq8_use(f.gu_type, (int) f.n_embd, nt)) {
+        const int n = (int) f.n_embd;
+        alignas(32) float gbuf[64], ubuf[64];
+        std::vector<float> gheap, uheap;
+        float* gp = (nt <= 64) ? gbuf : (gheap.resize((size_t) nt), gheap.data());
+        float* up = (nt <= 64) ? ubuf : (uheap.resize((size_t) nt), uheap.data());
+        for (int r = r0; r < r1; ++r) {
+            strata::poly::detail::cpu_iq8_dot_rows_avx2(f.gu_type, n, nt, gp, blob + (size_t) r * f.gu_row, act);
+            strata::poly::detail::cpu_iq8_dot_rows_avx2(f.gu_type, n, nt, up, blob + f.up_off + (size_t) r * f.gu_row, act);
+            for (int t = 0; t < nt; ++t) {
+                const float g = gp[t];
+                ff[t][r] = (g / (1.f + std::exp(-g))) * up[t];
+            }
+        }
+        return;
+    }
+#endif
     if (nt >= mt_min && (iq512_supported(f.gu_type) || (!cpu512 && iq256_supported(f.gu_type)))) {
         if (singleton_iq) {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -822,6 +899,20 @@ void native_down_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* 
         tq_rows(tq_isa(), f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
         return;
     }
+#ifdef STRATA_POLY_HAVE_CPU_IQ8
+    if (cpu_avx2_ok() && f.tail_off == 0 && Arithmetic == NativeArithmetic::Default &&
+        q4_cpu_iq8_use(f.d_type, (int) f.n_ff, nt)) {
+        const int n = (int) f.n_ff;
+        alignas(32) float dbuf[64];
+        std::vector<float> dheap;
+        float* dp = (nt <= 64) ? dbuf : (dheap.resize((size_t) nt), dheap.data());
+        for (int r = r0; r < r1; ++r) {
+            strata::poly::detail::cpu_iq8_dot_rows_avx2(f.d_type, n, nt, dp, blob + f.down_off + (size_t) r * f.d_row, hq);
+            for (int t = 0; t < nt; ++t) out[t][r] = dp[t];
+        }
+        return;
+    }
+#endif
     // BW-4: Q5_1 / Q8_0 down rows in 256-bit VNNI lanes with the weights decoded once per row (kq_avx512.cpp), bit-exact (kq512_ok), as the Q4_K gate/up rows in native_gu_rows
     static const bool kq512 = cpu_avx512_ok() && std::getenv("STRATA_NO_KQ512") == nullptr;
     static const int kq512_min = [] { const char* e = std::getenv("STRATA_KQ512_MIN"); return e ? std::atoi(e) : 8; }();

@@ -221,6 +221,9 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
     add_library(strata_poly_cpu_iq8 STATIC ${_strata_poly_iq8_srcs})
     target_include_directories(strata_poly_cpu_iq8 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_definitions(strata_poly_cpu_iq8 PUBLIC ${_strata_poly_iq8_defs})
+    if(TARGET strata_kernels)
+      target_link_libraries(strata_kernels PRIVATE strata_poly_cpu_iq8)
+    endif()
     set(_strata_poly_cpu_iq8_lib strata_poly_cpu_iq8)
   endif()
 

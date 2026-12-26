@@ -2,6 +2,17 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.16.2] - 2026-12-26 (Haswell/gfx1034 Uplift: `STRATA_Q4_CPU_IQ8=1`, `STRATA_POLY_PIN_MAX_MIB` & `Q4_0`/`Q2_K` 8-Row AVX2)
+
+### Added
+- **Qwen4 CPU Expert Unification (`STRATA_Q4_CPU_IQ8=1`, `engine/src/kernels/cpu/native_expert.cpp`, `engine/cmake/strata_poly.cmake`):** Linked `strata_poly_cpu_iq8` into `strata_kernels` and routed `nt >= 2` Qwen4 `split_gu`, `gu`, and **`down`** projections through `cpu_iq8_dot_rows_avx2` (eliminating the single-token `down` fallback on `QUASAR-QAT Q2_K_XL` `--spec 3`). Enabled across all 7 active `terminal/strata-qwen4-*.json` profiles.
+- **`Q4_0` & `Q2_K` 8-Row AVX2 Kernels (`engine/src/poly/cpu_iq_avx2_8row.inc`, `cpu_experts.cpp`, `cpu_iq8_test.cpp`):** Added multi-token `row_dot_q4_0<NT>` (`1.81×` at `m=8`, restricted to `m >= 5` after Haswell `m=2..3` decode A/B) and `row_dot_q2k<NT>`; `poly_cpu_iq8_test --bench` passes **13/13 formats (`0` failures)**.
+- **Budgeted Partial Pinned `mmap` (`STRATA_POLY_PIN_MAX_MIB`, `engine/src/poly/engine.{hpp,cpp}`):** Added per-layer `Layer::mmap_pinned` tracking and `STRATA_POLY_PIN_MAX_MIB` cap so large poly models can pin a safe subset of MoE layers without overflowing 16 GB RAM (`+72.5%` text TG on `gemma4-26b` at `6144 MiB`, `0` faults; kept opt-in so CPU vision stays at `21s`).
+
+### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, `0` `dmesg` faults)
+- **`qwen4-swift-pi` (`STRATA_Q4_CPU_IQ8=1`, 4.9k→128):** PP **`313.00 → 330.80 tok/s` (`+5.69%`)**, TG **`20.90 → 23.90 tok/s` (`+14.35%`, peak `24.70`)**.
+- **Ruled out:** `--kv-grow` + `--prefill-mode auto` (layer-major borrow) on Qwen4 — clean at 4k/18k (`25.1` / `21.9 TG`), but faults at 34k (`gr_broadcast_kernel` on unmapped expert-cache VA tail after VMM shrink); kept `--kv-resident 20480`.
+
 ## [0.16.1] - 2026-12-26 (Extensible External HTTP Backend Router & Dory 2.0 4B 128K)
 
 ### Added

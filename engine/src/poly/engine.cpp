@@ -826,6 +826,8 @@ Engine::~Engine() {
         if (s.base) cudaHostUnregister(s.base);
     pinned_mmap_.clear();
     mmap_pinned_ = false;
+    mmap_pinned_partial_ = false;
+    for (Layer& L : layers_) L.mmap_pinned = false;
     for (void* e : gather_ev_)
         if (e) cudaEventDestroy((cudaEvent_t) e);
     for (void* p : dev_allocs_) cudaFree(p);
@@ -2827,7 +2829,7 @@ void Engine::follow_loop() {
             err = cudaMemcpyAsync(spare, s->slot, L.slot_bytes, cudaMemcpyDeviceToHost, cs(swap_st_));
         if (err == cudaSuccess && mirrored) {
             err = cudaMemcpyAsync(s->slot, mirrored, gu2 + L.d_bytes, cudaMemcpyHostToDevice, cs(swap_st_));
-        } else if (err == cudaSuccess && mmap_pinned_ && from < 0) {
+        } else if (err == cudaSuccess && L.mmap_pinned && from < 0) {
             err = cudaMemcpyAsync(s->slot, L.exp_gate + e * L.gu_stride, gu, cudaMemcpyHostToDevice, cs(swap_st_));
             if (err == cudaSuccess && L.u_bytes)
                 err = cudaMemcpyAsync(s->slot + gu, L.exp_up + e * L.u_stride, L.u_bytes, cudaMemcpyHostToDevice,
@@ -4226,8 +4228,8 @@ void Engine::trim() {
     std::partial_sort(held.begin(), held.begin() + (ptrdiff_t) n, held.end(), [](const Held& a, const Held& b) {
         return a.recent != b.recent ? a.recent > b.recent : a.used > b.used;
     });
-    if (!mmap_pinned_)
-        for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i)
+        if (!layers_[(size_t) held[i].il].mmap_pinned)
             expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);
     if (pool_)   // and the CPU's outside kept_, which come from pool_; kept_'s stay for the next answer
         for (size_t il = 0; il < layers_.size(); ++il) {
@@ -5596,7 +5598,7 @@ void Engine::stage(const Layer& L, const int32_t* experts, int m, void* stream, 
         ck(cudaMemsetAsync(stage_ + down_at + (size_t) m * L.d_bytes, 0, kTail, cs(stream)), "expert staging");
         return;
     }
-    if (mmap_pinned_ && !pool_) {
+    if (L.mmap_pinned && !pool_) {
         const bool dma = stream == up_;
         GatherPiece* q = dma ? nullptr : gather_slot();
         int k = 0;
@@ -6048,6 +6050,11 @@ void Engine::pin_mmap() {
         split_ || !gg_) {
         return;
     }
+    size_t max_bytes = 0;
+    if (const char* cap_env = std::getenv("STRATA_POLY_PIN_MAX_MIB"); cap_env && cap_env[0]) {
+        const long long mib = std::strtoll(cap_env, nullptr, 10);
+        if (mib > 0) max_bytes = (size_t) mib << 20;
+    }
     const auto views = gg_->views();
     if (views.empty()) return;
 
@@ -6057,10 +6064,8 @@ void Engine::pin_mmap() {
         size_t view_idx;
         uintptr_t lo, hi;
     };
-    std::vector<Span> raw;
-    bool all_in_views = true;
-    auto add_tensor = [&](const uint8_t* ptr, size_t bytes) {
-        if (!ptr || !bytes) return;
+    auto span_for = [&](const uint8_t* ptr, size_t bytes, Span& out) -> bool {
+        if (!ptr || !bytes) return false;
         const uintptr_t p = (uintptr_t) ptr;
         const uintptr_t end = p + bytes;
         for (size_t vi = 0; vi < views.size(); ++vi) {
@@ -6069,21 +6074,38 @@ void Engine::pin_mmap() {
             const uintptr_t vhi = vlo + views[vi].second;
             if (p >= vlo && end <= vhi) {
                 const uintptr_t vhi_pg = (vhi + kPage - 1) & ~(kPage - 1);
-                const uintptr_t lo = p & ~(kPage - 1);
-                const uintptr_t hi = std::min((end + kPage - 1) & ~(kPage - 1), vhi_pg);
-                raw.push_back({vi, lo, hi});
-                return;
+                out = {vi, p & ~(kPage - 1), std::min((end + kPage - 1) & ~(kPage - 1), vhi_pg)};
+                return true;
             }
         }
-        all_in_views = false;
+        return false;
     };
-    for (const Layer& L : layers_) {
+
+    std::vector<Span> raw;
+    std::vector<size_t> sel_layers;
+    size_t moe_layers = 0;
+    size_t budget_used = 0;
+    for (size_t il = 0; il < layers_.size(); ++il) {
+        const Layer& L = layers_[il];
         if (!L.moe) continue;
-        add_tensor(L.exp_gate, (size_t) n_expert_ * L.gu_stride);
-        if (L.u_bytes && L.gu_stride == L.gu_bytes) add_tensor(L.exp_up, (size_t) n_expert_ * L.u_stride);
-        add_tensor(L.exp_down, (size_t) n_expert_ * L.d_bytes);
+        ++moe_layers;
+        Span sg{}, su{}, sd{};
+        const bool has_g = span_for(L.exp_gate, (size_t) n_expert_ * L.gu_stride, sg);
+        const bool need_u = (L.u_bytes && L.gu_stride == L.gu_bytes);
+        const bool has_u = need_u ? span_for(L.exp_up, (size_t) n_expert_ * L.u_stride, su) : true;
+        const bool has_d = span_for(L.exp_down, (size_t) n_expert_ * L.d_bytes, sd);
+        if (!has_g || !has_u || !has_d) continue;
+        const size_t lbytes = (size_t) (sg.hi - sg.lo) + (need_u ? (size_t) (su.hi - su.lo) : 0u) +
+                              (size_t) (sd.hi - sd.lo);
+        if (max_bytes > 0 && budget_used + lbytes > max_bytes) continue;
+        raw.push_back(sg);
+        if (need_u) raw.push_back(su);
+        raw.push_back(sd);
+        sel_layers.push_back(il);
+        budget_used += lbytes;
     }
-    if (raw.empty() || !all_in_views) return;
+    if (raw.empty() || sel_layers.empty()) return;
+    const bool partial = (sel_layers.size() < moe_layers);
 
     std::sort(raw.begin(), raw.end(), [](const Span& a, const Span& b) {
         return a.view_idx != b.view_idx ? a.view_idx < b.view_idx : a.lo < b.lo;
@@ -6102,7 +6124,8 @@ void Engine::pin_mmap() {
     for (const Span& s : merged) total += (size_t) (s.hi - s.lo);
     constexpr size_t kRamHeadroom = size_t(2) << 30;
     const size_t avail = ram_available();
-    if (!forced && (!avail || total + kRamHeadroom > avail)) {
+    const bool enforce_safety = (!forced || max_bytes > 0);
+    if (enforce_safety && (!avail || total + kRamHeadroom > avail)) {
         std::fprintf(stderr,
                      "strata-poly: %.1f GiB RAM available for %.2f GiB pinned mmap: keeping unpinned mmap "
                      "(STRATA_POLY_PIN_MMAP=1 forces)\n",
@@ -6110,7 +6133,7 @@ void Engine::pin_mmap() {
         return;
     }
 #ifdef __linux__
-    if (!forced) {
+    if (enforce_safety) {
         if (std::FILE* f = std::fopen("/sys/module/ttm/parameters/pages_limit", "r")) {
             unsigned long long pages = 0;
             if (std::fscanf(f, "%llu", &pages) == 1 && pages > 0) {
@@ -6175,10 +6198,14 @@ void Engine::pin_mmap() {
     }
     pinned_mmap_ = std::move(reg);
     mmap_pinned_ = true;
+    mmap_pinned_partial_ = partial;
+    for (size_t il : sel_layers) layers_[il].mmap_pinned = true;
     std::fprintf(stderr,
-                 "strata-poly: pinned %.2f GiB of mmap'd experts in %zu span%s in %.0f ms (zero-copy DMA)%s\n",
-                 (double) total / (1 << 30), pinned_mmap_.size(), pinned_mmap_.size() == 1 ? "" : "s", ms_since(t0),
-                 opt_.lock_experts ? " [--lock-experts satisfied]" : "");
+                 "strata-poly: pinned %.2f GiB (%zu/%zu MoE layers) of mmap'd experts in %zu span%s in %.0f ms "
+                 "(zero-copy DMA)%s\n",
+                 (double) total / (1 << 30), sel_layers.size(), moe_layers, pinned_mmap_.size(),
+                 pinned_mmap_.size() == 1 ? "" : "s", ms_since(t0),
+                 opt_.lock_experts && !partial ? " [--lock-experts satisfied]" : "");
 #endif
 }
 

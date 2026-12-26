@@ -643,16 +643,119 @@ inline void row_dot_iq4nl(const uint8_t* row, int nblocks, const block_q8_0* con
     for (int t = 0; t < NT; ++t) res[t] = hsum8(accf[t]);
 }
 
+template <int NT>
+inline void row_dot_q4_0(const uint8_t* row, int nblocks, const block_q8_0* const* y, float* res) noexcept {
+    const __m256i m4b = _mm256_set1_epi8(0x0f);
+    const __m256i off8 = _mm256_set1_epi8(8);
+    const __m256i nibble = _mm256_setr_epi32(0, 0, 0, 0, 4, 4, 4, 4);
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    __m256 accf[NT];
+    for (int t = 0; t < NT; ++t) accf[t] = _mm256_setzero_ps();
+
+    for (int i = 0; i < nblocks; ++i) {
+        const uint8_t* blk = row + static_cast<size_t>(i) * sizeof(block_q4_0);
+        if ((i & 3) == 0) prefetch_ahead(blk + kPrefetchAhead);
+        const __m256i bits = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(blk + 2)));
+        const __m256i q4 = _mm256_sub_epi8(_mm256_and_si256(_mm256_srlv_epi32(bits, nibble), m4b), off8);
+        const __m256i aq = _mm256_sign_epi8(q4, q4);
+        const __m256 dx = _mm256_broadcastss_ps(_mm_cvtph_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(blk))));
+        for (int t = 0; t < NT; ++t) {
+            const __m256i q8 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(y[t][i].qs));
+            const __m256 dy = _mm256_broadcastss_ps(
+                _mm_cvtph_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&y[t][i].d))));
+            const __m256i p16 = _mm256_maddubs_epi16(aq, _mm256_sign_epi8(q8, q4));
+            const __m256i p32 = iq_acc(_mm256_setzero_si256(), p16, ones16);
+            accf[t] = _mm256_fmadd_ps(_mm256_mul_ps(dx, dy), _mm256_cvtepi32_ps(p32), accf[t]);
+        }
+    }
+    for (int t = 0; t < NT; ++t) res[t] = hsum8(accf[t]);
+}
+
+template <int NT>
+inline void row_dot_q2k(const uint8_t* row, int nblocks, const block_q8_K* const* y, float* res) noexcept {
+    const __m128i m3 = _mm_set1_epi8(0x03);
+    const __m128i m4 = _mm_set1_epi8(0x0f);
+    const __m128i m2 = _mm_set1_epi16(0x0202);
+    __m256 accf[NT];
+    for (int t = 0; t < NT; ++t) accf[t] = _mm256_setzero_ps();
+
+    for (int i = 0; i < nblocks; ++i) {
+        const block_q2_K* blk = reinterpret_cast<const block_q2_K*>(row) + i;
+        if ((i & 1) == 0) prefetch_ahead(reinterpret_cast<const uint8_t*>(blk) + kPrefetchAhead);
+        const float dx = h2f(blk->d);
+        const float dmin = -h2f(blk->dmin);
+
+        const __m128i ms = _mm_loadu_si128(reinterpret_cast<const __m128i*>(blk->scales));
+        const __m128i sc16 = _mm_and_si128(ms, m4);
+        const __m128i mn16 = _mm_and_si128(_mm_srli_epi16(ms, 4), m4);
+        const __m128i mins_0 = _mm_cvtepi8_epi16(mn16);
+        const __m128i mins_1 = _mm_cvtepi8_epi16(_mm_unpackhi_epi64(mn16, mn16));
+        const __m128i scales[2] = {
+            _mm_cvtepi8_epi16(sc16),
+            _mm_cvtepi8_epi16(_mm_unpackhi_epi64(sc16, sc16)),
+        };
+
+        __m128i sumi0[NT], sumi1[NT];
+        for (int t = 0; t < NT; ++t) {
+            const __m128i sm0 = _mm_madd_epi16(mins_0, _mm_loadu_si128(reinterpret_cast<const __m128i*>(&y[t][i].bsums[0])));
+            const __m128i sm1 = _mm_madd_epi16(mins_1, _mm_loadu_si128(reinterpret_cast<const __m128i*>(&y[t][i].bsums[8])));
+            const __m256i sm = _mm256_insertf128_si256(_mm256_castsi128_si256(sm0), sm1, 1);
+            accf[t] = _mm256_fmadd_ps(_mm256_set1_ps(y[t][i].d * dmin), _mm256_cvtepi32_ps(sm), accf[t]);
+            sumi0[t] = _mm_setzero_si128();
+            sumi1[t] = _mm_setzero_si128();
+        }
+
+        const uint8_t* q2 = blk->qs;
+        for (int j = 0; j < 2; ++j) {
+            const __m128i b0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(q2));
+            const __m128i b1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(q2 + 16));
+            q2 += 32;
+            const __m128i q[8] = {
+                _mm_and_si128(b0, m3),
+                _mm_and_si128(b1, m3),
+                _mm_and_si128(_mm_srli_epi16(b0, 2), m3),
+                _mm_and_si128(_mm_srli_epi16(b1, 2), m3),
+                _mm_and_si128(_mm_srli_epi16(b0, 4), m3),
+                _mm_and_si128(_mm_srli_epi16(b1, 4), m3),
+                _mm_and_si128(_mm_srli_epi16(b0, 6), m3),
+                _mm_and_si128(_mm_srli_epi16(b1, 6), m3),
+            };
+            __m128i shuf = _mm_set1_epi16(0x0100);
+            for (int k = 0; k < 8; ++k) {
+                const __m128i sc = _mm_shuffle_epi8(scales[j], shuf);
+                shuf = _mm_add_epi16(shuf, m2);
+                const int off = 128 * j + 16 * k;
+                for (int t = 0; t < NT; ++t) {
+                    const __m128i q8 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(y[t][i].qs + off));
+                    const __m128i p32 = _mm_madd_epi16(sc, _mm_maddubs_epi16(q[k], q8));
+                    if (k & 1) sumi1[t] = _mm_add_epi32(sumi1[t], p32);
+                    else       sumi0[t] = _mm_add_epi32(sumi0[t], p32);
+                }
+            }
+        }
+        for (int t = 0; t < NT; ++t) {
+            const __m256i si = _mm256_insertf128_si256(_mm256_castsi128_si256(sumi0[t]), sumi1[t], 1);
+            accf[t] = _mm256_fmadd_ps(_mm256_set1_ps(y[t][i].d * dx), _mm256_cvtepi32_ps(si), accf[t]);
+        }
+    }
+    for (int t = 0; t < NT; ++t) res[t] = hsum8(accf[t]);
+}
+
 template <int TY, int NT>
 inline void row_dot_nt(const uint8_t* row, int nblocks, const void* const* act_rows, float* res) noexcept {
-    if constexpr (TY == 20) {
+    if constexpr (TY == 2) {
+        const block_q8_0* y[NT];
+        for (int t = 0; t < NT; ++t) y[t] = static_cast<const block_q8_0*>(act_rows[t]);
+        row_dot_q4_0<NT>(row, nblocks, y, res);
+    } else if constexpr (TY == 20) {
         const block_q8_0* y[NT];
         for (int t = 0; t < NT; ++t) y[t] = static_cast<const block_q8_0*>(act_rows[t]);
         row_dot_iq4nl<NT>(row, nblocks, y, res);
     } else {
         const block_q8_K* y[NT];
         for (int t = 0; t < NT; ++t) y[t] = static_cast<const block_q8_K*>(act_rows[t]);
-        if constexpr (TY == 11)      row_dot_q3k<NT>(row, nblocks, y, res);
+        if constexpr (TY == 10)      row_dot_q2k<NT>(row, nblocks, y, res);
+        else if constexpr (TY == 11) row_dot_q3k<NT>(row, nblocks, y, res);
         else if constexpr (TY == 12) row_dot_q4k<NT>(row, nblocks, y, res);
         else if constexpr (TY == 13) row_dot_q5k<NT>(row, nblocks, y, res);
         else if constexpr (TY == 14) row_dot_q6k<NT>(row, nblocks, y, res);
@@ -663,7 +766,7 @@ inline void row_dot_nt(const uint8_t* row, int nblocks, const void* const* act_r
 
 template <int TY>
 void dot_rows_tiled8(int n, int m, float* out, const uint8_t* w_row, const void* const* act_rows) noexcept {
-    const int nblocks = (TY == 20) ? (n / QK4_NL) : (n / QK_K);
+    const int nblocks = (TY == 2 || TY == 20) ? (n / 32) : (n / QK_K);
     for (int t0 = 0; t0 < m;) {
         const int k = (m - t0) < 8 ? (m - t0) : 8;
         switch (k) {
@@ -685,6 +788,8 @@ void dot_rows_tiled8(int n, int m, float* out, const uint8_t* w_row, const void*
 void STRATA_POLY_IQ8_FN(int type, int n, int m, float* out, const uint8_t* w_row, const void* const* act_rows) noexcept {
     if (m <= 0 || n <= 0) return;
     switch (type) {
+        case 2:  dot_rows_tiled8<2>(n, m, out, w_row, act_rows); break;
+        case 10: dot_rows_tiled8<10>(n, m, out, w_row, act_rows); break;
         case 11: dot_rows_tiled8<11>(n, m, out, w_row, act_rows); break;
         case 12: dot_rows_tiled8<12>(n, m, out, w_row, act_rows); break;
         case 13: dot_rows_tiled8<13>(n, m, out, w_row, act_rows); break;

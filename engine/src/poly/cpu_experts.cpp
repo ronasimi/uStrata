@@ -132,14 +132,17 @@ int cpu_iq8_min_m(int type, bool has_dots) noexcept {
         return 0;
     }();
     if (env_min_m > 0) return env_min_m;
-    // Types without a 4-row dot_rows_kernel (Q4_K, Q5_K, Q6_K, IQ2_XS, IQ4_NL, IQ3_S, IQ4_XS) win starting at m >= 2;
-    // types with a fast 4-row dot_rows_kernel (Q3_K, IQ2_XXS, IQ3_XXS, IQ2_S) use 4-row for m=2..4 and 8-row for m >= 5.
-    if (!has_dots || type == 12 || type == 13 || type == 14 || type == 17 || type == 20 || type == 21 || type == 23) return 2;
+    // Types without a 4-row dot_rows_kernel (Q2_K, Q4_K, Q5_K, Q6_K, IQ2_XS, IQ4_NL, IQ3_S, IQ4_XS) win starting at m >= 2;
+    // Q4_0 (type 2) is already cheap at m=2..3 on Haswell DDR3 (-3.2% E2E on Gemma 4 at m=2) so restrict to m >= 5,
+    // matching types with a fast 4-row dot_rows_kernel (Q3_K, IQ2_XXS, IQ3_XXS, IQ2_S).
+    if (!has_dots || type == 10 || type == 12 || type == 13 || type == 14 || type == 17 || type == 20 ||
+        type == 21 || type == 23)
+        return 2;
     return 5;
 }
 
 inline void dot_uses(const Rows& t, int n, int m, float* out, const uint8_t* w, const void* const* a) noexcept {
-    const int align_k = (t.weight_type == 20) ? 32 : 256;
+    const int align_k = (t.weight_type == 2 || t.weight_type == 20) ? 32 : 256;
     if (m >= cpu_iq8_min_m(t.weight_type, t.dots != nullptr) && (n % align_k) == 0 && cpu_iq8_enabled() &&
         cpu_iq8_supported(t.weight_type)) {
         cpu_iq8_dot_rows(t.weight_type, n, m, out, w, a);
@@ -173,6 +176,8 @@ bool cpu_iq8_supported(int type) noexcept {
 #ifdef STRATA_POLY_HAVE_CPU_IQ8
     if (!Q::isa_ok(Q::Isa::Avx2)) return false;
     switch (type) {
+        case 2:   // Q4_0
+        case 10:  // Q2_K
         case 11:  // Q3_K
         case 12:  // Q4_K
         case 13:  // Q5_K
