@@ -1,6 +1,18 @@
 # Changelog (`μStrata` / `uStrata`)
 
-All notable changes across Rounds 1–6 on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
+All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
+
+## [0.16.1] - 2026-12-26 (Extensible External HTTP Backend Router & Dory 2.0 4B 128K)
+
+### Added
+- **Extensible External HTTP Backend Router (`terminal/serve/http_backend.py`, `models.py`, `server.py`, `test_http_backend.py`, `bafa7a5`):**
+  - Added `ExternalHttpEngine` (`"protocol": "http"`) allowing any OpenAI/Anthropic-compatible external server (`llama-server`, `vllm`, `sglang`, `ik_llama.cpp`, etc.) to participate in `ministrata`'s single-resident-model `Service.switch_model()` on `:8080` with streaming SSE + non-streaming proxy, health checks, and clean VRAM/RAM teardown.
+- **NVIDIA Dory 2.0 4B 128K Profiles (`terminal/strata-dory2.json`, `terminal/strata-dory2-k4.json`):**
+  - Built `llama.cpp-dory` (`shan18/llama.cpp` `nemotron-academia` / PR `#32766`, HIP `gfx1034`) and created custom `Q4_K_M` + `Q8_0` loop/SSM + `Q6_K` `output`/`token_embd` quant (`2.69 GiB`, `-ot token_embd.weight=CPU`, `last_loop` `q4_0` KV, 100% GPU-resident at **128K**).
+  - Verified on RX 6400 (`DMESG_DELTA=0`): **`K=1` `188.7 PP / 21.31 TG`**, **`K=2` `128.2 PP / 14.61 TG`**, **`K=4` `78.1 PP / 8.98 TG`**, plus live round-trip switching `qwen4-swift-pi ↔ dory2-4b` on `:8080`.
+
+### Changed
+- **Documentation (`docs/experiments/gfx1034-round9-2026.md`, `AGENTS.md`, `README.md`, `STATUS.md`, `CHANGELOG.md`):** Annotated Round 9 to clarify it was the `v0.13.1` single-subsystem checkpoint — not a hard stop — and updated all docs to cover all 16 live 128K profiles and the HTTP backend router.
 
 ## [0.16.0] - 2026-12-26 (Unified `strata`, 128K Context Everywhere, Gemma 4 26B QAT + RDNA2 DPP16 FlashAttention, Inkling 2 `Q4_0` KV & `STRATA_HEAD_Q4=1`)
 
