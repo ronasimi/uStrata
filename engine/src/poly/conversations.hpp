@@ -487,12 +487,25 @@ private:
         return b;
     }
 
+    // True when the last two checkpoints form a tight tail pair (e.g. `turn_at` right before `prompt_end`,
+    // separated by <= 64 tokens and much closer to each other than to `pos[size - 3]`), and enough checkpoints
+    // remain (`pos.size() >= 5`) to spare `pos[size - 3]` as the previous turn's recovery mark (#1037).
+    static bool has_tight_tail_pair(const std::vector<int64_t>& pos) noexcept {
+        const size_t n = pos.size();
+        if (n < 5) return false;
+        const int64_t tail_gap = pos[n - 1] - pos[n - 2];
+        const int64_t prev_gap = pos[n - 2] - pos[n - 3];
+        return tail_gap > 0 && tail_gap <= 64 && prev_gap >= tail_gap * 4;
+    }
+
     // Of more checkpoints than are kept, the one that goes: the one whose neighbours are closest together.  The
-    // last two stay, the end of this prompt and of the one before being where a client most often comes back to.
+    // last two stay (or three when the last two form a tight tail pair), the end of this prompt and of the one
+    // before being where a client most often comes back to.
     static size_t drop_of(const std::vector<int64_t>& pos) {
+        const size_t tail_keep = has_tight_tail_pair(pos) ? 3 : 2;
         size_t drop = 0;
         int64_t gap = INT64_MAX;
-        for (size_t k = 0; k + 2 < pos.size(); ++k) {
+        for (size_t k = 0; k + tail_keep < pos.size(); ++k) {
             const int64_t g = pos[k + 1] - (k ? pos[k - 1] : 0);
             if (g < gap) gap = g, drop = k;
         }

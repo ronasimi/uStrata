@@ -1,5 +1,6 @@
 // src/core/pinned.cu - P2.S1: the pinned host arena and the parallel expert load.
 #include "strata/core/pinned.hpp"
+#include "strata/core/hip_ttm_budget.hpp"
 #include "strata/platform/memory.hpp"
 #include "strata/core/pin_budget.hpp"
 #include "strata/core/arch_defaults.hpp"   // arena_skip_thp_request
@@ -837,10 +838,32 @@ PinnedArena::PinnedArena(uint64_t bytes, const std::vector<uint64_t>& bounds,
             cap = (uint64_t) env_gib << 30;
             cap_why = "by STRATA_ARENA_PIN_GIB";
         }
-        const bool capped = cap > 0 && cap < bytes && bounds.size() >= 2;
-        const cudaError_t e = capped ? cudaSuccess :
+        bool skip_ttm_register = false;
+#if defined(__linux__) && (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+        if (env_gib != 0) {
+            const uint64_t ttm_pages = strata::core::hip_linux_read_ttm_pages_limit();
+            if (ttm_pages > 0) {
+                const uint64_t kv_pinned = strata::core::hip_ttm_kv_pinned_bytes().load(std::memory_order_relaxed);
+                const uint64_t ttm_cap = strata::core::hip_ttm_remaining_pin_bytes(ttm_pages, kv_pinned);
+                if (ttm_cap == 0) {
+                    skip_ttm_register = true;
+                    cap = 0;
+                    cap_why = "by Linux AMDGPU ttm.pages_limit (already filled by pinned host KV; using pageable RAM)";
+                } else if (cap == 0 || ttm_cap < cap) {
+                    cap = ttm_cap;
+                    cap_why = kv_pinned > 0
+                        ? "by Linux AMDGPU ttm.pages_limit net of pinned host KV (85% safe cap; overflow uses pageable RAM)"
+                        : "by Linux AMDGPU ttm.pages_limit (85% safe cap; overflow uses pageable RAM)";
+                }
+            }
+        }
+#endif
+        const bool capped = !skip_ttm_register && cap > 0 && cap < bytes && bounds.size() >= 2;
+        const cudaError_t e = (skip_ttm_register || capped) ? cudaSuccess :
             register_range(*this, base, bytes);
-        if (!capped && e == cudaSuccess) {
+        if (skip_ttm_register) {
+            note = "cudaHostRegister skipped (" + cap_why + "); " + note;
+        } else if (!capped && e == cudaSuccess) {
             note = "cudaHostRegister PORTABLE ok; " + note;
             registered_bytes = bytes;
         } else if (bounds.size() >= 2 && (capped || clear_error())) {

@@ -1216,7 +1216,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         head_logits_ = b.take<float>(T * (uint64_t) n_vocab_);
         arg_scratch_ = b.take<uint8_t>(strata::kernels::argmax_rows_scratch_bytes((int) T));
         one_ = b.take<int32_t>(4);
-        hist_snap_ = b.take<float>(T * HS);
+        hist_snap_ = b.take<float>((T + 1) * HS);   // + the history before the window (drop_window)
         ple_key_ = b.take<float>(T * (uint64_t) strata::kernels::NG_HC_DIM); ple_val_ = b.take<float>(T * N);
     };
     Bump count;
@@ -1689,6 +1689,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (grp == 0) {
                 if (ar_on()) wait_flag_ge(m_flag_, 1, cs);
                 copy_from_mapped(ple_, m_ple_, (int64_t) T * N, cs);
+                if (!batch_rec_ && !self_commit) copy_from_mapped(hist_snap_ + (size_t) max_t_ * HS, ss.ple.hist, HS, cs);   // drop_window
             }
             float* normalized = (float*) ((uint8_t*) ss.ple.scratch + ple_block_scratch_bytes());
             static const bool ple_batch_env = [] {
@@ -4359,6 +4360,30 @@ bool Verifier::commit_deferred() const {
     if (last_t_ < 1) return false;
     const bool self = last_t_ == 1 && !always_publish_ && one_token_self_commit() && !g_qfuse();   // as commit() above
     return !self && (next_ == nullptr || next_->commit_deferred());
+#endif
+}
+
+bool Verifier::drop_window(std::string& err) {
+#if defined(STRATA_GPU_METAL)
+    err = "verify: a Metal window is never dropped";   // commit_deferred() is false there
+    return false;
+#else
+    using namespace strata::kernels;
+    const OnDevice on_device(device_);
+    SessionState& ss = *ss_;
+    const ModelGeometry& g = *g_;
+    const QsaShapes s = shapes_of(g);
+    const int64_t TS = (s.idx_block - 1) * g.idx_key_dim, HS = (int64_t) NG_HIST * NG_HC_DIM;
+    auto tail_back = [&](int64_t qi) { copy_from_mapped(ss.qsa_states[qi].idx_tail, tail_snap_ + (size_t) qi * TS, TS, cs_); };
+    for (int64_t l = 0, qi = 0; l < le_; ++l) {
+        if (!is_qsa_layer(g, l)) continue;
+        if (l >= lb_) tail_back(qi);
+        ++qi;
+    }
+    if (ss.ple.ready() && ple_stage()) copy_from_mapped(ss.ple.hist, hist_snap_ + (size_t) max_t_ * HS, HS, cs_);
+    const cudaError_t e = cudaStreamSynchronize(cs_);
+    if (e != cudaSuccess) { err = std::string("verify: drop window: ") + cudaGetErrorString(e); return false; }
+    return next_ == nullptr || next_->drop_window(err);
 #endif
 }
 

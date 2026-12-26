@@ -28,6 +28,14 @@ import threading
 
 import regex
 
+# `mrab-regex` defaults `concurrent=None` to `True`, releasing and reacquiring the GIL on every match iteration.
+# Below these character thresholds a scan finishes in < 4 ms (under CPython's 5 ms GIL switch interval), so
+# `concurrent=False` eliminates per-match GIL ping-pong while `concurrent=True` still yields for larger inputs (#1309).
+_REGEX_CONCURRENT_MIN_CHARS = 8_192
+_TEKKEN_NUM3_CONCURRENT_MIN_CHARS = 1_024
+_SPECIAL_CONCURRENT_MIN_CHARS = 8_192
+_SPECIAL_CONCURRENT_MAX_WORK = 262_144
+
 # ------------------------------------------------------------------ byte <-> unicode (GPT-2 byte-level BPE)
 def bytes_to_unicode() -> dict[int, str]:
     """The GPT-2 byte encoder: 256 bytes -> 256 printable characters, reversibly.
@@ -293,6 +301,9 @@ class Tokenizer:
         self.ignore_merges = pre in IGNORE_MERGES
         self._re = regex.compile(self.pre_pattern)
         self._seq = [regex.compile(x) for x in self.pre_sequence] if self.pre_sequence else None
+        self._regex_concurrent_min_chars = (
+            _TEKKEN_NUM3_CONCURRENT_MIN_CHARS if pre == "tekken-num3" else _REGEX_CONCURRENT_MIN_CHARS
+        )
         self._split = self._pieces                       # the Strata project's name for it
 
         # The literals matched directly instead of being run through BPE.  GGUF token types: 3 = CONTROL,
@@ -318,12 +329,20 @@ class Tokenizer:
         # token containing regex metacharacters (several do: `<|`, `[`, `(`) is matched literally.
         self._always_re = self._alt(always)
         self._special_re = self._alt(list(self.special_tokens))
+        self._always_concurrent_min_chars = self._special_min_chars(len(always))
+        self._special_concurrent_min_chars = self._special_min_chars(len(self.special_tokens))
         # Initialize once, rather than allocating a default dict and looking it up
         # through __dict__.setdefault on each encoded segment or decoded token.
         self._piece_ids: dict[str, list[int]] = {}
         self._bytes_cache: dict[int, bytes] = {}
         # How far a special-token match can look ahead of where it starts (PromptEncoder's margin).
         self.max_special_len = max((len(t) for t in self.special_tokens), default=1)
+
+    @staticmethod
+    def _special_min_chars(n_literals: int) -> int:
+        if n_literals <= 0:
+            return _SPECIAL_CONCURRENT_MIN_CHARS
+        return max(256, min(_SPECIAL_CONCURRENT_MIN_CHARS, _SPECIAL_CONCURRENT_MAX_WORK // n_literals))
 
     @staticmethod
     def _alt(literals: list[str]):
@@ -445,7 +464,8 @@ class Tokenizer:
         conversation that is sent again is mostly lines seen before: their ids are looked up, as below."""
         out: list[int] = []
         cache = self.__dict__.setdefault("_piece_ids", {})
-        for piece in self._re.findall(text.replace(" ", SPACE)):
+        raw_text = text.replace(" ", SPACE)
+        for piece in self._re.findall(raw_text, concurrent=len(raw_text) >= self._regex_concurrent_min_chars):
             got = cache.get(piece)
             if got is None:
                 if piece[0] == "\n" and piece in self.ids:
@@ -467,14 +487,15 @@ class Tokenizer:
     def _pieces(self, text: str) -> list[str]:
         """The pre-tokenizer's pieces: one pattern's matches, or a sequence's, where each pattern splits what the
         one before left into its matches and the text between them."""
+        min_chars = self._regex_concurrent_min_chars
         if not self._seq:
-            return self._re.findall(text)
+            return self._re.findall(text, concurrent=len(text) >= min_chars)
         pieces = [text]
         for pat in self._seq:
             out = []
             for piece in pieces:
                 at = 0
-                for m in pat.finditer(piece):
+                for m in pat.finditer(piece, concurrent=len(piece) >= min_chars):
                     if m.start() > at:
                         out.append(piece[at:m.start()])
                     if m.end() > m.start():
@@ -534,7 +555,8 @@ class Tokenizer:
             spans = iter(sorted(plain))
             upcoming = next(spans, None)
             plain_end = 0
-        for m in pat.finditer(text):
+        sp_min = self._special_concurrent_min_chars if pat is self._special_re else self._always_concurrent_min_chars
+        for m in pat.finditer(text, concurrent=len(text) >= sp_min):
             start = m.start()
             if span_sequence:
                 while upcoming is not None and upcoming[0] <= start:
