@@ -14,6 +14,9 @@
 #include "hip_prefill_gemm.cuh"
 #include "hip_split_attend.cuh"
 #include "hip_fa_prefill.cuh"
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+#include "hip_fa_r2d.cuh"
+#endif
 #include "hip_value_split.cuh"
 #endif
 
@@ -5550,6 +5553,30 @@ void coreset_mask(float* logits, int n_expert, int n_used, int rows, float share
     if (n_expert % WARP != 0 || n_expert > 1024) throw std::invalid_argument("coreset_mask: 32 to 1024 experts, in 32s");
     coreset_mask_kernel<<<1, n_expert, 2 * size_t(n_expert) * sizeof(float), cs(stream)>>>(logits, n_expert, n_used,
                                                                                          rows, share);
+}
+
+bool attend_int8_flash_r2d_enabled(int dim, int n_head, int kv_heads) {
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+    return hip_fa_r2d::requested() && hip_fa_r2d::fits(dim, n_head, kv_heads);
+#else
+    (void) dim; (void) n_head; (void) kv_heads;
+    return false;
+#endif
+}
+
+bool attend_int8_flash_r2d(const float* q, KvInt8 k, KvInt8 v, int64_t pos, int rows, float* out,
+                           int dim, int n_head, int kv_heads, float scale, void* stream,
+                           int window, int ring, bool whole) {
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+    if (!hip_fa_r2d::requested() || !hip_fa_r2d::fits(dim, n_head, kv_heads)) return false;
+    return hip_fa_r2d::run(q, k.code, k.delta, v.code, v.delta, out, rows, n_head, kv_heads,
+                           (long long) pos, scale, window, ring, whole, (hipStream_t) cs(stream));
+#else
+    (void) q; (void) k; (void) v; (void) pos; (void) rows; (void) out;
+    (void) dim; (void) n_head; (void) kv_heads; (void) scale; (void) stream;
+    (void) window; (void) ring; (void) whole;
+    return false;
+#endif
 }
 
 }  // namespace strata::poly

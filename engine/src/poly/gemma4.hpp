@@ -126,6 +126,7 @@ private:
 
     int8_t* q8c_ = nullptr;    ///< --kv int8: this call's queries as codes, a chunk at a time, for attend_int8's dp4a
     uint16_t* q8d_ = nullptr;  ///< and their deltas
+    bool r2d_fa_ = false;      ///< HIP RDNA2 DPP16 FlashAttention over int8 KV directly (no FP16 twin / awork)
 
 
     // the draft model: its width and its MLPs', its layers, the projections in and out, its output norm and its

@@ -10,7 +10,7 @@
   "--kv",
   "int8",
   "--prompt-batch",
-  "768",
+  "1024",
   "--vram-reserve-mib",
   "192",
   "--window",

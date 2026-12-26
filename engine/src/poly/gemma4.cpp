@@ -309,6 +309,20 @@ void Gemma4::alloc_caches() {
                 }
             }
         }
+        // Check if every layer is handled directly by our RDNA2 DPP16 FlashAttention over int8 KV
+        // (eliminates twin_k_/twin_v_ FP16 buffers, dequant_int8_to_f16, awork_, and oversized score_).
+        r2d_fa_ = vq8;
+        for (const Block& B : blocks_)
+            if (r2d_fa_ && !attend_int8_flash_r2d_enabled(B.dim, n_head_, B.n_kv)) r2d_fa_ = false;
+        if (r2d_fa_) {
+            sh_k_f16_ = nullptr;
+            sh_v_f16_ = nullptr;
+            twin_halves_ = 0;
+            twin_mapped_ = 0;
+            chunk_ = (int) std::clamp<size_t>(kScoreFloats / ((size_t) n_head_ * opt_.max_context), 1,
+                                              (size_t) std::min<int>(rows_, 2));
+            return;
+        }
         // The halves a prompt batch reads: one pair for the whole model (a pair a layer would cost as much as the
         // fp16 cache the quantization replaced), as wide as the widest layer's rows and as long as that layer's
         // rows.  --kv int8k needs only the keys' side: the values are the fp16 cache itself.
@@ -438,7 +452,7 @@ void Gemma4::assign_scratch() {
         q8d_ = (uint16_t*) dmalloc((size_t) rows_ * n_head_ * (max_dim_ / kQ8_0Values) * sizeof(uint16_t),
                                    "the queries' deltas");
     }
-    if (rows_ >= kStageRows) awork_ = fbuf(heads + heads / 2 + 1 + 3 * n * n_head_);   // a prompt batch's attention
+    if (rows_ >= kStageRows && !r2d_fa_) awork_ = fbuf(heads + heads / 2 + 1 + 3 * n * n_head_);   // a prompt batch's attention
 }
 
 // A sequence's rows are the full layers': a window layer's are part of its state (save_layer()).  Under --kv int8
@@ -709,6 +723,11 @@ void Gemma4::attn(Block& B, int64_t pos, int n) {
     // one query is memory-bound and the quantized cache is half the bytes.
     if (int8()) {
         if (n >= kStageRows && !at) {
+            if (r2d_fa_ && attend_int8_flash_r2d(q_, cache_int8(B, false), cache_int8(B, true), pos, n, att_,
+                                                 B.dim, n_head_, B.n_kv, 1.f, st_, window, ring, sees_all)) {
+                lin(B.wo, att_, ao_, n);
+                return;
+            }
             const int rows = B.swa ? ring_ : (int) (pos + n);
             twin_cover(std::min<size_t>((size_t) rows * B.n_kv * B.dim, twin_halves_));   // halves a side
             const int64_t blocks = (int64_t) rows * B.n_kv * (B.dim / kQ8_0Values);

@@ -484,6 +484,11 @@ void attend_int8_mixed(const float* q, KvInt8 q8, KvInt8 k, const uint16_t* v_h,
                        float* score, int chunk, float* out, int dim, int n_head, int kv_heads, float scale,
                        void* stream, int window = 0, int ring = 0, bool whole = false,
                        const long long* at = nullptr, int room = 0);
+/// RDNA2 DPP16 wave32 FlashAttention over split int8 K/V caches (Gemma 4: dim=256/G=2, dim=512/G=8).
+bool attend_int8_flash_r2d_enabled(int dim, int n_head, int kv_heads);
+bool attend_int8_flash_r2d(const float* q, KvInt8 k, KvInt8 v, int64_t pos, int rows, float* out,
+                           int dim, int n_head, int kv_heads, float scale, void* stream,
+                           int window = 0, int ring = 0, bool whole = false);
 /// x = cap * tanh(x / cap).
 void softcap(float* x, size_t n, float cap, void* stream);
 /// The first of the largest of n logits and the softmax's probability of it, summed without the logits more than
