@@ -94,11 +94,11 @@ __device__ __forceinline__ long long cache_row(long long kpos, int ring) {
     return ring > 0 ? kpos % ring : kpos;
 }
 
-// 4 waves = 128 threads per workgroup.
-// D == 256, G == 2: QW = 4 query waves (BR = 64 query rows = 32 tokens), DW = 1 (256 dims/wave).
-// D == 512, G == 8: QW = 2 query waves (BR = 32 query rows = 4 tokens),  DW = 2 (256 dims/wave).
+// 2 waves = 64 threads per workgroup -> <= 32 KiB LDS -> 2 workgroups/CU occupancy on RDNA2 (64 KiB LDS/CU).
+// D == 256, G == 2: QW = 2 query waves (BR = 32 query rows = 16 tokens), DW = 1 (256 dims/wave), 25 KiB LDS.
+// D == 512, G == 8: QW = 1 query wave  (BR = 16 query rows = 2 tokens),  DW = 2 (256 dims/wave), 32 KiB LDS.
 template <int D, int G>
-__global__ void __launch_bounds__(128)
+__global__ void __launch_bounds__(64)
 fa_q8_r2d_kernel(const float* __restrict__ q,
                  const int8_t* __restrict__ kc, const uint16_t* __restrict__ ks,
                  const int8_t* __restrict__ vc, const uint16_t* __restrict__ vs,
@@ -106,16 +106,16 @@ fa_q8_r2d_kernel(const float* __restrict__ q,
                  int rows, int n_head, int kv_heads,
                  long long pos, float scale_log2, int window, int ring, bool whole) {
     constexpr int DW = D / 256;            // 1 for D=256, 2 for D=512
-    constexpr int QW = 4 / DW;             // 4 for D=256, 2 for D=512
-    constexpr int BR = QW * 16;            // 64 for D=256, 32 for D=512
-    constexpr int TOK = BR / G;            // 32 for D=256/G=2, 4 for D=512/G=8
+    constexpr int QW = 2 / DW;             // 2 for D=256, 1 for D=512
+    constexpr int BR = QW * 16;            // 32 for D=256, 16 for D=512
+    constexpr int TOK = BR / G;            // 16 for D=256/G=2, 2 for D=512/G=8
     constexpr int BC = 16;                 // keys per tile (matches r2d_wmma_f16)
-    constexpr int VSTR = BC + 2;           // 18 halves = 36 bytes = 9 banks (zero LDS bank conflicts)
+    constexpr int VSTR = (D == 256) ? (BC + 2) : BC;  // 25 KiB LDS (D=256), 32 KiB exact (D=512)
     constexpr int D_SLICE = 256;
     constexpr int DC = D_SLICE / 16;       // 16 chunks of 16 dims per wave
 
-    // Single shared LDS buffer reused between K_lds[16][D] and V_lds[D][18] (9-18 KiB),
-    // plus Q_lds[BR][D] pre-converted to FP16 once per workgroup (32 KiB -> 41-50 KiB total, fits 64 KiB LDS).
+    // Single shared LDS buffer reused between K_lds[16][D] and V_lds[D][VSTR],
+    // plus Q_lds[BR][D] pre-converted to FP16 once per workgroup (16 KiB -> <= 32 KiB total).
     union SharedKV {
         _Float16 k[BC * D];
         _Float16 v[D * VSTR];
@@ -150,9 +150,9 @@ fa_q8_r2d_kernel(const float* __restrict__ q,
     const long long row_stride = (long long) kv_heads * D;
     const long long sc_stride = row_stride >> 5;   // D / 32 per kv head
 
-    // Pre-load and convert Q[0..BR-1][0..D-1] to FP16 * scale_log2 ONCE into Q_lds (128 threads, 16 elems/step).
+    // Pre-load and convert Q[0..BR-1][0..D-1] to FP16 * scale_log2 ONCE into Q_lds (64 threads, 16 elems/step).
     constexpr int Q_CHUNKS = BR * (D / 16);
-    for (int idx = tid; idx < Q_CHUNKS; idx += 128) {
+    for (int idx = tid; idx < Q_CHUNKS; idx += 64) {
         const int r = idx / (D / 16);
         const int blk16 = idx % (D / 16);
         const int t = r / G;
@@ -180,17 +180,17 @@ fa_q8_r2d_kernel(const float* __restrict__ q,
     float m_run = -INFINITY;
     float l_run = 0.f;
 
-    // 128 threads cooperatively load 16 keys x (D/16) chunks of 16 int8s = 16*(D/16) items
-    // For D=256: 256 items -> 2 per thread. For D=512: 512 items -> 4 per thread.
+    // 64 threads cooperatively load 16 keys x (D/16) chunks of 16 int8s = 16*(D/16) items
+    // For D=256: 256 items -> 4 per thread. For D=512: 512 items -> 8 per thread.
     constexpr int K_ITEMS = BC * (D / 16);
-    constexpr int K_PER_T = K_ITEMS / 128;
+    constexpr int K_PER_T = K_ITEMS / 64;
 
     for (long long kt = blk_lo; kt <= blk_hi; kt += BC) {
         // ---- 1. Load & dequantize 16 K rows into smem.k[key][d] ----
         __syncthreads();
 #pragma unroll
         for (int u = 0; u < K_PER_T; ++u) {
-            const int idx = tid + u * 128;
+            const int idx = tid + u * 64;
             const int key = idx / (D / 16);
             const int blk16 = idx % (D / 16);
             const long long kpos = kt + key;
@@ -286,7 +286,7 @@ fa_q8_r2d_kernel(const float* __restrict__ q,
         __syncthreads();
 #pragma unroll
         for (int u = 0; u < K_PER_T; ++u) {
-            const int idx = tid + u * 128;
+            const int idx = tid + u * 64;
             const int key = idx / (D / 16);
             const int blk16 = idx % (D / 16);
             const int d0 = blk16 * 16;
@@ -352,16 +352,16 @@ inline bool run(const float* q, const int8_t* kc, const uint16_t* ks, const int8
     const int g = n_head / kv_heads;
     const float scale_log2 = scale * 1.44269504f;
     if (g == 2 && n_head == 16) {
-        // D = 256, G = 2 -> TOK = 32
-        const dim3 grid((rows + 31) / 32, kv_heads);
-        hipLaunchKernelGGL((fa_q8_r2d_kernel<256, 2>), grid, dim3(128), 0, stream,
+        // D = 256, G = 2 -> TOK = 16, 64 threads, 25 KiB LDS (2 WG/CU)
+        const dim3 grid((rows + 15) / 16, kv_heads);
+        hipLaunchKernelGGL((fa_q8_r2d_kernel<256, 2>), grid, dim3(64), 0, stream,
                            q, kc, ks, vc, vs, out, rows, n_head, kv_heads, pos, scale_log2, window, ring, whole);
         return true;
     }
     if (g == 8 && n_head == 16) {
-        // D = 512, G = 8 -> TOK = 4
-        const dim3 grid((rows + 3) / 4, kv_heads);
-        hipLaunchKernelGGL((fa_q8_r2d_kernel<512, 8>), grid, dim3(128), 0, stream,
+        // D = 512, G = 8 -> TOK = 2, 64 threads, 32 KiB LDS (2 WG/CU)
+        const dim3 grid((rows + 1) / 2, kv_heads);
+        hipLaunchKernelGGL((fa_q8_r2d_kernel<512, 8>), grid, dim3(64), 0, stream,
                            q, kc, ks, vc, vs, out, rows, n_head, kv_heads, pos, scale_log2, window, ring, whole);
         return true;
     }
