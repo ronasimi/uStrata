@@ -4266,6 +4266,18 @@ class Service:
     def _read_tokenizer(self, tokenizer) -> None:
         """What the model's tokenizer says of the model: the texts that stay text inside a message, the tokens that
         end a reply, and how it writes a tool call."""
+        if tokenizer is None:
+            self.parser_cls = OutputParser
+            self.literals = ()
+            self.stop_ids = set()
+            self.hy4 = False
+            self.template_tokens = {}
+            self.call_format = "function"
+            self.text_open_ids = []
+            self._force_text = None
+            self.turn_ids = set()
+            self.openai_tools = False
+            return
         self.parser_cls = parser_for_template(getattr(self.template, "source", None))   # reads the model's output (reasoning, content, tool calls): by the template's tool-call form
         self.literals = literal_tags(getattr(tokenizer, "control_tokens", ()))
         im_end = tokenizer.encode(IM_END, parse_special=True)
@@ -4442,7 +4454,7 @@ class Service:
         reads it only to write that file.  "warm_start": "FILE" names a chat request (messages and tools, as
         /v1/chat/completions takes them) whose first turn is the start, for an installation that knows its agent's
         system prompt before the first request."""
-        if not self.warm_start or not self.loaded():
+        if not self.warm_start or not self.loaded() or getattr(self.engine, "is_http_proxy", False):
             return
         path = self.warm_path()
         try:
@@ -4541,6 +4553,9 @@ class Service:
             settings = model_settings(cfg, self.overrides)
         except ValueError as e:
             raise ValueError(f"{target['id']} cannot be loaded: its config: {e}") from None
+        from serve.http_backend import is_http_config
+        if is_http_config(cfg):
+            return cfg, settings, None, None
         tpath = Path(cfg.get("tokenizer") or "")
         tok = load_tokenizer(tpath)
         if tok is None:
@@ -8498,6 +8513,10 @@ def make_handler(svc: Service):
                 items.close()
 
         def _openai(self, req):
+            if getattr(svc.engine, "is_http_proxy", False):
+                svc.load()
+                svc.engine.proxy(self, "openai", req, svc, cancel=self.cancel)
+                return
             req = svc.with_shared(req, "openai")
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
             messages, tools, kw = openai_to_messages(req)
@@ -8831,6 +8850,10 @@ def make_handler(svc: Service):
             self._json(200, {"input_tokens": len(counter.encode_prompt(messages, tools, kw, store=False))})
 
         def _anthropic(self, req):
+            if getattr(svc.engine, "is_http_proxy", False):
+                svc.load()
+                svc.engine.proxy(self, "anthropic", req, svc, cancel=self.cancel)
+                return
             svc.load()
             req = svc.with_shared(req, "anthropic")
             messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked)
@@ -9327,6 +9350,10 @@ def start_model(cfg: dict, tok, lazy: bool = False):
     if sampling_defaults:
         pretty = ", ".join(f"{k}={v}" for k, v in sampling_defaults.items())
         print(f"[strata] sampling defaults from the config: {pretty}", flush=True)
+    from serve.http_backend import ExternalHttpEngine, is_http_config
+    if is_http_config(cfg):
+        engine = ExternalHttpEngine(cfg, env=env, lazy=lazy)
+        return engine, None, sampling_defaults, None, []
     for line in card_roles_lines(cfg):             # the card roles: said first; every card Off stops here, before anything touches a card
         print(line, flush=True)
     if cfg.get("vision"):

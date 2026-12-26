@@ -116,14 +116,17 @@ def describe(config: Path) -> dict | None:
         return None
     args = [str(a) for a in cfg["args"]]
     cwd = Path(cfg.get("cwd") or ROOT)
-    model = _arg(args, "--model")
+    is_http = str(cfg.get("protocol") or "").lower() == "http"
+    model = _arg(args, "--model") or (_arg(args, "-m") if is_http else None)
     path = (cwd / model) if model and not Path(model).is_absolute() else Path(model) if model else None
     exe = Path(cfg["exe"]) if Path(cfg["exe"]).is_absolute() else cwd / cfg["exe"]
-    ctx = _arg(args, "--max-context") or _arg(args, "--ctx")
+    ctx = (cfg.get("max_context")
+           or _arg(args, "--max-context") or _arg(args, "--ctx")
+           or (_arg(args, "--ctx-size") or _arg(args, "-c") or _arg(args, "--max-model-len") if is_http else None))
     e = {
         "id": str(cfg.get("model_name") or Path(config).stem.replace("strata-", "", 1)),
         "config": str(config),
-        "display_name": None, "backend": "qwen4exp", "path": str(path) if path else None,
+        "display_name": None, "backend": str(cfg.get("backend") or "qwen4exp"), "path": str(path) if path else None,
         "quantization": None, "params_total": None, "params_active": None,
         "context": int(ctx) if ctx and str(ctx).isdigit() else None,
         "multimodal": bool(cfg.get("vision")),
@@ -135,7 +138,7 @@ def describe(config: Path) -> dict | None:
     tok = Path(cfg.get("tokenizer") or "")
     if not exe.exists():
         e["status"], e["problem"] = "unavailable", f"the engine is missing ({exe})"
-    elif not (tok / "vocab.json").exists():
+    elif not is_http and not (tok / "vocab.json").exists():
         e["status"], e["problem"] = "unavailable", f"the tokenizer is missing ({tok})"
     if path is not None and path.suffix == ".gguf":
         if not path.exists():
@@ -146,7 +149,7 @@ def describe(config: Path) -> dict | None:
             except (OSError, ValueError, KeyError) as err:
                 e["status"], e["problem"] = "unavailable", f"the model file cannot be read ({err})"
             else:
-                e["backend"] = g["backend"]
+                e["backend"] = str(cfg.get("backend") or g["backend"]) if is_http else g["backend"]
                 e["display_name"] = g["display_name"]
                 e["params_total"], e["params_active"] = _params(g["size_label"])
                 e["quantization"] = _quant(path.name, g["types"])
@@ -157,7 +160,7 @@ def describe(config: Path) -> dict | None:
                     e["ram_gb"] = round((g["dense_bytes"] + g["expert_bytes"]) / 1e9, 1)
                     e["vram_gb"] = {"least": round(g["dense_bytes"] / 1e9 + 1.0, 1),
                                     "all": round((g["dense_bytes"] + g["expert_bytes"]) / 1e9 + 1.0, 1)}
-                if not g["runnable"]:
+                if not is_http and not g["runnable"]:
                     e["status"], e["problem"] = "unavailable", f"no engine here runs a '{g['backend']}' model"
     # the name setup gave it, else the file's own (a file's can be a converter's leftover), else the id
     e["display_name"] = cfg.get("display_name") or e["display_name"] or e["id"]

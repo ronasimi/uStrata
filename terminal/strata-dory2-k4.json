@@ -1,0 +1,50 @@
+{
+  "model_name": "dory2-4b-k4",
+  "display_name": "Dory 2.0 4B (K=4 Max Reasoning, 128K)",
+  "aliases": ["dory2-k4", "dory-k4"],
+  "protocol": "http",
+  "backend": "llama-server",
+  "exe": "/home/ron/repos/llama.cpp-dory/build-hip/bin/llama-server",
+  "cwd": "/home/ron/repos/llama.cpp-dory",
+  "args": [
+    "-m", "/home/ron/.models/dory2/NVIDIA-Nemotron-Labs-Dory2.0-4B-Q4_K_M-turing.gguf",
+    "--alias", "dory2-4b-k4",
+    "--host", "127.0.0.1",
+    "--port", "8091",
+    "-ngl", "999",
+    "-ot", "token_embd.weight=CPU",
+    "--ctx-size", "131072",
+    "--parallel", "1",
+    "--batch-size", "512",
+    "--ubatch-size", "512",
+    "--cache-type-k", "q4_0",
+    "--cache-type-v", "q4_0",
+    "--flash-attn", "on",
+    "--no-context-shift",
+    "--jinja",
+    "--reasoning", "on",
+    "--temp", "1.0",
+    "--top-p", "0.95",
+    "--top-k", "0",
+    "--min-p", "0",
+    "--repeat-penalty", "1",
+    "--override-kv", "dory2.num_loops=int:4,dory2.recurrent_kv_cache_mode=str:last_loop"
+  ],
+  "http": {
+    "base_url": "http://127.0.0.1:8091",
+    "health_path": "/health",
+    "startup_timeout_s": 120,
+    "upstream_model": "dory2-4b-k4",
+    "openai_path": "/v1/chat/completions",
+    "anthropic_path": "/v1/messages"
+  },
+  "max_context": 131072,
+  "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95
+  },
+  "switch_on_request": true,
+  "env": {
+    "LD_LIBRARY_PATH": "/home/ron/repos/llama.cpp-dory/build-hip/bin:/opt/rocm/lib"
+  }
+}
