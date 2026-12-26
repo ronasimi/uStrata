@@ -75,7 +75,8 @@
   "STRATA_TSUM": "1",
   "STRATA_MEGAKERNEL": "1",
   "STRATA_ADAPT_OVERLAP": "1",
-  "STRATA_PREFILL_COPY_EVENT_EVERY": "1"
+  "STRATA_PREFILL_COPY_EVENT_EVERY": "1",
+  "STRATA_HEAD_Q4": "1"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {
