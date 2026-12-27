@@ -20033,12 +20033,16 @@ int main(int argc, char** argv) {
                             }
                         }
 #endif
-                        while ((need_p <= 0 || need_p + g_lend_keep > p.cache->slots()) && want_p > 256) {
+                        const int64_t max_tail_slots =
+                            (kvg.on && kvg.from_cache && p.cache == &xcache && kvg.lo < kvg.top)
+                                ? (int64_t) p.cache->slots() - kvg.top
+                                : (int64_t) p.cache->slots() - (int64_t) g_lend_keep;
+                        while ((need_p <= 0 || need_p > max_tail_slots) && want_p > 256) {
                             want_p = std::max<int64_t>(256, want_p / 2 / 256 * 256);
                             tail_p = tail_for(want_p);
                             need_p = part_slots(p, want_p, tail_p);
                         }
-                        if (need_p <= 0 || need_p + g_lend_keep > p.cache->slots()) {
+                        if (need_p <= 0 || need_p > max_tail_slots) {
                             e = "prefill: no chunk of this request fits the slots that can be lent (#2090)";
                             return false;
                         }
@@ -20076,12 +20080,34 @@ int main(int argc, char** argv) {
                         const char* v = std::getenv("STRATA_LM_BORROW");
                         return v != nullptr && v[0] == '1';
                     }();
-                    if (lm_borrow_on && tokens >= 3072 && tokens > want_p && first > 32 && p.cache != nullptr) {
+                    if (lm_borrow_on && tokens >= 3072 && tokens > want_p && p.cache != nullptr) {
                         const int32_t lm_first = 32;
-                        const uint64_t lm_bytes = (uint64_t) ((uint8_t*) p.cache->device_slot(first) - (uint8_t*) p.cache->device_slot(lm_first));
-                        if (lm_bytes >= (64ull << 20)) {
-                            p.sp->set_lm_borrow(p.cache->device_slot(lm_first), lm_bytes);
-                            evict_from = lm_first;
+                        // With --kv-grow, VMM chunks in [kvg.lo, kvg.top) may be unmapped; never borrow across an unmapped hole.
+                        int32_t lm_end = (kvg.on && kvg.from_cache && p.cache == &xcache)
+                                             ? (int32_t) std::min<int64_t>(first, kvg.lo)
+                                             : first;
+                        if (lm_end > lm_first && p.cache->vmm_range() != nullptr) {
+                            const strata::core::VmmRange& vr = *p.cache->vmm_range();
+                            const uint64_t G = strata::core::vmm_granularity();
+                            const uint64_t b0 = p.cache->slot_offset(lm_first);
+                            const uint64_t b1 = p.cache->slot_offset(lm_end);
+                            const int64_t c0 = (int64_t) (b0 / G);
+                            const int64_t c1 = (int64_t) ((b1 + G - 1) / G);
+                            for (int64_t c = c0; c < c1; ++c) {
+                                if (!vr.mapped(c)) {
+                                    const uint64_t limit = (uint64_t) c * G;
+                                    while (lm_end > lm_first && p.cache->slot_offset(lm_end) > limit) --lm_end;
+                                    break;
+                                }
+                            }
+                        }
+                        if (lm_end > lm_first) {
+                            const uint64_t lm_bytes =
+                                (uint64_t) ((uint8_t*) p.cache->device_slot(lm_end) - (uint8_t*) p.cache->device_slot(lm_first));
+                            if (lm_bytes >= (64ull << 20)) {
+                                p.sp->set_lm_borrow(p.cache->device_slot(lm_first), lm_bytes);
+                                evict_from = lm_first;
+                            }
                         }
                     }
                     for (int64_t l = p.lb; l < p.le; ++l)              // THIS participant's layers only
