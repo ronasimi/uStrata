@@ -39,7 +39,7 @@ MODULE_MAP = {
     "mlp.shared_expert.down_proj": "ffn_down_shexp.weight",
 }
 
-LAYER_RE = re.compile(r"layers\.(\d+)\.(.+?)\.(lora_[AB])(?:\.default)?\.weight$")
+LAYER_RE = re.compile(r"layers\.(\d+)\.(.+?)(?:\.linear)?\.(lora_[AB])(?:\.default)?\.weight$")
 
 
 def _pack_str(s: str) -> bytes:
