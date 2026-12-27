@@ -15,6 +15,8 @@
   "1024",
   "--vram-reserve-mib",
   "256",
+  "--head-requant",
+  "q4_0",
   "--window",
   "2",
   "--lookup",
@@ -48,7 +50,8 @@
   "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
   "STRATA_POLY_BLAS_H16": "16",
   "STRATA_POLY_CPU_IQ8": "1",
-  "STRATA_POLY_PIN_MMAP": "0"
+  "STRATA_POLY_PIN_MMAP": "1",
+  "STRATA_POLY_PIN_MAX_MIB": "3072"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {
