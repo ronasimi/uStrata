@@ -1461,6 +1461,15 @@ void ExpertPool::run_split_multi(ExpertJobMulti* jobs, int n) {
 
 void ExpertPool::run_split_multi_native(const NativeFmt& f, ExpertJobMulti* jobs, int n, NativeArithmetic arithmetic) {
     if (n <= 0) return;
+    static const bool sort_experts = [] {
+        const char* v = std::getenv("STRATA_CPU_SORT_EXPERTS");
+        return v == nullptr || v[0] == '\0' || v[0] != '0';
+    }();
+    if (sort_experts && n > 1) {
+        std::sort(jobs, jobs + n, [](const ExpertJobMulti& a, const ExpertJobMulti& b) {
+            return a.blob < b.blob;
+        });
+    }
     const auto t0 = std::chrono::steady_clock::now();
     // more distinct experts than buffers: run them in batches
     for (int b0 = 0; b0 < n; b0 += kMaxSplitMulti) {
