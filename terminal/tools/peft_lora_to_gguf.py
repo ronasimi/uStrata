@@ -31,6 +31,7 @@ MODULE_MAP = {
     "self_attn.k_proj": "attn_k.weight",
     "self_attn.v_proj": "attn_v.weight",
     "self_attn.o_proj": "attn_output.weight",
+    "attn.wo_ud": "attn_output.weight",
     "linear_attn.in_proj_qkv": "attn_qkv.weight",
     "linear_attn.in_proj_z": "attn_gate.weight",
     "linear_attn.out_proj": "ssm_out.weight",
