@@ -2,6 +2,18 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.16.4] - 2026-12-27 (Remaining Uplift Pass: `--kv-grow` VMM-Hole Fix, Gemma 4 `PIN_MAX_MIB=3072` + `--head-requant q4_0`, `STRATA_CPU_SORT_EXPERTS=1`)
+
+### Fixed
+- **Qwen4 `--kv-grow` + `--prefill-mode auto` VMM unmapped-hole fault (`5108d3b`, `engine/src/program/generate.cpp`):** Clamped both the tail loan (`first >= kvg.top`) and `STRATA_LM_BORROW` (`lm_end <= min(first, kvg.lo)` + per-chunk `VmmRange::mapped(c)` verification) so prefill never borrows across the unmapped `[kvg.lo, kvg.top)` hole created by `kvg_ensure()`. Verified fault-free across **4k (`315.6 PP / 23.20 TG`), 18k (`360.7 / 22.00`), 34k (`365.1 / 24.90`), and 48k (`360.6 / 23.00`)** with 4/4 exact needle retrieval and `DMESG_DELTA=0`. Default 128K JSON profiles retain `--kv-resident 20480` (beats `--kv-grow` on `short`: `23.70` vs `22.20 TG` and preserves full 128K context).
+
+### Added & Tuned
+- **Gemma 4 `STRATA_POLY_PIN_MAX_MIB=3072` + `--head-requant q4_0` (`6145877`, all 4 `terminal/strata-gemma4-26b*.json`):**
+  - Pin-cap sweep (`0 / 2048 / 3072 / 4096 / 5120 / 6144 MiB`) identified **`3072 MiB`** as the sweet spot: cold 4k PP **`54.7 → 163.7 tok/s` (`3.0×`)**, 4k TG **`12.20 → 21.00 tok/s` (`+72%`)**, CPU vision `21–39s`, `DMESG_DELTA=0`.
+  - `--head-requant q4_0` freed `+0.2 GiB` VRAM (**`+57` VRAM experts**: `200 → 257`), lifting short PP **`+46.2%` (`14.3 → 20.9`)** and decode TG **`+8.0%` (`22.60 → 24.40`)** with bit-identical math and `DMESG_DELTA=0`. (Skipped on `inkling-2-mini`, where `IQ2_XXS` `output.weight` is already smaller: `-6` experts, `-1.9%` TG.)
+- **Address-Sorted CPU Expert Dispatch (`228dba8`, `engine/src/kernels/cpu/pool.cpp`, `STRATA_CPU_SORT_EXPERTS=1` default / `=0` rollback):** Sorts `ExpertJobMulti` by weight `blob` address before Haswell DDR3 CPU-pool dispatch (`100%` bit-exact): **`+7.8%` `short` TG (`21.80 → 23.50`)**, **`+5.1%` `long4k` PP (`296.1 → 311.2`) / `+1.9%` TG (`21.20 → 21.60`)**, `DMESG_DELTA=0`.
+- **Non-uniform VRAM expert budget audit (WS6):** Confirmed both `strata` (`xcache` global profile rank + online `--adapt-swaps`) and `strata-poly` (`fill_expert_cache()` global `value`-ranked `Cand` allocator) already allocate VRAM expert slots non-uniformly across layers.
+
 ## [0.16.3] - 2026-12-27 (Multi-LoRA Stacking, 4-LoRA `qwen4-swift-omni`, Inkling 2 QUASAR-QAT `IQ2_XXS` & New LoRA Profiles)
 
 ### Added
