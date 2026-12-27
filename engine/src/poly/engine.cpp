@@ -2038,7 +2038,8 @@ Dev Engine::upload_as(const TensorInfo* t, const std::string& name, int64_t n_in
             if (p) drop_pages(p, n);
         }
     } drop{dense_ ? (const uint8_t*) home(*t).data(*t) : nullptr, bytes};
-    if (!loras_.empty() && (want == kAnyMat || want == kGuessMat) && !fix && n_in % 32 == 0 && type_converts(t->type)) {
+    if (!loras_.empty() && &home(*t) == gg_.get() && (want == kAnyMat || want == kGuessMat) && !fix && n_in % 32 == 0 &&
+        type_converts(t->type)) {
         struct Hit {
             LoraAdapter* ad;
             const TensorInfo* a;
