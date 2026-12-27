@@ -13,7 +13,10 @@ All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6
 - **Inkling 2 Mini QUASAR-QAT `IQ2_XXS` & New LoRA Profiles (`efc6c3d`, `d65e8af`, `dfd848d`):**
   - Upgraded Inkling 2 Mini base quant to `QUASAR-QAT/Inkling-2-Mini-GGUF` `IQ2_XXS` (`7.90 GiB`, **`+61` VRAM experts** `516 → 577`, `205.6 PP`).
   - Fixed `terminal/tools/peft_lora_to_gguf.py` for `.linear` suffix and `attn.wo_ud` Inkling-2 PEFT keys.
-  - Added `inkling-2-mini-cyber` (`3.3 MB` LoRA), `inkling-2-mini-uncensored` (`423 KB` LoRA), and `gemma4-26b-uncensored` (`11 MB` LoRA) — **20 live 128K profiles** total.
+  - Added `inkling-2-mini-cyber` (`3.3 MB` LoRA), `inkling-2-mini-uncensored` (`423 KB` LoRA), `gemma4-26b-uncensored` (`11 MB` LoRA), `gemma4-26b-gutenberg` (`142 MiB` `jir88/Gemma4-Gutenberg-26B-A4B-lora-F16-GGUF`, `205/205` tensors), and `gemma4-26b-gutenberg-uncensored` (2-LoRA stack) — **22 live 128K profiles** total.
+
+### Fixed
+- **`strata-poly` LoRA + MTP draft-model collision (`ffc8510`, `engine/src/poly/engine.cpp`):** Restricted `--lora` merging in `upload_as()` to main-model tensors (`&home(*t) == gg_.get()`) so LoRAs containing `blk.0.attn_q.weight` no longer collide with Gemma 4's MTP draft model (`dg_`).
 
 ### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, `DMESG_DELTA=0`)
 - **Multi-LoRA smoke tests (3/3 PASS):** Qwen4 `pi+uncensored` (`25.50 TG`), Qwen4 `pi:0.8+cyber:0.7` (`20.10 TG`), Inkling 2 Mini 3-LoRA `pi+cyber:0.8+uncensored` (`10.50 TG`).
