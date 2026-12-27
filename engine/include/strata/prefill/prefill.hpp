@@ -333,6 +333,7 @@ public:
         const int64_t* tokens = nullptr;
         int64_t n = 0;
         int64_t pos0 = 0;
+        const float* const* embd_rows = nullptr;
         std::vector<core::SessionState*> stage_ss;
     };
     /// Several prompts in ONE layer-major pass (the streamed experts of a layer are read once for all of them).  Each
