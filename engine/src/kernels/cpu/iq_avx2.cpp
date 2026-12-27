@@ -257,20 +257,13 @@ template <> struct Fmt32<18> {   // IQ3_XXS: d, qs[64] grid bytes, 8 x u32 (4 x 
     }
 };
 
+#include "../../quant/x86/iq3_s_avx2.inl"
+
 template <> struct Fmt32<21> {   // IQ3_S: d, qs[64], qh[8], signs[32], scales[4]
     static constexpr int bytes = 110;
     static constexpr float K = 1.0f;
     static inline void decode(const uint8_t* b, int j, int half, __m256i& g, __m256i& sgn, __m256i& sc) {
-        const uint8_t* q = b + 2 + 16 * j + 8 * half;
-        const uint32_t h = b[66 + 2 * j + half];
-        alignas(16) uint16_t sp[8];
-        grid_indices(q, hi_spread.iq3s[h], sp);
-#define G3(k) (int) iq3s_grid[sp[k]]
-        g = _mm256_set_epi32(G3(7), G3(6), G3(5), G3(4), G3(3), G3(2), G3(1), G3(0));
-#undef G3
-        sgn = sgn_vec_at(b + 74 + 8 * j + 4 * half);
-        const uint8_t s = b[106 + j];
-        sc = scale_vec(scale_vecs.s32[half ? s >> 4 : s & 15]);
+        iq3s_avx2::decode(b, 2 * j + half, g, sgn, sc);
     }
 };
 

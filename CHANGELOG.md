@@ -17,6 +17,13 @@ All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6
 
 ### Fixed
 - **`strata-poly` LoRA + MTP draft-model collision (`ffc8510`, `engine/src/poly/engine.cpp`):** Restricted `--lora` merging in `upload_as()` to main-model tensors (`&home(*t) == gg_.get()`) so LoRAs containing `blk.0.attn_q.weight` no longer collide with Gemma 4's MTP draft model (`dg_`).
+- **Gemma 4 long-prompt `copy2: out of memory` (`be9da55`, `terminal/strata-gemma4-26b*.json`):** Bumped `--vram-reserve-mib 192 → 256` across all 4 Gemma 4 profiles (`154 MiB` free VRAM after a 4,429-token prompt vs `52 MiB` before).
+
+### Ported & Gated (`KyokoTanaami/strata-relic` evaluation on `gfx1034` / Haswell, `DMESG_DELTA=0`)
+- **Kept — Bit-exact AVX2 `IQ3_S` unpacker (`engine/src/quant/x86/iq3_s_avx2.inl`, `x86_dots.inc`, `iq_avx2.cpp`, `iq_avx2_rows.inl`):** **`+8.7%`** faster Haswell `i7-4790` microbench (`151.33 → 139.17 ms`, `2.38 → 2.59 GB/s`, bit-exact) while deduplicating 90 lines; E2E flat within noise (`short` `23.30`, `long4k` `21.90`, `copy` `26.60`, `0` faults).
+- **Kept — Aligned 8-byte `Q8_0` `AlignedQ8Pair` loads (`engine/src/kernels/cuda/native_mmvq.cu`, `STRATA_Q8_ALIGNED_PAIR=1` default):** Uses two aligned `uint2` loads + bit-align for `Q8_0` 2–4 column dense projections (`short` `23.30` peak `23.90`, `long4k` `22.00`, `copy` `26.90`, `0` faults).
+- **Rejected — Per-token PLE partial-prefetch reuse (`ple_reader`/`ngram`):** Regressed all 3 workloads (`-1.7%` to `-3.3%` TG) by losing cross-token SSD page deduplication/sorting on `--spec 3`; reverted.
+- **Rejected — Wide suffix copy windows (`--lookup-max-t 12`):** Lifted `copy` `+3.7%` (`27.00 → 28.00`), but regressed `long4k` `-5.0%` (`22.10 → 21.00`) from `~35 MiB` extra HIP graph VRAM; kept default `T <= 5`.
 
 ### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, `DMESG_DELTA=0`)
 - **Multi-LoRA smoke tests (3/3 PASS):** Qwen4 `pi+uncensored` (`25.50 TG`), Qwen4 `pi:0.8+cyber:0.7` (`20.10 TG`), Inkling 2 Mini 3-LoRA `pi+cyber:0.8+uncensored` (`10.50 TG`).

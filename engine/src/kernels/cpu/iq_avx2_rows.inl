@@ -40,6 +40,9 @@ inline void row_dot_iq2xs(const uint8_t* row, int nblocks, const block_q8_K* con
 
 template <int TY> STRATA_ROWS_FN
 inline float row_dot_ggml_one(const uint8_t* row, int nblocks, const block_q8_K* y) {
+#if !STRATA_ROWS_VNNI
+    if constexpr (TY == 21) return ggml_hsum8(iq3s_avx2::dot(row, nblocks, y));
+#endif
     if constexpr (TY == 17) {
         const block_q8_K* act[1] = {y};
         float result = 0.0f;

@@ -2779,6 +2779,10 @@ void dot_iq3_xxs_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRI
 #endif
 }
 
+#if defined(__AVX2__)
+#include "iq3_s_avx2.inl"
+#endif
+
 void dot_iq3_s_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
     assert(n % QK_K == 0);
 
@@ -2788,96 +2792,7 @@ void dot_iq3_s_q8_K(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT
     const int nb = n / QK_K;
 
 #if defined(__AVX2__)
-
-   static const uint8_t k_mask1[32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
-                                       0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03
-   };
-
-    static const uint8_t k_mask2[32] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80,
-                                        0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80,
-    };
-
-    const __m256i mask1 = _mm256_loadu_si256((const __m256i*)k_mask1);
-    const __m256i mask2 = _mm256_loadu_si256((const __m256i*)k_mask2);
-
-    const __m256i idx_shift = _mm256_set_epi32(1, 2, 3, 4, 5, 6, 7, 8);
-    const __m256i idx_mask  = _mm256_set1_epi32(256);
-
-    typedef union {
-        __m256i  vec[2];
-        uint32_t index[16];
-    } index_t;
-
-    index_t idx;
-
-    __m256 accumf = _mm256_setzero_ps();
-    for (int i = 0; i < nb; ++i) {
-        const float d = h2f(x[i].d) * y[i].d;
-        const uint8_t * STRATA_RESTRICT qs = x[i].qs;
-        const uint8_t * STRATA_RESTRICT qh = x[i].qh;
-        const uint16_t * STRATA_RESTRICT signs = (const uint16_t *)x[i].signs;
-        const int8_t  * STRATA_RESTRICT q8 = y[i].qs;
-        __m256i sumi1 = _mm256_setzero_si256();
-        __m256i sumi2 = _mm256_setzero_si256();
-        alignas(32) static const int16_t k_sc16[16][16] = {
-            {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}, {3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3},
-            {5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5}, {7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7},
-            {9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9}, {11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11},
-            {13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13}, {15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15},
-            {17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17}, {19,19,19,19,19,19,19,19,19,19,19,19,19,19,19,19},
-            {21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21}, {23,23,23,23,23,23,23,23,23,23,23,23,23,23,23,23},
-            {25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25}, {27,27,27,27,27,27,27,27,27,27,27,27,27,27,27,27},
-            {29,29,29,29,29,29,29,29,29,29,29,29,29,29,29,29}, {31,31,31,31,31,31,31,31,31,31,31,31,31,31,31,31},
-        };
-        for (int ib32 = 0; ib32 < QK_K/32; ib32 += 2) {
-            const __m256i q8_1 = _mm256_loadu_si256((const __m256i *)q8); q8 += 32;
-            const __m256i q8_2 = _mm256_loadu_si256((const __m256i *)q8); q8 += 32;
-            // Scalar GPR index calculation avoids SIMD-to-GPR vpextrd stalls on Haswell Port 5 (100% bit-exact)
-            const uint32_t h0 = (uint32_t) qh[ib32+0] << 8;
-            const uint32_t h1 = (uint32_t) qh[ib32+1] << 8;
-            const __m256i q2_1 = _mm256_set_epi32(
-                (int) iq3s_grid[qs[ 7] | ((h0 >> 7) & 256u)], (int) iq3s_grid[qs[ 6] | ((h0 >> 6) & 256u)],
-                (int) iq3s_grid[qs[ 5] | ((h0 >> 5) & 256u)], (int) iq3s_grid[qs[ 4] | ((h0 >> 4) & 256u)],
-                (int) iq3s_grid[qs[ 3] | ((h0 >> 3) & 256u)], (int) iq3s_grid[qs[ 2] | ((h0 >> 2) & 256u)],
-                (int) iq3s_grid[qs[ 1] | ((h0 >> 1) & 256u)], (int) iq3s_grid[qs[ 0] | ( h0       & 256u)]
-            );
-            const __m256i q2_2 = _mm256_set_epi32(
-                (int) iq3s_grid[qs[15] | ((h1 >> 7) & 256u)], (int) iq3s_grid[qs[14] | ((h1 >> 6) & 256u)],
-                (int) iq3s_grid[qs[13] | ((h1 >> 5) & 256u)], (int) iq3s_grid[qs[12] | ((h1 >> 4) & 256u)],
-                (int) iq3s_grid[qs[11] | ((h1 >> 3) & 256u)], (int) iq3s_grid[qs[10] | ((h1 >> 2) & 256u)],
-                (int) iq3s_grid[qs[ 9] | ((h1 >> 1) & 256u)], (int) iq3s_grid[qs[ 8] | ( h1       & 256u)]
-            );
-            qs += 16;
-
-            // Direct memory vpbroadcastd executes on Load Ports 2/3 (0 Port-5 uops on Haswell)
-            __m256i aux256 = _mm256_castps_si256(_mm256_broadcast_ss((const float *)(const void *)signs));
-            aux256 = _mm256_and_si256(_mm256_shuffle_epi8(aux256, mask1), mask2);
-            const __m256i s2_1 = _mm256_cmpeq_epi8(aux256, mask2);
-            const __m256i q8s_1 = _mm256_sub_epi8(_mm256_xor_si256(s2_1, q8_1), s2_1);
-
-            aux256 = _mm256_castps_si256(_mm256_broadcast_ss((const float *)(const void *)(signs + 2)));
-            aux256 = _mm256_and_si256(_mm256_shuffle_epi8(aux256, mask1), mask2);
-            const __m256i s2_2 = _mm256_cmpeq_epi8(aux256, mask2);
-            const __m256i q8s_2 = _mm256_sub_epi8(_mm256_xor_si256(s2_2, q8_2), s2_2);
-
-            signs += 4;
-
-            const __m256i dot1  = _mm256_maddubs_epi16(q2_1, q8s_1);
-            const __m256i dot2  = _mm256_maddubs_epi16(q2_2, q8s_2);
-            const uint16_t ls1 = x[i].scales[ib32/2] & 0xf;
-            const uint16_t ls2 = x[i].scales[ib32/2] >>  4;
-            const __m256i p1 = _mm256_madd_epi16(dot1, _mm256_load_si256((const __m256i *)k_sc16[ls1]));
-            const __m256i p2 = _mm256_madd_epi16(dot2, _mm256_load_si256((const __m256i *)k_sc16[ls2]));
-            sumi1 = _mm256_add_epi32(sumi1, p1);
-            sumi2 = _mm256_add_epi32(sumi2, p2);
-        }
-
-        accumf = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi1, sumi2)), accumf);
-
-    }
-
-    *s = hsum_float_8(accumf);
-
+    *s = hsum_float_8(iq3s_avx2::dot(reinterpret_cast<const uint8_t*>(x), nb, y));
 #elif defined(__AVX__)
    static const uint8_t k_mask1[32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
                                        0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03

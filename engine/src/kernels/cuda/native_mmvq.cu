@@ -1432,6 +1432,41 @@ struct SmallTraits<Q80Block, 8> {
     }
 };
 
+// Aligned 8-byte (uint2) Q8_0 pair loader (ported from strata-relic):
+// Each 8-byte payload starts at offset 0/2/4/6 in its aligned pair. When weights is 8-byte aligned and
+// n_in % 128 == 0, every 4-block group is 136 bytes (17*8), so the final chunk has off == 0 and never
+// reads past the matrix boundary. Preserves exact SmallTraits DP4A and scale order.
+struct AlignedQ8Pair : SmallTraits<Q80Block, 8> {
+    __device__ static __forceinline__ unsigned shift_r32(unsigned lo, unsigned hi, unsigned bits) {
+#if defined(__HIPCC__)
+        return bits ? ((lo >> bits) | (hi << (32u - bits))) : lo;
+#else
+        return __funnelshift_r(lo, hi, bits);
+#endif
+    }
+    __device__ static __forceinline__ W load(const Block* __restrict__ w, int iqs) {
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(w->qs) + 4 * iqs;
+        const unsigned off = static_cast<unsigned>(addr & 7u);
+        const auto* base = reinterpret_cast<const uint2*>(addr & ~uintptr_t(7));
+#if defined(__HIPCC__)
+        const uint2 lo = base[0];
+        const uint2 hi = base[off != 0 ? 1 : 0];
+#else
+        const uint2 lo = __ldg(base);
+        const uint2 hi = __ldg(base + (off != 0));
+#endif
+        const unsigned a = (off & 4u) ? lo.y : lo.x;
+        const unsigned b = (off & 4u) ? hi.x : lo.y;
+        const unsigned c = (off & 4u) ? hi.y : hi.x;
+        const unsigned sh = (off & 2u) * 8u;
+        W r;
+        r.v[0] = static_cast<int>(shift_r32(a, b, sh));
+        r.v[1] = static_cast<int>(shift_r32(b, c, sh));
+        r.d0 = w->d;
+        return r;
+    }
+};
+
 template<>
 struct SmallTraits<IQ4NLBlock, 4> {
     using Block = IQ4NLBlock;
@@ -1847,6 +1882,17 @@ void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in,
     }
     constexpr int ROWS = 2;
     const unsigned blocks = unsigned((std::size_t(n_out) + ROWS - 1) / ROWS);
+    if constexpr ((NCOLS == 2 || NCOLS == 3 || NCOLS == 4) && std::is_same_v<F, SmallTraits<Q80Block, 8>>) {
+        static const bool aligned_pair_on = [] {
+            const char* v = std::getenv("STRATA_Q8_ALIGNED_PAIR");
+            return v == nullptr || v[0] == '\0' || v[0] != '0';
+        }();
+        if (aligned_pair_on && (reinterpret_cast<uintptr_t>(weights) & 7u) == 0 && n_in % 128 == 0) {
+            if (s26_tsum_on()) launch_pdl(native_mmvq_multi_kernel<AlignedQ8Pair, NCOLS, WARPS, ROWS, true, false>, dim3(blocks), threads, 0, s, w, x, y, n_in, n_out, no_w2, no_y2, 0);
+            else launch_pdl(native_mmvq_multi_kernel<AlignedQ8Pair, NCOLS, WARPS, ROWS, false, false>, dim3(blocks), threads, 0, s, w, x, y, n_in, n_out, no_w2, no_y2, 0);
+            return;
+        }
+    }
     if (s26_tsum_on()) launch_pdl(native_mmvq_multi_kernel<F, NCOLS, WARPS, ROWS, true, false>, dim3(blocks), threads, 0, s, w, x, y, n_in, n_out, no_w2, no_y2, 0);
     else launch_pdl(native_mmvq_multi_kernel<F, NCOLS, WARPS, ROWS, false, false>, dim3(blocks), threads, 0, s, w, x, y, n_in, n_out, no_w2, no_y2, 0);
 }
