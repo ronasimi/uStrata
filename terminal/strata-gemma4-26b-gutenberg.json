@@ -14,7 +14,7 @@
   "--prompt-batch",
   "1024",
   "--vram-reserve-mib",
-  "192",
+  "256",
   "--window",
   "2",
   "--lookup",
