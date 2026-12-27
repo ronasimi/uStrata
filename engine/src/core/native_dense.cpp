@@ -237,32 +237,50 @@ bool lora_tensor_to_f32(const strata::GgufFile& g, const strata::TensorInfo& t,
     }
     return true;
 }
+struct LoraContribution {
+    const strata::GgufFile* gguf = nullptr;
+    LoraPair pair;
+    float alpha = 0.0f;
+    float scale = 1.0f;
+};
+
 bool merge_lora_quantized(const void* base_data, int base_type, int ne0, int ne1,
-                          const strata::GgufFile& lora_gguf, const LoraPair& pair, float alpha,
+                          const std::vector<LoraContribution>& contribs,
                           std::vector<uint8_t>& out, int& out_type, std::string& err) {
-    if (!pair.a || !pair.b) { err = "STRATA_LORA: incomplete lora_a/lora_b pair"; return false; }
-    if (pair.a->shape.size() != 2 || pair.b->shape.size() != 2 ||
-        pair.a->shape[0] != (uint64_t) ne0 || pair.b->shape[1] != (uint64_t) ne1 ||
-        pair.a->shape[1] != pair.b->shape[0] || pair.a->shape[1] == 0) {
-        err = "STRATA_LORA: shape mismatch for " + pair.a->name;
-        return false;
-    }
+    if (contribs.empty()) return true;
     int blk_el = 0, blk_bytes = 0;
     if (!strata::block_geometry((uint32_t) base_type, blk_el, blk_bytes) || ne0 % blk_el != 0 || ne0 % 32 != 0) {
-        err = "STRATA_LORA: unsupported base block geometry for " + pair.a->name;
+        err = "STRATA_LORA: unsupported base block geometry";
         return false;
     }
     const size_t row_bytes = (size_t) (ne0 / blk_el) * (size_t) blk_bytes;
-    const int rank = (int) pair.a->shape[1];
     float user_scale = 1.0f;
     if (const char* s = std::getenv("STRATA_LORA_SCALE"); s && s[0]) {
         const float parsed = std::strtof(s, nullptr);
         if (std::isfinite(parsed)) user_scale = parsed;
     }
-    const float scale = user_scale * ((alpha > 0.0f ? alpha : (float) rank) / (float) rank);
-    std::vector<float> A, B;
-    if (!lora_tensor_to_f32(lora_gguf, *pair.a, A, err)) return false;
-    if (!lora_tensor_to_f32(lora_gguf, *pair.b, B, err)) return false;
+    struct Decoded {
+        int rank;
+        float scale;
+        std::vector<float> A, B;
+    };
+    std::vector<Decoded> decs;
+    decs.reserve(contribs.size());
+    for (const auto& c : contribs) {
+        if (!c.gguf || !c.pair.a || !c.pair.b) { err = "STRATA_LORA: incomplete lora_a/lora_b pair"; return false; }
+        if (c.pair.a->shape.size() != 2 || c.pair.b->shape.size() != 2 ||
+            c.pair.a->shape[0] != (uint64_t) ne0 || c.pair.b->shape[1] != (uint64_t) ne1 ||
+            c.pair.a->shape[1] != c.pair.b->shape[0] || c.pair.a->shape[1] == 0) {
+            err = "STRATA_LORA: shape mismatch for " + c.pair.a->name;
+            return false;
+        }
+        const int rank = (int) c.pair.a->shape[1];
+        const float scale = user_scale * c.scale * ((c.alpha > 0.0f ? c.alpha : (float) rank) / (float) rank);
+        Decoded dec{rank, scale, {}, {}};
+        if (!lora_tensor_to_f32(*c.gguf, *c.pair.a, dec.A, err)) return false;
+        if (!lora_tensor_to_f32(*c.gguf, *c.pair.b, dec.B, err)) return false;
+        decs.push_back(std::move(dec));
+    }
     // Keep high-bit / float base tensors in Q8_0 (type 8) and 4/5-bit base tensors in Q4_0 (type 2)
     // so LoRA merging does not inflate VRAM footprint on tight cards (e.g. 4 GB gfx1034).
     const bool use_q8 = (base_type == 0 || base_type == 1 || base_type == 30 || base_type == 8 || base_type == 14);
@@ -293,11 +311,13 @@ bool merge_lora_quantized(const void* base_data, int base_type, int ne0, int ne1
                 if (thread_err.empty()) thread_err = "STRATA_LORA: dequant_row failed for type " + std::to_string(base_type);
                 return;
             }
-            const float* b_row = B.data() + (size_t) r * (size_t) rank;
-            for (int k = 0; k < rank; ++k) {
-                const float bk = b_row[k] * scale;
-                const float* ak = A.data() + (size_t) k * (size_t) ne0;
-                for (int i = 0; i < ne0; ++i) row[(size_t) i] += bk * ak[i];
+            for (const auto& dec : decs) {
+                const float* b_row = dec.B.data() + (size_t) r * (size_t) dec.rank;
+                for (int k = 0; k < dec.rank; ++k) {
+                    const float bk = b_row[k] * dec.scale;
+                    const float* ak = dec.A.data() + (size_t) k * (size_t) ne0;
+                    for (int i = 0; i < ne0; ++i) row[(size_t) i] += bk * ak[i];
+                }
             }
             for (int b = 0; b < blocks_per_row; ++b) {
                 const float* v = row.data() + (size_t) b * 32;
@@ -523,27 +543,69 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         uint64_t split_count = 0, split_tensors = 0;
         std::set<uint64_t> split_numbers;
         bool have_architecture = false;
-        std::unique_ptr<strata::GgufFile> lora_gguf;
-        std::map<std::string, LoraPair> lora_pairs;
-        float lora_alpha = 0.0f;
-        size_t lora_merged = 0;
+        struct LoadedLora {
+            std::string path;
+            std::unique_ptr<strata::GgufFile> gguf;
+            std::map<std::string, LoraPair> pairs;
+            float alpha = 0.0f;
+            float scale = 1.0f;
+            size_t merged = 0;
+        };
+        std::vector<LoadedLora> loras;
         const char* lora_env = std::getenv("STRATA_LORA");
         if (lora_env != nullptr && lora_env[0] != '\0') {
-            lora_gguf = std::make_unique<strata::GgufFile>(lora_env);
-            if (const auto* a = lora_gguf->get("adapter.lora.alpha"); a && a->is_num())
-                lora_alpha = (float) a->num();
-            for (const auto& lt : lora_gguf->tensors()) {
-                if (lt.name.ends_with(".lora_a")) {
-                    lora_pairs[lt.name.substr(0, lt.name.size() - 7)].a = &lt;
-                } else if (lt.name.ends_with(".lora_b")) {
-                    lora_pairs[lt.name.substr(0, lt.name.size() - 7)].b = &lt;
+            std::string env_s(lora_env);
+            size_t pos = 0;
+            while (pos < env_s.size()) {
+                const size_t semi = env_s.find(';', pos);
+                std::string spec = env_s.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+                if (!spec.empty()) {
+                    std::string lpath = spec;
+                    float lscale = 1.0f;
+                    const size_t colon = spec.rfind(':');
+                    const size_t slash = spec.find_last_of("/\\");
+                    if (colon != std::string::npos && (slash == std::string::npos || colon > slash) && colon + 1 < spec.size()) {
+                        char* end = nullptr;
+                        const float sc = std::strtof(spec.c_str() + colon + 1, &end);
+                        if (end && *end == '\0' && std::isfinite(sc)) {
+                            lpath = spec.substr(0, colon);
+                            lscale = sc;
+                        }
+                    }
+                    LoadedLora ad;
+                    ad.path = lpath;
+                    ad.scale = lscale;
+                    ad.gguf = std::make_unique<strata::GgufFile>(lpath);
+                    if (const auto* a = ad.gguf->get("adapter.lora.alpha"); a && a->is_num())
+                        ad.alpha = (float) a->num();
+                    for (const auto& lt : ad.gguf->tensors()) {
+                        if (lt.name.ends_with(".lora_a")) {
+                            ad.pairs[lt.name.substr(0, lt.name.size() - 7)].a = &lt;
+                        } else if (lt.name.ends_with(".lora_b")) {
+                            ad.pairs[lt.name.substr(0, lt.name.size() - 7)].b = &lt;
+                        }
+                    }
+                    if (ad.pairs.empty()) {
+                        err = std::string("native dense: STRATA_LORA has no lora_a/lora_b tensors: ") + lpath;
+                        return false;
+                    }
+                    loras.push_back(std::move(ad));
                 }
-            }
-            if (lora_pairs.empty()) {
-                err = std::string("native dense: STRATA_LORA has no lora_a/lora_b tensors: ") + lora_env;
-                return false;
+                if (semi == std::string::npos) break;
+                pos = semi + 1;
             }
         }
+        auto gather_lora_contribs = [&](const std::string& tname) -> std::vector<LoraContribution> {
+            std::vector<LoraContribution> out_c;
+            for (auto& ad : loras) {
+                auto it = ad.pairs.find(tname);
+                if (it != ad.pairs.end()) {
+                    out_c.push_back({ad.gguf.get(), it->second, ad.alpha, ad.scale});
+                    ++ad.merged;
+                }
+            }
+            return out_c;
+        };
         for (const auto& path : shards) {
             strata::GgufFile gguf(path);
             const auto* count = gguf.get("split.count");
@@ -626,13 +688,12 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 if (bf16_as_q8_0(tensor, ref)) {   // #4741: a BF16 projection of the pack, served as Q8_0
                     const uint64_t n = (uint64_t) ref.ne0 * (uint64_t) ref.ne1;
                     std::vector<uint8_t> q8;
-                    if (lora_gguf) {
-                        auto it = lora_pairs.find(tensor.name);
-                        if (it != lora_pairs.end()) {
+                    if (!loras.empty()) {
+                        auto contribs = gather_lora_contribs(tensor.name);
+                        if (!contribs.empty()) {
                             int dummy_type = 8;
                             if (!merge_lora_quantized(gguf.tensor_data(tensor), 30, (int) ref.ne0, (int) ref.ne1,
-                                                      *lora_gguf, it->second, lora_alpha, q8, dummy_type, err)) return false;
-                            ++lora_merged;
+                                                      contribs, q8, dummy_type, err)) return false;
                         }
                     }
                     if (q8.empty()) q8 = q8_0_of_bf16((const uint16_t*) gguf.tensor_data(tensor), n);
@@ -664,14 +725,13 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 int upload_type = (int) tensor.type;
                 std::vector<uint8_t> lora_host;
                 const void* upload_src = gguf.tensor_data(tensor);
-                if (lora_gguf) {
-                    auto it = lora_pairs.find(tensor.name);
-                    if (it != lora_pairs.end()) {
+                if (!loras.empty()) {
+                    auto contribs = gather_lora_contribs(tensor.name);
+                    if (!contribs.empty()) {
                         if (!merge_lora_quantized(upload_src, (int) tensor.type, (int) ref.ne0, (int) ref.ne1,
-                                                  *lora_gguf, it->second, lora_alpha, lora_host, upload_type, err)) return false;
+                                                  contribs, lora_host, upload_type, err)) return false;
                         upload_src = lora_host.data();
                         bytes = (uint64_t) lora_host.size();
-                        ++lora_merged;
                     }
                 }
                 void* allocation = nullptr;
@@ -848,13 +908,13 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         allocated_ = allocated;
         if (hc_q8_skipped != 0 && strata::core::manifest::enabled())   // STRATA_MANIFEST: what the stage filter did not copy
             strata::core::manifest::instance().tensors("dense_hc_q8_out_of_stage_not_copied", "Q8_0", hc_q8_skipped, hc_q8_skipped_bytes);
-        if (lora_gguf) {
-            if (lora_merged == 0) {
-                err = std::string("native dense: STRATA_LORA matched 0 tensors: ") + lora_env;
+        for (const auto& ad : loras) {
+            if (ad.merged == 0) {
+                err = std::string("native dense: STRATA_LORA matched 0 tensors: ") + ad.path;
                 return false;
             }
-            std::fprintf(stderr, "strata: STRATA_LORA=%s: merged %zu/%zu tensors (alpha=%.1f)\n",
-                         lora_env, lora_merged, lora_pairs.size(), lora_alpha);
+            std::fprintf(stderr, "strata: STRATA_LORA=%s: merged %zu/%zu tensors (alpha=%.1f, scale=%.2f)\n",
+                         ad.path.c_str(), ad.merged, ad.pairs.size(), ad.alpha, ad.scale);
         }
         if (hc_q8_env())
             std::fprintf(stderr, "strata: STRATA_HC_Q8=1: %.2f GiB of Q8_0 hyper-connection projections for the verify read\n",

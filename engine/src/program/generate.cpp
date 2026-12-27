@@ -3875,10 +3875,12 @@ int main(int argc, char** argv) {
         else if (a == "--native-dense-gguf") o.native_dense_gguf.push_back(next("--native-dense-gguf"));
         else if (a == "--lora") {
             const std::string p = next("--lora");
+            const char* prev = std::getenv("STRATA_LORA");
+            const std::string combined = (prev && prev[0]) ? (std::string(prev) + ";" + p) : p;
 #if defined(_WIN32)
-            _putenv_s("STRATA_LORA", p.c_str());
+            _putenv_s("STRATA_LORA", combined.c_str());
 #else
-            setenv("STRATA_LORA", p.c_str(), 1);
+            setenv("STRATA_LORA", combined.c_str(), 1);
 #endif
         }
         else if (a == "--lora-scale") {

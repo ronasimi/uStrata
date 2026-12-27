@@ -1860,7 +1860,7 @@ int poly_main(int argc, char** argv) {
         else if (a == "--lookup") lookup = std::atoi(val());
         else if (a == "--no-draft") o.draft = false;
         else if (a == "--draft-model") o.draft_model = val();
-        else if (a == "--lora") o.lora = val();
+        else if (a == "--lora") o.loras.push_back(val());
         else if (a == "--lora-scale") o.lora_scale = (float) std::atof(val());
         else if (a == "--expert-swaps") o.expert_swaps = std::atoi(val());
         else if (a == "--ram-experts-mib") o.ram_experts_mib = std::atoll(val());
