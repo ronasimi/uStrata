@@ -67,17 +67,18 @@ One model is resident on the 4 GB GPU at a time. With `"switch_on_request": true
 
 | Profile | Model | Quant | Context | Vision | Prefill (tok/s) | Decode (tok/s) |
 |:--|:--|:--:|--:|:--:|--:|--:|
-| `qwen4-swift-pi` *(default, RX 6400)* | Swift-Qwen4 35B-A3B · Pi · MTP2 · `STRATA_HEAD_Q4=1` (`617` VRAM exp) | IQ2_S | 128k | On-demand CPU | **134–381** *(4.6k HTTP / 4k LM)* | **23.32** *(4.6k HTTP)* / **22.7–29.7** *(mixed-20 / R0–R2)* |
-| `qwen4-{pi,cyber,quasar,swift-quasar,selfforge,uncensored}` | Qwen4 35B-A3B LoRA & QUASAR-QAT variants (`STRATA_HEAD_Q4=1`) | IQ2_S / Q2_K_XL | 128k | On-demand CPU | **266–347** *(4k–8k LM)* | **21.8–23.6** *(live)* |
-| `gemma4-26b` | Gemma 4 26B-A4B QAT · MTP Q4_0 (`win=2`) · DPP16 `hip_fa_r2d` | Q4_0 | 128k | On-demand CPU | **170.4** *(7.9k, `pb=1024`)* | **23.1–26.4** *(base / MTP `win=2`)* |
+| `qwen4-swift-pi` *(default, RX 6400)* | Swift-Qwen4 35B-A3B · Pi · MTP3 · `STRATA_HEAD_Q4=1` + `STRATA_Q4_CPU_IQ8=1` (`617` VRAM exp) | Q2_K_XL | 128k | On-demand CPU | **330.8** *(4.9k HTTP)* / **381.6** *(4k LM)* | **23.9–24.7** *(4.9k HTTP)* / **22.7–29.7** *(mixed-20 / R0–R2)* |
+| `qwen4-swift-omni` | Swift-Qwen4 35B-A3B · **4-LoRA Stack** (`unc:1.0 + pi:0.8 + cyber:0.6 + selfforge:0.6`) | Q2_K_XL | 128k | On-demand CPU | **330+** *(same as base)* | **20.3–26.0** *(math/code/cyber, 0 overhead)* |
+| `qwen4-{pi,cyber,quasar,swift-quasar,selfforge,uncensored}` | Qwen4 35B-A3B LoRA & QUASAR-QAT variants (`STRATA_HEAD_Q4=1`, `STRATA_Q4_CPU_IQ8=1`) | IQ2_S / Q2_K_XL | 128k | On-demand CPU | **266–347** *(4k–8k LM)* | **21.8–24.7** *(live)* |
+| `gemma4-26b` / `gemma4-26b-uncensored` | Gemma 4 26B-A4B QAT (+ Uncensored LoRA) · MTP Q4_0 (`win=2`) · DPP16 `hip_fa_r2d` | Q4_0 | 128k | On-demand CPU | **170.4** *(7.9k, `pb=1024`)* | **23.1–26.4** *(base / MTP `win=2`)* |
 | `dory2-4b` / `dory2-4b-k4` | NVIDIA Dory 2.0 4B (Looped GDP, `K=2` / `K=4`, `llama-server` HTTP backend) | Q4_K_M + Q8_0 loop | 128k | — | **128.2** *(K=2)* / **78.1** *(K=4)* | **14.6** *(K=2)* / **9.0** *(K=4)* · **21.3** *(K=1)* |
-| `inkling-2-mini` / `inkling-2-mini-pi` | Inkling 2 Mini (+ Pi LoRA) · `--kv q4_0` | IQ4_XS | 128k | — | **185–223** | **10.9–14.4** |
+| `inkling-2-mini{,-pi,-cyber,-uncensored}` | Inkling 2 Mini QUASAR-QAT (+ Pi / Cyber / Uncensored LoRAs) · `--kv q4_0` (`577` VRAM exp) | IQ2_XXS | 128k | — | **205.6** | **10.5–14.4** |
 | `mellum-instruct` | Mellum 2.1 12B-A2.5B · Instruct-MTP | IQ3_M | 128k | — | **184** *(RX 6400)* · 591 / 477 *(6500M)* | **58.7** *(RX 6400)* · 56 / 48 *(6500M)* |
 | `mellum-think` | Mellum 2.1 12B-A2.5B · Thinking-MTP | Q3_K_M | 128k | — | 587 / 472 *(6500M)* | 55 / 51 *(6500M)* |
 | `minicpm5` / `minicpm5-nothink` | MiniCPM5 15B-A2.5B · `--kv-resident` | IQ3_M | 128k | — | **173.5** *(RX 6400)* · 515 / 333 *(6500M)* | **56.3** *(RX 6400)* · 39 / 32 *(6500M)* |
 | `nemotron_h_moe` *(CLI `--model`)* | Nemotron-Labs-Cascade-3-30B-A3B (Mamba-2 + ReLU² MoE) | i1-IQ3_S | 8k+ | — | **1.0–31.1** *(RX 6400, 16.7 GiB > 16 GB RAM)* | **3.33–4.47** *(realistic)* / **20.9–25.9** *(warm synth)* |
 
-> **Zero-extra-disk multi-model tip:** All Qwen4 variants share the exact same 21.76 GB Q8_0 PLE n-gram table (`Qwen4-35B-A3B-ngram-Q8_0.gguf`) via symlink, and LoRA variants (`qwen4-pi`, `qwen4-cyber`, `qwen4-selfforge`, `qwen4-uncensored`, `inkling-2-mini-pi`) merge compact F16 GGUF LoRAs at load time with zero runtime overhead.
+> **Zero-extra-disk multi-model tip:** All Qwen4 variants share the exact same 21.76 GB Q8_0 PLE n-gram table (`Qwen4-35B-A3B-ngram-Q8_0.gguf`) via symlink, and LoRA / multi-LoRA variants (`qwen4-swift-omni`, `qwen4-pi`, `qwen4-cyber`, `qwen4-selfforge`, `qwen4-uncensored`, `gemma4-26b-uncensored`, `inkling-2-mini-{pi,cyber,uncensored}`) merge 1..N compact F16 GGUF LoRAs (`--lora path[:scale]`) in a single FP32 pass at load time with zero runtime overhead.
 
 ---
 
@@ -179,6 +180,7 @@ To unlock 100% expert DMA pinning (9.39 GiB) and maximum throughput on a 16 GB R
 - **Load-time `Q4_0` `lm_head` requantization (`v0.16.0`)** (`engine/src/core/native_head.cpp`, `STRATA_HEAD_Q4=1`): parallel 4-thread `Q5_K`/`Q6_K` → `Q4_0` requantization in `0.2 s` frees `60.6 MiB` VRAM → **`+59` Qwen4 VRAM experts** (`558 → 617`) and **`+2.3%` TG** (`22.80 → 23.32 tok/s`).
 - **Linux AMDGPU TTM host-KV pin budget (`v0.16.0`)** (`engine/include/strata/core/hip_ttm_budget.hpp`, upstream `#11266`): guards host-KV pinning against TTM limits across `layer.cpp`, `pinned.cu`, and `expert_source.cpp`.
 - **Extensible External HTTP Backend Router (`v0.16.1`)** (`terminal/serve/http_backend.py`, `models.py`, `server.py`): `"protocol": "http"` profiles let `ministrata` seamlessly swap between native `strata` and any OpenAI/Anthropic-compatible external server (`llama-server`, `vllm`, `sglang`, etc.) on `:8080` with strict 1-resident-model VRAM/RAM mutual exclusion (used for `dory2-4b` / `dory2-4b-k4` at 128K).
+- **Load-time Multi-LoRA Stacking (`v0.16.3`)** (`engine/src/core/native_dense.cpp`, `engine/src/poly/engine.cpp`): repeatable `--lora path[:scale]` (and `;`-separated `STRATA_LORA`) accumulates all matching LoRA deltas in FP32 once before a single requantization (0 extra runtime or quantization overhead). Verified up to a 4-LoRA `Swift-Qwen4` stack (`qwen4-swift-omni`: `uncensored:1.0 + pi:0.8 + cyber:0.6 + selfforge:0.6`, coherent across math/code/cyber at `20.3–26.0 tok/s`, `0` faults).
 - **On-demand CPU vision** (`terminal/tools/vision`): `strata-vision` spawns lazily on image requests for both Qwen4 and Gemma 4 and unloads after 120 s idle with **0 MiB VRAM** overhead.
 
 For LLM / coding-agent technical details, architecture maps, and exact optimization rules, see **[AGENTS.md](AGENTS.md)**.

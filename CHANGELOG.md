@@ -2,6 +2,25 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.16.3] - 2026-12-27 (Multi-LoRA Stacking, 4-LoRA `qwen4-swift-omni`, Inkling 2 QUASAR-QAT `IQ2_XXS` & New LoRA Profiles)
+
+### Added
+- **Load-time Multi-LoRA Stacking (`1b92f48`, `engine/src/core/native_dense.cpp`, `engine/src/program/generate.cpp`, `engine/src/poly/{engine.hpp,engine.cpp,main.cpp}`):**
+  - Repeatable `--lora path[:scale]` CLI flag (and `;`-separated `STRATA_LORA` env var) in both `q4_lite` (Qwen4) and `strata_poly_lib` (Gemma 4, Inkling 2, Mellum, MiniCPM5, Nemotron-H).
+  - All matching LoRA deltas accumulate in FP32 in a single pass before one requantization step — **0 extra runtime overhead** and **0 extra quantization error** compared to a single LoRA.
+- **4-LoRA `qwen4-swift-omni` Profile (`terminal/strata-qwen4-swift-omni.json`, aliases `swift-omni` / `qwen4-swift-stack`):**
+  - Combines `Qwen4-35B-A3B-Uncensored-LoRA-F16.gguf:1.0` (`52/52` tensors) + `Qwen4-35B-A3B-pi-adapted-lora-F16.gguf:0.8` (`40/40`) + `Qwen4-35B-A3B-Cyber-LoRA.gguf:0.6` (`56/84`) + `SelfForge-35B-Gen6-F16-LoRA.gguf:0.6` (`38/126`) on `Swift-Qwen4-35B-A3B-QUASAR-Q2_K_XL` (128K, MTP3, Vision, `STRATA_HEAD_Q4=1`, `STRATA_Q4_CPU_IQ8=1`).
+- **Inkling 2 Mini QUASAR-QAT `IQ2_XXS` & New LoRA Profiles (`efc6c3d`, `d65e8af`, `dfd848d`):**
+  - Upgraded Inkling 2 Mini base quant to `QUASAR-QAT/Inkling-2-Mini-GGUF` `IQ2_XXS` (`7.90 GiB`, **`+61` VRAM experts** `516 → 577`, `205.6 PP`).
+  - Fixed `terminal/tools/peft_lora_to_gguf.py` for `.linear` suffix and `attn.wo_ud` Inkling-2 PEFT keys.
+  - Added `inkling-2-mini-cyber` (`3.3 MB` LoRA), `inkling-2-mini-uncensored` (`423 KB` LoRA), and `gemma4-26b-uncensored` (`11 MB` LoRA) — **20 live 128K profiles** total.
+
+### Verified (RX 6400 `gfx1034` + Haswell `i7-4790`, `DMESG_DELTA=0`)
+- **Multi-LoRA smoke tests (3/3 PASS):** Qwen4 `pi+uncensored` (`25.50 TG`), Qwen4 `pi:0.8+cyber:0.7` (`20.10 TG`), Inkling 2 Mini 3-LoRA `pi+cyber:0.8+uncensored` (`10.50 TG`).
+- **4-LoRA `Swift-Qwen4` (`uncensored` + `pi` + `cyber` + `selfforge`) coherence experiment (math / code / cyber, `temp=0.0`, `DMESG_DELTA=0`):**
+  - **Balanced (`1.0 / 0.8 / 0.6 / 0.6`, shipped as `qwen4-swift-omni`):** **3/3 PASS** — math **`26.00 tok/s`** (`500`, clean one-line verification), code **`23.50 tok/s`** (4-line order-preserving `dedup(xs)`), cyber **`20.30 tok/s`** (accurate 2-sentence ASLR explanation).
+  - **Full `1.0` (`1.0 / 1.0 / 1.0 / 1.0`):** **3/3 PASS** — math **`25.30 tok/s`**, code **`25.30 tok/s`**, cyber **`20.20 tok/s`**. Balanced scales selected as default to preserve headroom against overlapping high-alpha (`alpha=160` SelfForge + `alpha=64` Pi) projections.
+
 ## [0.16.2] - 2026-12-26 (Haswell/gfx1034 Uplift: `STRATA_Q4_CPU_IQ8=1`, `STRATA_POLY_PIN_MAX_MIB` & `Q4_0`/`Q2_K` 8-Row AVX2)
 
 ### Added
