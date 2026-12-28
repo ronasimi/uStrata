@@ -142,6 +142,9 @@ class GGUFFile:
             name = self._str(fh)
             (n_dims,) = self._unpack(fh, "<I")
             shape = list(self._unpack(fh, f"<{self._count(fh, n_dims, 8, 'dimensions')}Q"))
+            # llama.cpp b13560+ pads tensor shapes to 4 dims with trailing 1s (e.g. [2048, 12288, 1, 1])
+            while len(shape) > 1 and shape[-1] == 1:
+                shape.pop()
             type_id, offset = self._unpack(fh, "<IQ")
             self.tensors.append(TensorInfo(name, shape, type_id,
                                            GGML_TYPES.get(type_id, f"type{type_id}"), offset))
