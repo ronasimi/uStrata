@@ -5,6 +5,7 @@
 #include "strata/core/geometry.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/dp4a.hpp"
 #if defined(STRATA_HIP_GFX906)
 #include "strata/kernels/gfx_arch.hpp"
 #endif
@@ -163,7 +164,7 @@ __device__ __forceinline__ int reduce12_head_of_lane(int lane) {
 // The chunk kernel's body; `p` is the query's KV pools (the call's one set, or blockIdx.z's slot's set).
 // (the body is a device function so the batch window's rows kernel below can run it over each query's own pools without
 // the default kernel's signature, or the function-pointer types the pre-sm_75 / HIP selections build, changing)
-template <int KV_MODE, bool LANE_CELL, bool QUERY_SWIZZLE, bool REDUCE12, bool COMPACT = false>
+template <int KV_MODE, bool LANE_CELL, bool QUERY_SWIZZLE, bool REDUCE12, bool COMPACT = false, bool DP4A = false>
 __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, QsaAttnPools p,
                                                 const int32_t* __restrict__ ids, const int32_t* __restrict__ step,
                                                 int n_kv_heads, int page_size, float scale,
@@ -178,6 +179,9 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     part_m += (size_t) blockIdx.z * (size_t) scratch_stride;
     part_l += (size_t) blockIdx.z * (size_t) scratch_stride;
     __shared__ __align__(16) float sq[G][HD];     // 12 KB: this KV head's query heads
+    __shared__ __align__(4) int8_t sq_i8[DP4A ? G : 1][DP4A ? HD : 1];
+    __shared__ float sq_sc[DP4A ? G : 1][DP4A ? (HD / 32) : 1];
+    __shared__ int32_t sq_sum[DP4A ? G : 1][DP4A ? (HD / 32) : 1];
     __shared__ float sp[G][CHUNK];                // scores, then probabilities
     __shared__ long long srow[CHUNK];             // pool row of each cell (page, kv head, slot)
     const int n_ids = __ldg(step + kStepWidth);
@@ -211,6 +215,30 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         srow[t] = r;
     }
     __syncthreads();
+    if constexpr (DP4A && (KV_MODE == 1 || KV_MODE == 2 || KV_MODE == 3)) {
+        // Quantize each 32-dim group of sq[h] to int8 once per block (G * 8 groups <= 128 threads)
+        constexpr int NGRP = HD / 32;
+        if (t < G * NGRP) {
+            const int h = t / NGRP;
+            const int b = t % NGRP;
+            const int d0 = b * 32;
+            float amax = 0.0f;
+#pragma unroll
+            for (int k = 0; k < 32; ++k) amax = fmaxf(amax, fabsf(sq[h][d0 + k]));
+            const float inv = amax > 0.0f ? (127.0f / amax) : 0.0f;
+            sq_sc[h][b] = amax * (1.0f / 127.0f);
+            int32_t qsum = 0;
+#pragma unroll
+            for (int k = 0; k < 32; ++k) {
+                int qv = __float2int_rn(sq[h][d0 + k] * inv);
+                qv = qv < -127 ? -127 : (qv > 127 ? 127 : qv);
+                sq_i8[h][d0 + k] = (int8_t) qv;
+                qsum += qv;
+            }
+            sq_sum[h][b] = qsum;
+        }
+        __syncthreads();
+    }
     if constexpr (LANE_CELL) {
         // S25 (STRATA_ATTN_LANECELL=1): thread t scores cell t % 64 for heads 3 (t / 64) .. +2 by itself - the same
         // 8-dimension partial per former lane (the identical expression), then the former warp_sum's butterfly as
@@ -307,6 +335,41 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         const float score = reduce12_gfx906(part, lane);
         const int head = reduce12_head_of_lane(lane);
         if ((lane & 1) == 0 && head < G) sp[head][c] = score * scale;
+        } else if constexpr (DP4A && (KV_MODE == 1 || KV_MODE == 3)) {
+        const int d0 = lane * 8;
+        const int b = lane >> 2;
+        const uint2 kraw = *reinterpret_cast<const uint2*>(p.k_q + srow[c] * HD + d0);
+        const uint16_t sbits = p.k_scale[srow[c] * (HD / KV_Q8_GROUP) + d0 / KV_Q8_GROUP];
+        const float k_sc = __half2float(__ushort_as_half(sbits));
+#pragma unroll
+        for (int h = 0; h < G; ++h) {
+            const uint2 qraw = *reinterpret_cast<const uint2*>(&sq_i8[h][d0]);
+            int dp = STRATA_DP4A((int) kraw.x, (int) qraw.x, 0);
+            dp = STRATA_DP4A((int) kraw.y, (int) qraw.y, dp);
+            float s = (float) dp * (k_sc * sq_sc[h][b]);
+            s = warp_sum(s);
+            if (lane == 0) sp[h][c] = s * scale;
+        }
+        } else if constexpr (DP4A && KV_MODE == 2) {
+        constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
+        const int d0 = lane * 8;
+        const int b = lane >> 2;
+        const int rem = d0 & 31;
+        const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.k_q4 + srow[c] * bytes_per_head) + b;
+        const float k_sc = __half2float(__ushort_as_half(blk->d));
+        const uint2 packed = *reinterpret_cast<const uint2*>(blk->qs + (rem & 8));
+        const uint32_t k0 = (rem < 16) ? (packed.x & 0x0F0F0F0Fu) : ((packed.x >> 4) & 0x0F0F0F0Fu);
+        const uint32_t k1 = (rem < 16) ? (packed.y & 0x0F0F0F0Fu) : ((packed.y >> 4) & 0x0F0F0F0Fu);
+#pragma unroll
+        for (int h = 0; h < G; ++h) {
+            const uint2 qraw = *reinterpret_cast<const uint2*>(&sq_i8[h][d0]);
+            int dp = STRATA_DP4A((int) k0, (int) qraw.x, 0);
+            dp = STRATA_DP4A((int) k1, (int) qraw.y, dp);
+            if ((lane & 3) == 0) dp -= 8 * sq_sum[h][b];
+            float s = (float) dp * (k_sc * sq_sc[h][b]);
+            s = warp_sum(s);
+            if (lane == 0) sp[h][c] = s * scale;
+        }
         } else {
         float k8[8];
         load8<KV_MODE>(p, false, srow[c], lane * 8, k8);
@@ -365,14 +428,14 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     for (int h = 0; h < G; ++h) part_acc[((size_t) slot * G + h) * HD + t] = acc[h];
 }
 
-template <int KV_MODE, bool LANE_CELL = false, bool QUERY_SWIZZLE = false, bool REDUCE12 = false, bool COMPACT = false>
+template <int KV_MODE, bool LANE_CELL = false, bool QUERY_SWIZZLE = false, bool REDUCE12 = false, bool COMPACT = false, bool DP4A = false>
 __global__ void __launch_bounds__(THREADS) attn_chunk_kernel(const float* __restrict__ q, QsaAttnPools p,
                                                              const int32_t* __restrict__ ids,
                                                              const int32_t* __restrict__ step, int n_kv_heads,
                                                              int page_size, float scale, float* __restrict__ part_acc,
                                                              float* __restrict__ part_m, float* __restrict__ part_l,
                                                              int n_chunks, int cap = 0, long long scratch_stride = 0) {
-    attn_chunk_body<KV_MODE, LANE_CELL, QUERY_SWIZZLE, REDUCE12, COMPACT>(q, p, ids, step, n_kv_heads, page_size, scale,
+    attn_chunk_body<KV_MODE, LANE_CELL, QUERY_SWIZZLE, REDUCE12, COMPACT, DP4A>(q, p, ids, step, n_kv_heads, page_size, scale,
                                                                  part_acc, part_m, part_l, n_chunks, cap,
                                                                  scratch_stride);
 }
@@ -1105,6 +1168,17 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
                                                           scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
     else
 #endif
+    if (kernel < 0 && [] { static const bool v = [] { const char* e = std::getenv("STRATA_QSA_DP4A"); return e && e[0] == '1'; }(); return v; }() && (kv_mode == 1 || kv_mode == 2 || kv_mode == 3)) {
+        if (kv_mode == 3)
+            attn_chunk_kernel<3, false, false, false, false, true><<<grid, THREADS, 0, st>>>(
+                q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+        else if (kv_mode == 2)
+            attn_chunk_kernel<2, false, false, false, false, true><<<grid, THREADS, 0, st>>>(
+                q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+        else
+            attn_chunk_kernel<1, false, false, false, false, true><<<grid, THREADS, 0, st>>>(
+                q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+    } else
     if (kv_mode == 3)
         STRATA_ATTN_CHUNK_SEL(3, pre)<<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
                                                                 (int) s.page_size, scale, part_acc, part_m, part_l,

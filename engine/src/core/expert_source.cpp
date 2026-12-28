@@ -5289,6 +5289,31 @@ int tail_skip_rank() {
 }
 void set_tail_skip_rank(int r) { g_tail_skip_rank.store(r > 0 && r < 10 ? r : 0, std::memory_order_relaxed); }
 
+namespace {
+thread_local const float* g_dispatch_w = nullptr;
+struct MoeSkipCfg { int rank = 0; float weight = 0.0f; };
+const MoeSkipCfg& moe_skip_cfg() {
+    static const MoeSkipCfg cfg = [] {
+        MoeSkipCfg c;
+        const char* v = std::getenv("STRATA_MOE_SKIP");
+        if (!v || !v[0]) return c;
+        std::string s(v);
+        for (char& ch : s) ch = (char) std::tolower((unsigned char) ch);
+        if (s == "0" || s == "off" || s == "none" || s == "false") return c;
+        if (s == "light") { c.rank = 7; return c; }
+        if (s == "fast") { c.weight = 0.09f; return c; }
+        char* end = nullptr;
+        float f = std::strtof(s.c_str(), &end);
+        if (end && end != s.c_str() && f > 0.0f && f < 0.5f) c.weight = f;
+        return c;
+    }();
+    return cfg;
+}
+}  // namespace
+float moe_skip_weight_thresh() { return moe_skip_cfg().weight; }
+void set_dispatch_weights(const float* w) { g_dispatch_w = w; }
+const float* dispatch_weights() { return g_dispatch_w; }
+
 void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32_t* ids, int64_t n_tok, int64_t k,
                                 float* out, strata::kernels::cpu::NativeArithmetic arithmetic) {
     using namespace strata::kernels::cpu;
@@ -5368,22 +5393,31 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         // STRATA_ROUTE_TAIL_SKIP=R (default 7 on CUDA serve, =0 off; changes the output): a missed expert that EVERY token of the window routes
         // only at rank >= R (the smallest weights of the top-10) is neither copied nor computed; its contribution is
         // zero, without renormalisation (the others keep the weight the router gave them).  Less PCIe and CPU work.
-        const int tail_rank = tail_skip_rank();
+        const int tail_rank = tail_skip_rank() > 0 ? tail_skip_rank() : moe_skip_cfg().rank;
+        const float skip_w = moe_skip_cfg().weight;
+        const float* cur_w = skip_w > 0.0f ? dispatch_weights() : nullptr;
         bool skip_d[kMaxWindowEntries];
         for (int q = 0; q < nd; ++q) skip_d[q] = false;
         // (not taken from #6023: the tail skip with a peer card - it changes the bits of a --peer-device run that sets
         // STRATA_ROUTE_TAIL_SKIP, and the owner's default for the skip is off; the peer-resident test below stays, it is right)
-        if (tail_rank > 0 && d.peer == nullptr && d.remote_count == 0) {
+        if ((tail_rank > 0 || (skip_w > 0.0f && cur_w != nullptr)) && d.peer == nullptr && d.remote_count == 0) {
             int minr[kMaxWindowEntries];
-            for (int q = 0; q < nd; ++q) minr[q] = 99;
+            float maxw[kMaxWindowEntries];
+            for (int q = 0; q < nd; ++q) { minr[q] = 99; maxw[q] = 0.0f; }
             for (int64_t i = 0; i < n; ++i) {
                 int q = 0;
                 while (q < nd && distinct[q] != first_of[i]) ++q;
-                if (q < nd) minr[q] = std::min(minr[q], (int) (i % k));
+                if (q < nd) {
+                    minr[q] = std::min(minr[q], (int) (i % k));
+                    if (cur_w != nullptr) maxw[q] = std::max(maxw[q], cur_w[i]);
+                }
             }
             for (int q = 0; q < nd; ++q) {
                 const int32_t e = ids[distinct[q]];
-                if (e < 0 || e >= d.n_expert || minr[q] < tail_rank) continue;
+                if (e < 0 || e >= d.n_expert || minr[q] == 0) continue;   // never skip top-1
+                const bool by_rank = tail_rank > 0 && minr[q] >= tail_rank;
+                const bool by_weight = cur_w != nullptr && maxw[q] < skip_w;
+                if (!by_rank && !by_weight) continue;
                 if (d.host_res[(size_t) d.layers * (size_t) d.n_expert + (size_t) e] >= 0 ||
                     (d.peer != nullptr && d.peer->has(d.layers, e))) continue;   // resident
                 skip_d[q] = true;

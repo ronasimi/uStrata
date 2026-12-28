@@ -3063,6 +3063,9 @@ class Vision:
         # elastic_mib of VRAM free for it (Service._vision_up / _vision_idle_down)
         self.max_tokens = self.token_limit(cfg)
         self.on_cpu = not cfg.get("gpu")
+        self._disk_cache_dir = self._init_disk_cache_dir()
+        self._disk_cache_sig = self._build_disk_cache_sig(cfg, self.max_tokens)
+        self._disk_cache_max_bytes = max(32, int(os.environ.get("STRATA_VISION_CACHE_MAX_MIB", "512"))) * 1024 * 1024
         self.elastic = self.elastic_of(cfg)
         self.elastic_mib = self.elastic_ask_mib(cfg, self.max_tokens)
         self.elastic_idle_s = float(cfg.get("elastic_idle_s") or 120)
@@ -3478,6 +3481,86 @@ class Vision:
             out.append(self.encode(src, keep=[p for p, _ in out]))
         return out
 
+    @staticmethod
+    def _init_disk_cache_dir() -> Path | None:
+        if os.environ.get("STRATA_VISION_CACHE", "1").strip().lower() in ("0", "false", "off", "no"):
+            return None
+        d = Path(os.environ.get("STRATA_VISION_CACHE_DIR", str(Path.home() / ".models" / "vision-cache")))
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+        except OSError:
+            return None
+
+    @staticmethod
+    def _build_disk_cache_sig(cfg: dict, max_tokens: int) -> str:
+        mm = str(cfg.get("mmproj") or "")
+        sz = 0
+        try:
+            if mm:
+                sz = Path(mm).stat().st_size
+        except OSError:
+            pass
+        return f"{Path(mm).name}:{sz}:{max_tokens}"
+
+    def _disk_cache_lookup(self, disk_key: str, dest: Path) -> int | None:
+        d = getattr(self, "_disk_cache_dir", None)
+        if d is None:
+            return None
+        sve = d / f"{disk_key}.sve"
+        tok_f = d / f"{disk_key}.tok"
+        try:
+            if not sve.is_file() or not tok_f.is_file() or sve.stat().st_size <= 0:
+                return None
+            tokens = int(tok_f.read_text(encoding="utf-8").strip())
+            if tokens <= 0:
+                return None
+            tmp = dest.with_suffix(".tmp")
+            shutil.copyfile(sve, tmp)
+            tmp.replace(dest)
+            try:
+                os.utime(sve, None)
+            except OSError:
+                pass
+            return tokens
+        except Exception:
+            return None
+
+    def _disk_cache_store(self, disk_key: str, src: Path, tokens: int) -> None:
+        d = getattr(self, "_disk_cache_dir", None)
+        if d is None:
+            return
+        try:
+            sve = d / f"{disk_key}.sve"
+            tok_f = d / f"{disk_key}.tok"
+            tmp_s = d / f".{disk_key}.{os.getpid()}.sve.tmp"
+            tmp_t = d / f".{disk_key}.{os.getpid()}.tok.tmp"
+            shutil.copyfile(src, tmp_s)
+            tmp_s.replace(sve)
+            tmp_t.write_text(f"{tokens}\n", encoding="utf-8")
+            tmp_t.replace(tok_f)
+            # Prune oldest entries if disk cache exceeds cap
+            max_b = getattr(self, "_disk_cache_max_bytes", 512 * 1024 * 1024)
+            entries = []
+            total = 0
+            for f in d.glob("*.sve"):
+                try:
+                    st = f.stat()
+                    entries.append((st.st_mtime, st.st_size, f))
+                    total += st.st_size
+                except OSError:
+                    pass
+            if total > max_b:
+                entries.sort(key=lambda x: x[0])
+                for _, sz, f in entries:
+                    if total <= max_b:
+                        break
+                    f.unlink(missing_ok=True)
+                    f.with_suffix(".tok").unlink(missing_ok=True)
+                    total -= sz
+        except OSError:
+            pass
+
     def encode(self, source: str | bytes, keep=()) -> tuple[Path, int]:
         """-> (embeddings file, number of image tokens).  `source`: what load() reads, or the image's bytes.
         `keep`: files the caller still needs (never evicted by this call)."""
@@ -3485,12 +3568,20 @@ class Vision:
         box = getattr(self, "max_size", None)
         data = self.normalize(raw, box) if box else self.normalize(raw)
         key = hashlib.sha256(data).hexdigest()[:32]
+        sig = getattr(self, "_disk_cache_sig", "")
+        disk_key = hashlib.sha256(sig.encode("utf-8") + b"\0" + data).hexdigest()[:32]
         with self.lock:
             if self._ensure_dir() and self.alive():
                 self.restart()              # #5755: that reader's cwd is the removed folder, so the file written below is
                                             # invisible to it and every picture would fail until the server is restarted
             if key in self.cache:
                 self.cache[key] = self.cache.pop(key)                  # most recently used last
+                return self.cache[key]
+            out = self.dir / f"{key}.sve"
+            cached_tokens = self._disk_cache_lookup(disk_key, out)
+            if cached_tokens is not None:
+                self.cache[key] = (out, cached_tokens)
+                print(f"[strata] images: disk cache hit ({disk_key[:10]}, {cached_tokens} tokens)", flush=True)
                 return self.cache[key]
             if self.proc is None or self.proc.stdin is None:           # an elastic encoder not started yet, or one that was unloaded
                 raise ValueError("the picture reader is not running")
@@ -3509,8 +3600,10 @@ class Vision:
             if not line.startswith("OK"):
                 raise ValueError("the image could not be read: " + (line[4:] if line.startswith("ERR") else
                                                                      "the vision encoder stopped"))
-            self.cache[key] = (out, int(line.split()[1]))
-            self.warn_if_over_limit(self.cache[key][1])
+            tok_count = int(line.split()[1])
+            self.cache[key] = (out, tok_count)
+            self._disk_cache_store(disk_key, out, tok_count)
+            self.warn_if_over_limit(tok_count)
             held = {str(p) for p in keep} | {str(out)}
             for old in list(self.cache):                               # oldest first, but never one still in use
                 if len(self.cache) <= 64:
