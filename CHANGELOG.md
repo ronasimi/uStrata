@@ -2,6 +2,12 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [1.0.1] - 2026-12-29 (SSD Spill Watchdog Fix & `ccache` Build Support)
+
+### Fixed
+- **Direct-to-SSD spill watchdog heartbeat (`engine/include/strata/core/conversation_spill.hpp`):** Wired `SessionWriteOptions::progress` in `ConversationSpill::put_streamed` to call `strata::core::progress_beat()` on every chunk written and set `opts.durable = false` (ephemeral spill directories are cleaned on restart), eliminating 60 s watchdog `SIGABRT`s when spilling 80K+ token (~1.1 GB) conversations to SATA SSD during compaction.
+- **Automatic `ccache` support (`build.sh`):** Passes `-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache` automatically when `ccache` is installed.
+
 ## [1.0.0] - 2026-12-29 (Hot-Path Audit, v1.0 Hill-Climb & Release Packaging)
 
 ### Fixed

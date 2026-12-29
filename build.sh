@@ -64,8 +64,13 @@ configure_and_build() {  # <build dir> <targets...> -- <extra cmake args...>
   local TARGETS=()
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do TARGETS+=("$1"); shift; done
   [ "${1:-}" = "--" ] && shift
+  local CCACHE_FLAGS=()
+  if command -v ccache >/dev/null 2>&1; then
+    CCACHE_FLAGS=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+  fi
   "$CMAKE" -S "$ROOT/engine" -B "$B" -G Ninja \
     -DCMAKE_MAKE_PROGRAM="$NINJA" -DCMAKE_BUILD_TYPE=Release \
+    "${CCACHE_FLAGS[@]}" \
     -DCMAKE_HIP_COMPILER="$HIPCC" -DCMAKE_HIP_ARCHITECTURES="$ARCH" -DGPU_TARGETS="$ARCH" \
     "-DCMAKE_HIP_FLAGS=-isystem $ROCM/include --rocm-path=$ROCM --rocm-device-lib-path=$DEVLIB" \
     -DCMAKE_PREFIX_PATH="$ROCM" -Dhip_DIR="$ROCM/lib/cmake/hip" \
