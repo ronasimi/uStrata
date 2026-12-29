@@ -14,7 +14,7 @@
   "--spec",
   "3",
   "--spec-min-p",
-  "0.45",
+  "0.50",
   "--prefill",
   "auto",
   "--kv-resident",
@@ -33,7 +33,7 @@
   "proj",
   "--vision",
   "--pcie-frac",
-  "0.25",
+  "0.15",
   "--conversation-cache-mib",
   "256",
   "--prefill-mode",
@@ -85,7 +85,8 @@
   "STRATA_PREFILL_COPY_EVENT_EVERY": "1",
   "STRATA_HEAD_Q4": "1",
   "STRATA_Q4_CPU_IQ8": "1",
-  "STRATA_QSA_DP4A": "1"
+  "STRATA_QSA_DP4A": "1",
+  "STRATA_AUX_CPUS": "auto"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {

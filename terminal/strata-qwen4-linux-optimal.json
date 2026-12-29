@@ -12,7 +12,7 @@
   "--kv",
   "q4_0",
   "--spec",
-  "2",
+  "3",
   "--prefill",
   "auto",
   "--kv-resident",
@@ -31,9 +31,11 @@
   "proj",
   "--vision",
   "--pcie-frac",
-  "0.25",
+  "0.15",
   "--prefill-mode",
-  "auto"
+  "auto",
+  "--spec-min-p",
+  "0.50"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4/tokenizer",
@@ -62,13 +64,15 @@
   "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
   "STRATA_PF_FEWROWS": "1",
   "STRATA_MTP_KEEP": "1",
-  "STRATA_PARTIAL_PIN_GIB": "10.0",
+  "STRATA_PARTIAL_PIN_GIB": "8.0",
   "STRATA_KV_HOST_DMA": "1",
   "STRATA_PREFILL_CPU_SHARE": "auto",
   "STRATA_EXP_MODE": "8",
   "STRATA_TSUM": "1",
   "STRATA_MEGAKERNEL": "1",
   "STRATA_ADAPT_OVERLAP": "1",
-  "STRATA_PREFILL_COPY_EVENT_EVERY": "1"
+  "STRATA_PREFILL_COPY_EVENT_EVERY": "1",
+  "STRATA_QSA_DP4A": "1",
+  "STRATA_AUX_CPUS": "auto"
  }
 }

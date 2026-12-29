@@ -12,7 +12,7 @@
   "--kv",
   "int8",
   "--spec",
-  "2",
+  "3",
   "--prefill",
   "512",
   "--expert-cache",
@@ -23,7 +23,9 @@
   "--mtp",
   "/home/jerr/mellum1034/models/packs/qwen4/mtp",
   "--mtp-q4",
-  "proj"
+  "proj",
+  "--spec-min-p",
+  "0.50"
  ],
  "cwd": "/home/jerr/mellum1034/terminal",
  "tokenizer": "/home/jerr/mellum1034/models/packs/qwen4/tokenizer",
@@ -62,6 +64,10 @@
   "STRATA_GR_Q8_PFS": "1",
   "STRATA_FUSE_WAIT": "1",
   "STRATA_FUSE_HITS": "1",
-  "STRATA_HEAD_MIX_MULTI": "1"
+  "STRATA_HEAD_MIX_MULTI": "1",
+  "STRATA_PREFILL_CPU_SHARE": "auto",
+  "STRATA_PARTIAL_PIN_GIB": "8.0",
+  "STRATA_QSA_DP4A": "1",
+  "STRATA_AUX_CPUS": "auto"
  }
 }
