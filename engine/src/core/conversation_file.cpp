@@ -527,15 +527,16 @@ bool free_space(const std::string& path, uint64_t& out) {
 
 class FileSink {
 public:
-    explicit FileSink(RawFile& f) : buf_(aligned_block()), f_(f) {}
-    bool ok() const { return buf_ != nullptr; }
+    explicit FileSink(RawFile& f) : buf_{aligned_block(), aligned_block()}, f_(f) {}
+    ~FileSink() { stop_writer(); }
+    bool ok() const { return buf_[0] != nullptr && buf_[1] != nullptr; }
     std::string error() const {
-        if (!buf_) return "out of memory for the write buffer";
+        if (!ok()) return "out of memory for the write buffer";
         return fault_ ? fault_msg_ : f_.error();
     }
-    SessionError kind() const { return buf_ ? (fault_ ? fault_kind_ : f_.kind()) : SessionError::memory; }
+    SessionError kind() const { return ok() ? (fault_ ? fault_kind_ : f_.kind()) : SessionError::memory; }
     // room in the block for in-place production (avoids a staging copy)
-    uint8_t* span(size_t& room) { room = kBlock - used_; return buf_.get() + used_; }
+    uint8_t* span(size_t& room) { room = kBlock - used_; return buf_[cur_].get() + used_; }
     bool commit(size_t n) { used_ += n; total_ += n; return used_ < kBlock || drain(); }
     bool write(const void* p, size_t n) {
         const uint8_t* s = static_cast<const uint8_t*>(p);
@@ -551,18 +552,20 @@ public:
     }
     // last block padded to the alignment for direct I/O, then the file cut back to its exact size and flushed
     bool finish(bool durable) {
+        const bool bg_ok = wait_pending();
+        stop_writer();
         if (!f_.is_open()) return false;
-        if (fault_) { f_.close(); return false; }
+        if (!bg_ok || fault_) { f_.close(); return false; }
         const size_t padded = f_.direct() ? (used_ + kAlign - 1) / kAlign * kAlign : used_;
-        std::memset(buf_.get() + used_, 0, padded - used_);
-        bool ok = f_.write_all(buf_.get(), padded);
-        if (ok && used_ && progress) (*progress)(total_, expected);   // the last, partial block
-        ok = ok && (padded == used_ || f_.truncate(total_));
-        if (ok && durable && phase) phase("flush", total_);
-        if (ok && durable && flush_fault) { fail_with(flush_fault); ok = false; }
-        ok = ok && (!durable || f_.sync());
-        ok = f_.close() && ok;
-        return ok;
+        std::memset(buf_[cur_].get() + used_, 0, padded - used_);
+        bool ok_w = f_.write_all(buf_[cur_].get(), padded);
+        if (ok_w && used_ && progress) (*progress)(total_, expected);   // the last, partial block
+        ok_w = ok_w && (padded == used_ || f_.truncate(total_));
+        if (ok_w && durable && phase) phase("flush", total_);
+        if (ok_w && durable && flush_fault) { fail_with(flush_fault); ok_w = false; }
+        ok_w = ok_w && (!durable || f_.sync());
+        ok_w = f_.close() && ok_w;
+        return ok_w;
     }
     std::optional<Ticker> progress;
     SessionPhase phase;
@@ -570,15 +573,67 @@ public:
     int write_fault = 0, flush_fault = 0;   // tests: errno values injected at the first block write / the file flush
 private:
     void fail_with(int e) { fault_ = true; fault_kind_ = errno_kind(e); fault_msg_ = std::strerror(e); }
+    void ensure_writer() {
+        if (writer_.joinable()) return;
+        writer_ = std::thread([this] {
+            std::unique_lock<std::mutex> lk(mu_);
+            for (;;) {
+                cv_.wait(lk, [this] { return pending_ || quit_; });
+                if (!pending_ && quit_) return;
+                const uint8_t* ptr = pending_ptr_;
+                const size_t len = pending_len_;
+                const uint64_t done_tot = pending_total_;
+                lk.unlock();
+                const bool w_ok = f_.write_all(ptr, len);
+                if (w_ok && progress) (*progress)(done_tot, expected);
+                lk.lock();
+                if (!w_ok) bg_failed_ = true;
+                pending_ = false;
+                cv_done_.notify_one();
+            }
+        });
+    }
+    bool wait_pending() {
+        if (!writer_.joinable()) return true;
+        std::unique_lock<std::mutex> lk(mu_);
+        cv_done_.wait(lk, [this] { return !pending_; });
+        return !bg_failed_;
+    }
+    void stop_writer() {
+        if (!writer_.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            quit_ = true;
+        }
+        cv_.notify_one();
+        writer_.join();
+    }
     bool drain() {
         if (write_fault) { fail_with(write_fault); return false; }
-        if (!f_.write_all(buf_.get(), used_)) return false;
+        if (!wait_pending()) return false;
+        ensure_writer();
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            pending_ptr_ = buf_[cur_].get();
+            pending_len_ = used_;
+            pending_total_ = total_;
+            pending_ = true;
+        }
+        cv_.notify_one();
+        cur_ ^= 1;
         used_ = 0;
-        if (progress) (*progress)(total_, expected);
         return true;
     }
-    Aligned buf_;
+    Aligned buf_[2];
+    int cur_ = 0;
     RawFile& f_;
+    std::mutex mu_;
+    std::condition_variable cv_, cv_done_;
+    std::thread writer_;
+    const uint8_t* pending_ptr_ = nullptr;
+    size_t pending_len_ = 0;
+    uint64_t pending_total_ = 0;
+    bool pending_ = false, quit_ = false, bg_failed_ = false;
     bool fault_ = false;
     SessionError fault_kind_ = SessionError::io;
     std::string fault_msg_;

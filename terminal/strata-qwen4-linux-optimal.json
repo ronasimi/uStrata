@@ -36,6 +36,10 @@
   "auto",
   "--spec-min-p",
   "0.50",
+  "--conversation-cache-mib",
+  "256",
+  "--prompt-cache-tail",
+  "--prompt-cache-spread",
   "--conversation-cache-min-free-mib",
   "384"
  ],
@@ -77,6 +81,7 @@
   "STRATA_QSA_DP4A": "1",
   "STRATA_AUX_CPUS": "auto",
   "STRATA_Q4_CPU_IQ8": "1",
+  "STRATA_HEAD_Q4": "1",
   "STRATA_SPEC_COST": "1",
   "STRATA_MOE_SKIP": "light"
  }

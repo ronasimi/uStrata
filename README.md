@@ -1,4 +1,4 @@
-# μStrata (`uStrata`) — `v1.0.1`
+# μStrata (`uStrata`) — `v1.0.2`
 
 **Run 12B–35B Mixture-of-Experts LLMs at 128K context on a 4 GB AMD GPU.**
 
@@ -33,7 +33,7 @@
 Arch Linux users can build and install `uStrata` as a native package via [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD):
 
 ```bash
-git clone -b v1.0.1 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.2 https://github.com/ronasimi/uStrata.git
 cd uStrata/packaging/arch
 makepkg -si                      # defaults to GPU_ARCH=gfx1034; override e.g. GPU_ARCH=gfx90c
 ```
@@ -55,7 +55,7 @@ ustrata-serve --engine /usr/bin/ustrata --config ~/.config/ustrata/config.json -
 Use the distro-aware installer [`install-linux.sh`](install-linux.sh). It detects your distribution, installs build/runtime prerequisites (with `--install-deps`), checks ROCm and GPU group permissions, compiles the unified engine, auto-tunes `rocBLAS`, downloads your chosen model(s), and optionally installs a `systemd --user` service:
 
 ```bash
-git clone -b v1.0.1 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.2 https://github.com/ronasimi/uStrata.git
 cd uStrata
 ./install-linux.sh --install-deps --models qwen4 --install-service
 ```
@@ -77,7 +77,7 @@ ministrata qwen4                 # Web UI + API at http://127.0.0.1:8080
 **Prerequisites:** AMD ROCm / HIP SDK (`ROCM_PATH` or `HIP_PATH` set), Python 3.10+, `curl.exe`.
 
 ```powershell
-git clone -b v1.0.1 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.2 https://github.com/ronasimi/uStrata.git
 cd uStrata
 .\install.ps1 -Models qwen4
 cd terminal
@@ -120,13 +120,14 @@ Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (
 | Profile | Model | Quant | Context | Prefill (tok/s) | Decode (tok/s) | Vision |
 |---|---|---|---:|---:|---:|:---:|
 | `agent-venus` | Agent-Venus 35B-A3B (VAL-APEX MiniPlus V3 + MTP) | IQ3_S / IQ3_XXS | 128K | **305–353** | **21–23.5** *(cost-aware MTP + `MOE_SKIP=light`)* | CPU |
+| `qwen4-swift-pi` | Swift-Qwen4 35B-A3B Pi LoRA + QUASAR-QAT + MTP | Q2_K_XL | 128K | **331** | **26–30.6** *(cost-aware MTP + `MOE_SKIP=fast`)* | CPU |
 | `qwen4-swift-quasar` | Swift-Qwen4 35B-A3B QUASAR-QAT + MTP | Q2_K_XL | 128K | **324** | **22–28** | CPU |
-| `qwen4-swift-omni` | Swift-Qwen4 35B-A3B (4-LoRA stack + MTP) | IQ2_S | 128K | **313–347** | **20–26** | CPU |
+| `qwen4-swift-omni` | Swift-Qwen4 35B-A3B (4-LoRA stack + MTP) | Q2_K_XL | 128K | **313–347** | **20–26** | CPU |
 | `qwen4-quasar` | Qwen4 35B-A3B QUASAR-QAT + MTP | Q2_K_XL | 128K | **313–347** | **22–25** | CPU |
-| `gemma4-26b` | Gemma 4 26B-A4B QAT (+ Gutenberg / Uncensored LoRAs) | Q4_0 | 128K | **164–170** | **24–26** | CPU |
+| `gemma4-26b` | Gemma 4 26B-A4B QAT (+ Gutenberg / Uncensored LoRAs) | Q4_0 | 128K | **170–199** | **25–29** | CPU |
 | `mellum-instruct` | Mellum 2.1 12B-A2.5B + MTP | IQ3_M | 128K | **184** | **59** | — |
 | `minicpm5` | MiniCPM5 15B-A2.5B | IQ3_M | 128K | **174** | **56** | — |
-| `inkling-2-mini` | Inkling 2 Mini QUASAR-QAT (+ Pi / Cyber / Uncensored) | IQ2_XXS | 128K | **206** | **11–14** | — |
+| `inkling-2-mini` | Inkling 2 Mini QUASAR-QAT (+ Pi / Cyber / Uncensored) | IQ2_XXS | 128K | **206** | **13.5–14.2** | — |
 | `dory2-4b` | NVIDIA Dory 2.0 4B (Looped GDP via HTTP router) | Q4_K_M | 128K | **128** | **15** | — |
 
 > **Tip — Zero extra disk for Qwen4 variants:** All Qwen4 profiles share the same `Qwen4-35B-A3B-ngram-Q8_0.gguf` PLE table via symlink, and LoRA variants merge at load time in FP32 with zero runtime overhead.

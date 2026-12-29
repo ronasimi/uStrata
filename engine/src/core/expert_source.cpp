@@ -4319,6 +4319,10 @@ bool FileExpertSource::pin_cache_complement(
                 }();
                 // at most STRATA_PARTIAL_PIN_GIB (default 24): registering 30 GiB of a 40 GiB arena left the driver
                 // unable to page-lock the prompt path's small buffers afterwards (RTX 5070, WDDM)
+                static const bool has_pin_cap = [] {
+                    const char* v = std::getenv("STRATA_PARTIAL_PIN_GIB");
+                    return v != nullptr && std::atof(v) > 0;
+                }();
                 static const uint64_t pin_cap = [] {
                     const char* v = std::getenv("STRATA_PARTIAL_PIN_GIB");
                     return (uint64_t) ((v != nullptr && std::atof(v) > 0 ? std::atof(v) : 24.0) * 1073741824.0);
@@ -4350,6 +4354,10 @@ bool FileExpertSource::pin_cache_complement(
                     // cut at an expert boundary: a blob that runs past the registered range would be refused by a
                     // cudaMemcpyAsync as not page-locked
                     uint64_t w = got;
+                    if (has_pin_cap && w > pin_cap) {
+                        w = pin_cap;
+                        if (stop == nullptr) stop = "capped by STRATA_PARTIAL_PIN_GIB";
+                    }
                     if (ttm_pin_cap > 0 && w > ttm_pin_cap) {
                         w = ttm_pin_cap;
                         if (stop == nullptr) stop = "capped by Linux AMDGPU ttm.pages_limit net of pinned host KV (#11266)";
@@ -4357,7 +4365,7 @@ bool FileExpertSource::pin_cache_complement(
                     for (size_t i = 0; i < offsets.size() && w < bytes; ++i) {
                         if (offsets[i] == kNoComplement) continue;
                         const uint64_t b = layer_blob_bytes_[i / (size_t) n_expert_];
-                        if (offsets[i] < got && offsets[i] + b > got) { w = offsets[i]; break; }
+                        if (offsets[i] < w && offsets[i] + b > w) { w = offsets[i]; break; }
                     }
                     if (w > 0) {
                         if (cudaHostRegister(arena, (size_t) w, cudaHostRegisterMapped | cudaHostRegisterPortable) ==

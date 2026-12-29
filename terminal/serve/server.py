@@ -3068,7 +3068,7 @@ class Vision:
         self._disk_cache_max_bytes = max(32, int(os.environ.get("STRATA_VISION_CACHE_MAX_MIB", "512"))) * 1024 * 1024
         self.elastic = self.elastic_of(cfg)
         self.elastic_mib = self.elastic_ask_mib(cfg, self.max_tokens)
-        self.elastic_idle_s = float(cfg.get("elastic_idle_s") or 120)
+        self.elastic_idle_s = float(cfg.get("elastic_idle_s") or cfg.get("idle_s") or 120)
         if not lazy and not self.elastic:
             self._start()
 
@@ -4872,22 +4872,26 @@ class Service:
 
     @contextlib.contextmanager
     def _inference_fifo(self, deadline: float | None, cancel: threading.Event | None = None):
-        if deadline is None:
+        if deadline is None and cancel is None:
             with self.fifo:
                 yield
             return
         while True:
             if cancel is not None and cancel.is_set():
                 raise QueueCancelled("the client disconnected while waiting for the engine")
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise QueueWaitExpired("the inference queue wait deadline expired; retry later")
-            if self.fifo.acquire(timeout=min(0.1, left)):
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise QueueWaitExpired("the inference queue wait deadline expired; retry later")
+                wait_s = min(0.1, left)
+            else:
+                wait_s = 0.1
+            if self.fifo.acquire(timeout=wait_s):
                 break
         try:
             if cancel is not None and cancel.is_set():
                 raise QueueCancelled("the client disconnected while waiting for the engine")
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 raise QueueWaitExpired("the inference queue wait deadline expired; retry later")
             yield
         finally:
@@ -8607,8 +8611,16 @@ def make_handler(svc: Service):
 
         def _openai(self, req):
             if getattr(svc.engine, "is_http_proxy", False):
-                svc.load()
-                svc.engine.proxy(self, "openai", req, svc, cancel=self.cancel)
+                if req.get("strata_mcp") is True and svc.mcp is not None and not self._own_page("MCP tools can be used"):
+                    return
+                deadline = time.monotonic() + svc.queue_timeout_s if svc.queue_timeout_s is not None else None
+                if getattr(svc.engine, "parallel", 1) <= 1:
+                    with svc._inference_fifo(deadline, self.cancel):
+                        svc.load()
+                        svc.engine.proxy(self, "openai", req, svc, cancel=self.cancel)
+                else:
+                    svc.load()
+                    svc.engine.proxy(self, "openai", req, svc, cancel=self.cancel)
                 return
             req = svc.with_shared(req, "openai")
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
@@ -8944,8 +8956,14 @@ def make_handler(svc: Service):
 
         def _anthropic(self, req):
             if getattr(svc.engine, "is_http_proxy", False):
-                svc.load()
-                svc.engine.proxy(self, "anthropic", req, svc, cancel=self.cancel)
+                deadline = time.monotonic() + svc.queue_timeout_s if svc.queue_timeout_s is not None else None
+                if getattr(svc.engine, "parallel", 1) <= 1:
+                    with svc._inference_fifo(deadline, self.cancel):
+                        svc.load()
+                        svc.engine.proxy(self, "anthropic", req, svc, cancel=self.cancel)
+                else:
+                    svc.load()
+                    svc.engine.proxy(self, "anthropic", req, svc, cancel=self.cancel)
                 return
             svc.load()
             req = svc.with_shared(req, "anthropic")

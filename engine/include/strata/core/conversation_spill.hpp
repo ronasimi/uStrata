@@ -279,7 +279,10 @@ public:
             f = ns_.file_for(serial);
         }
         size_t written = 0;
-        const bool ok = session_file_write(f.string(), image, id, written, error);
+        SessionWriteOptions opts;
+        opts.durable = false;
+        opts.progress = [](uint64_t, uint64_t) { progress_beat(); };
+        const bool ok = session_file_write(f.string(), image, id, written, error, opts);
         if (!ok) {
             std::error_code ec;
             std::filesystem::remove(f, ec);

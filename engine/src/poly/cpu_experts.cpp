@@ -9,14 +9,20 @@
 #include "strata/quant/types.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <immintrin.h>
 #include <mutex>
 #include <numeric>
 #include <utility>
+#ifdef __linux__
+#include <pthread.h>
+#include <sched.h>
+#endif
 
 namespace strata::poly {
 namespace {
@@ -157,6 +163,87 @@ inline void dot_uses(const Rows& t, int n, int m, float* out, const uint8_t* w, 
 
 thread_local bool in_task = false;   // this thread is running a task of a batch
 
+#ifdef __linux__
+bool poly_pin_threads_enabled() noexcept {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_POLY_PIN_THREADS");
+        return !(v && v[0] == '0');
+    }();
+    return on;
+}
+
+bool capture_allowed_cpus(std::vector<unsigned long>& mask, std::vector<int>& ordered) {
+    for (int count = CPU_SETSIZE; count <= INT_MAX / 2; count *= 2) {
+        const size_t bytes = CPU_ALLOC_SIZE(count);
+        cpu_set_t* set = CPU_ALLOC(count);
+        if (!set) return false;
+        CPU_ZERO_S(bytes, set);
+        const int err = pthread_getaffinity_np(pthread_self(), bytes, set);
+        if (err == 0) {
+            mask.resize(bytes / sizeof(unsigned long));
+            std::memcpy(mask.data(), set, bytes);
+            std::vector<int> allowed;
+            for (int cpu = 0; cpu < count; ++cpu)
+                if (CPU_ISSET_S(cpu, bytes, set)) allowed.push_back(cpu);
+            CPU_FREE(set);
+            auto read_topo = [](int cpu, const char* what) -> long {
+                char path[96];
+                std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/topology/%s", cpu, what);
+                long v = -1;
+                if (std::FILE* f = std::fopen(path, "r")) {
+                    if (std::fscanf(f, "%ld", &v) != 1) v = -1;
+                    std::fclose(f);
+                }
+                return v;
+            };
+            std::vector<int> primary, siblings;
+            std::vector<long> seen_cores;
+            for (int cpu : allowed) {
+                const long pkg = read_topo(cpu, "physical_package_id");
+                const long core = read_topo(cpu, "core_id");
+                const long key = (pkg >= 0 && core >= 0) ? (pkg * 1000000L + core) : -1L;
+                if (key >= 0 && std::find(seen_cores.begin(), seen_cores.end(), key) != seen_cores.end()) {
+                    siblings.push_back(cpu);
+                } else {
+                    if (key >= 0) seen_cores.push_back(key);
+                    primary.push_back(cpu);
+                }
+            }
+            ordered = std::move(primary);
+            ordered.insert(ordered.end(), siblings.begin(), siblings.end());
+            return true;
+        }
+        CPU_FREE(set);
+        if (err != EINVAL) return false;
+    }
+    return false;
+}
+
+void pin_self_to_cpu(int core) noexcept {
+    if (core < 0) return;
+    const int count = core < CPU_SETSIZE ? CPU_SETSIZE : core + 1;
+    const size_t bytes = CPU_ALLOC_SIZE(count);
+    cpu_set_t* set = CPU_ALLOC(count);
+    if (!set) return;
+    CPU_ZERO_S(bytes, set);
+    CPU_SET_S(core, bytes, set);
+    (void) pthread_setaffinity_np(pthread_self(), bytes, set);
+    CPU_FREE(set);
+}
+
+void restore_self_mask(const std::vector<unsigned long>& mask) noexcept {
+    if (mask.empty()) return;
+    const int count = (int) (mask.size() * sizeof(unsigned long) * CHAR_BIT);
+    const size_t bytes = CPU_ALLOC_SIZE(count);
+    cpu_set_t* set = CPU_ALLOC(count);
+    if (!set) return;
+    CPU_ZERO_S(bytes, set);
+    std::memcpy(set, mask.data(), std::min(bytes, mask.size() * sizeof(unsigned long)));
+    (void) pthread_setaffinity_np(pthread_self(), bytes, set);
+    CPU_FREE(set);
+}
+#endif
+
 }  // namespace
 
 bool cpu_iq8_enabled() noexcept {
@@ -214,7 +301,15 @@ void cpu_iq8_dot_rows(int type, int n, int m, float* out, const uint8_t* w_row, 
 #endif
 }
 
-Workers::Workers(int threads) : busy_((size_t) std::max(threads - 1, 0)) {
+Workers::Workers(int threads, bool pin_cores) : busy_((size_t) std::max(threads - 1, 0)) {
+#ifdef __linux__
+    if (pin_cores && threads >= 2 && poly_pin_threads_enabled() &&
+        capture_allowed_cpus(saved_mask_, ordered_cpus_) && (int) ordered_cpus_.size() >= threads) {
+        pin_cores_ = true;
+    }
+#else
+    (void) pin_cores;
+#endif
     for (int i = 1; i < threads; ++i) th_.emplace_back([this, i] { loop(i - 1); });
 }
 
@@ -223,6 +318,12 @@ Workers::~Workers() {
     posted_.fetch_add(1);
     posted_.notify_all();
     for (auto& t : th_) t.join();
+}
+
+void Workers::restore_unpinned() const {
+#ifdef __linux__
+    if (pin_cores_ && !saved_mask_.empty()) restore_self_mask(saved_mask_);
+#endif
 }
 
 // Whether it ran a task.  next is read before it is counted up, so it stops near n however often a worker comes
@@ -253,6 +354,9 @@ bool Workers::drain(Batch& b) {
 // posted_ moves.  Going round the finished batch instead, the workers kept run() off the CPU for the rest of
 // their time slices, every batch.
 void Workers::loop(int i) {
+#ifdef __linux__
+    if (pin_cores_ && (size_t) (i + 1) < ordered_cpus_.size()) pin_self_to_cpu(ordered_cpus_[(size_t) (i + 1)]);
+#endif
     std::atomic<int>& busy = busy_[(size_t) i].on;
     const int64_t spin_us = cpu_spin_us();
     int idle = 0;
@@ -519,14 +623,17 @@ void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, in
 
     const int d_tasks = (n_embd + kRowsPerDownTask - 1) / kRowsPerDownTask;
     workers.run(d_tasks, [&](int t) {
-        static thread_local std::vector<float> one;   // an output value of every use
-        one.resize((size_t) n);
-        float* s = one.data();
+        static thread_local std::vector<float> tile;   // [rows_in_task][n]: stream each expert's 16 contiguous rows once
         const int r0 = t * kRowsPerDownTask, r1 = std::min(n_embd, r0 + kRowsPerDownTask);
-        for (int r = r0; r < r1; ++r) {
-            for (int u = 0; u < n_run; ++u) {
-                const int i0 = runp[u], i1 = runp[u + 1];
-                const uint8_t* down = experts[byp[i0]].down + (size_t) r * d_row;
+        const int nr = r1 - r0;
+        tile.resize((size_t) nr * (size_t) n);
+        float* tp = tile.data();
+        for (int u = 0; u < n_run; ++u) {
+            const int i0 = runp[u], i1 = runp[u + 1];
+            const uint8_t* down_base = experts[byp[i0]].down + (size_t) r0 * d_row;
+            for (int dr = 0; dr < nr; ++dr) {
+                const uint8_t* down = down_base + (size_t) dr * d_row;
+                float* s = tp + (size_t) dr * (size_t) n;
                 for (int i = i0; i < i1;) {
                     constexpr int kUses = 8;
                     const int m = std::min(kUses, i1 - i);
@@ -537,12 +644,15 @@ void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, in
                     for (int k = 0; k < m; ++k, ++i) s[byp[i]] = ds[k];
                 }
             }
+        }
+        for (int dr = 0; dr < nr; ++dr) {
+            const float* s = tp + (size_t) dr * (size_t) n;
             // a token's sum in the order its experts were given: the order it has in a call of its own
             int j = 0;
             for (int row = 0; row < rows; ++row) {
                 float acc = 0.f;
                 for (; j < n && experts[j].row == row; ++j) acc += experts[j].weight * s[j];
-                out[(size_t) row * n_embd + r] = acc;
+                out[(size_t) row * n_embd + (r0 + dr)] = acc;
             }
         }
     });

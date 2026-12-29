@@ -2,6 +2,29 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [1.0.2] - 2026-12-29 (P0/P1 Scheduling Uplift: HIP Poly Doorbell, Gemma 4 VRAM/Threading, Double-Buffered Spill & HTTP Proxy Hardening)
+
+### Added & Optimized (P0 — `strata_poly_lib`)
+- **HIP Coherent Mapped-Memory Doorbell (`engine/src/poly/engine.cpp`, `kernels.cu`, `kernels.hpp`, `terminal/strata-inkling-2-mini*.json`):**
+  - Enabled `bell_on()` and `bell_serve()` on HIP (`gfx10+`/`gfx11+`/`gfx12+` and `gfx90x`) using `hipHostMallocMapped | hipHostMallocCoherent` for `h_bell_`, `h_x_`, and `h_cpu_`, acquire/release atomics with throttled `cudaEventQuery`, `volatile` payload writes + `__threadfence_system()` in `bell_ring_kernel`, and `__builtin_amdgcn_s_sleep(8)` in `bell_add_kernel` (eliminating 48 per-layer `hipEventSynchronize` stalls/token on looped-core Inkling 2 Mini).
+  - Added `--lookup 3` across all 4 `strata-inkling-2-mini*.json` profiles (activating `halves_` + 8-row AVX2 `cpu_iq8` on repeat spans at zero extra VRAM slot cost).
+  - **Verified on `turing` (`gfx1034`, 128K `q4_0` KV, `DMESG_DELTA=0`):** Decode TG rose **`+13.7%` (`12.10 → 13.76 tok/s` median, peak `14.21`)**, 1K PP `112.6 → 114.7 tok/s`, identical greedy output.
+- **Gemma 4 26B Small-Card Staging, Physical-Core Threading, Heat-Ranked `pin_mmap` & Idle-Gated `mapper_` (`engine/src/poly/{engine.hpp,engine.cpp,cpu_experts.hpp,cpu_experts.cpp}`, `terminal/strata-gemma4-26b*.json`):**
+  - Defaulted `stage_mib` to `128` (instead of `2048`) on `<= 6 GiB` VRAM cards when `STRATA_VMM_RELEASE_WITH_ADDRESSES` disables stage lending, and added `--stage-mib 128 --threads 5` to all 4 Gemma 4 profiles — reclaiming **`+88` VRAM expert cache slots (`257 → 345`, `+34.2%`, `820 → 1,100 MiB`)**.
+  - Capped `default_threads()` on `<= 8`-core SMT hosts to `phys` (`+1` when `draft_` uses `halves_` launch overlap) and added physical-core-first worker thread pinning in `poly::Workers` (`STRATA_POLY_PIN_THREADS=0` rollback) without restricting the main thread's CPU mask inherited by lazy rocBLAS worker threads.
+  - Ranked `Engine::pin_mmap()` layers under `STRATA_POLY_PIN_MAX_MIB` by outside-VRAM routing miss heat (`prior_ + use_`) per byte, enabled `mapper_` background readahead for unpinned layers when `mmap_pinned_partial_` is true, and paused `map_pages()` whenever `!lock_idle_` so background warming never contends with active DDR3 decode/prefill.
+  - **Verified on `turing` (`gfx1034`, 128K `int8` KV, MTP `win=2`, `DMESG_DELTA=0`):** Decode TG rose **`+9.8%` (`25.50 → 28.00 tok/s` median, peak `29.07`)** and 1K PP rose **`193.1 → 198.6 tok/s`**.
+
+### Fixed & Optimized (P1 — `q4_lite`, `strata_poly_lib`, Serving & Profiles)
+- **Inverted `down`-Projection Loop Order (`engine/src/poly/cpu_experts.cpp`):** Inverted `d_tasks` from `r`-over-`u` (`16 × n_run` random mmap jumps) to `u`-over-`dr` (`n_run` sequential 16-row streams into L1-resident thread-local scratch while preserving exact `j = 0..n-1` IEEE-754 summation order). Verified `4,000/4,000` checks in `poly_workers_test` and `13/13` formats in `poly_cpu_iq8_test` (`0` failures).
+- **Double-Buffered Async `FileSink` I/O & Non-Durable Ephemeral Spill (`engine/src/core/conversation_file.cpp`, `conversation_spill.hpp`):** Upgraded `FileSink` to double-buffer two `16 MiB` aligned blocks with a lazy background writer thread (overlapping GPU/host KV extraction + XXH3 hashing with `O_DIRECT` SSD writes; `67.56 MB` `SAVE` in `140.2 ms` / `482 MB/s` on `turing`) and set `durable = false` + `progress_beat()` on `ConversationSpill::put()`. Passed `394/394` checks across `conversation_file_test`, `conversation_spill_test`, and `session_save_reclaim_test`.
+- **`STRATA_PARTIAL_PIN_GIB` Enforcement & Boundary Alignment (`engine/src/core/expert_source.cpp`):** Wired `STRATA_PARTIAL_PIN_GIB` into `FileExpertSource`'s Linux `paced` branch and fixed the expert-boundary clamp to test `w` rather than `got`.
+- **`ExternalHttpEngine` FIFO Serialization, Lifeline, Mid-Prefill Cancellation & Multi-Round MCP (`terminal/serve/http_backend.py`, `server.py`, `test_http_backend.py`):**
+  - Serialized single-slot external HTTP requests under `svc._inference_fifo` (preventing concurrent races with `llama-server --parallel 1` and `Service.switch_model()`), spawned backends via `lifeline.popen(..., role="engine")`, scaled default `request_timeout_s` with `max_context` (`2048s` at 128K), added 250 ms socket polling for prompt mid-prefill disconnect cancellation, added multi-round OpenAI `strata_mcp` tool execution, and honored `"idle_s"` fallback in `Vision`. Passed `59/59` Python server unit tests.
+- **Launch Profiles & `ministrata` CLI Cleanup (`terminal/strata-*.json`, `ministrata`):**
+  - Restored `"STRATA_MOE_SKIP": "fast"` in `terminal/strata-qwen4-swift-pi.json` (**verified `+12.6%` live TG uplift on `turing`: `23.89 → 26.91 tok/s` median, peak `30.58`**).
+  - Added `"STRATA_HEAD_Q4": "1"` + prompt/conversation cache flags to `strata-qwen4-{swift,abliterated,linux-optimal}.json`; removed `-29.6%` / `-10.8%` / `-7.7%` `STRATA_GDN_HEAD` / `STRATA_SMALL_UNR` / `STRATA_ATTN_LANECELL` regressions and stale `/home/jerr` paths from `strata-qwen4{,-nothink,-64k,-gfx90c}.json`; and added current 128K flagship models and HTTP `-m` preflight checks to `ministrata`.
+
 ## [1.0.1] - 2026-12-29 (SSD Spill Watchdog Fix & `ccache` Build Support)
 
 ### Fixed

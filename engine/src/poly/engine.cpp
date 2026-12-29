@@ -147,10 +147,49 @@ int usable_cpus(bool* quota_set = nullptr) {
 // beside another program's load on 8 CPUs, since a layer waits for its slowest thread and a thread that has to
 // share its CPU is the slowest.  A container with a CPU quota keeps them all: that is a server with no desktop
 // to leave CPU to, and GLM 5.3 Flash's CPU experts there take 15 ms a token with 18 threads where 12.8 with 24.
-int default_threads() {
+int usable_physical_cores() {
+#ifdef __linux__
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof(set), &set) != 0) return 0;
+    auto read_topo = [](int cpu, const char* what) -> long {
+        char path[96];
+        std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/topology/%s", cpu, what);
+        long v = -1;
+        if (FILE* f = std::fopen(path, "r")) {
+            if (std::fscanf(f, "%ld", &v) != 1) v = -1;
+            std::fclose(f);
+        }
+        return v;
+    };
+    std::vector<long> cores;
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, &set)) continue;
+        const long pkg = read_topo(cpu, "physical_package_id");
+        const long core = read_topo(cpu, "core_id");
+        if (pkg < 0 || core < 0) return 0;
+        const long key = pkg * 1000000L + core;
+        if (std::find(cores.begin(), cores.end(), key) == cores.end()) cores.push_back(key);
+    }
+    return (int) cores.size();
+#else
+    return 0;
+#endif
+}
+
+int default_threads(bool halves_launch = false) {
     bool quota = false;
     const int n = usable_cpus(&quota);
-    return quota ? n : std::max(1, (n * 7 + 5) / 10);
+    if (quota) return n;
+    const int pct = std::max(1, (n * 7 + 5) / 10);
+    const int phys = usable_physical_cores();
+    // On <= 8-core desktop/laptop SMT CPUs (e.g. 4C/8T Haswell, 6C/12T Ryzen), 70% of logical CPUs
+    // oversubscribes physical cores onto SMT siblings, stalling DDR-bound Workers::run() barriers on shared cores.
+    // With MTP halves_ overlap, 1 extra SMT thread handles the concurrent GPU graph-launch task while all physical cores stream DDR.
+    if (phys > 0 && phys <= 8 && n > phys) {
+        return std::min(pct, phys + (halves_launch ? 1 : 0));
+    }
+    return pct;
 }
 
 // On a machine with several NUMA nodes the file cache's pages are on the node whose CPU read them first, and the
@@ -288,15 +327,19 @@ void touch_pages(const uint8_t* p, size_t n) {
 // empty cache it runs ahead and the touches find the pages in memory.  When the cache holds them it only copies
 // what it reads, beside the touches.  PrefetchVirtualMemory() returns at once and brings nothing in.
 void map_pages(const std::vector<std::pair<const uint8_t*, size_t>>& spans, const Shards& model,
-               const std::atomic<bool>& quit) {
+               const std::atomic<bool>& quit, const std::atomic<bool>* idle = nullptr) {
 #ifdef _WIN32
     std::jthread reader(read_cached, std::cref(spans), std::cref(model), std::cref(quit));
 #else
     (void) model;
 #endif
-    constexpr size_t kLook = size_t(1) << 24;   // `quit` is looked at every 16 MiB
+    constexpr size_t kLook = size_t(1) << 24;   // `quit` and `idle` are looked at every 16 MiB
     for (const auto& s : spans)
         for (size_t at = 0; at < s.second; at += kLook) {
+            while (idle && !idle->load(std::memory_order_relaxed)) {
+                if (quit.load(std::memory_order_relaxed)) return;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
             if (quit.load(std::memory_order_relaxed)) return;
             touch_pages(s.first + at, std::min(kLook, s.second - at));
         }
@@ -2466,7 +2509,10 @@ void Engine::start_swaps() {
     }
     recent_.assign(use_.size(), 0.f);
     coming_.assign(use_.size(), 0);
-    follower_ = std::thread([this] { follow_loop(); });
+    follower_ = std::thread([this] {
+        if (workers_) workers_->restore_unpinned();
+        follow_loop();
+    });
 }
 
 // The cache gives up what it has and is filled again for another reserve.  The experts on their way into it
@@ -3426,7 +3472,7 @@ void Engine::load(const Options& o) {
             }
         }
     }
-    const int threads = opt_.threads > 0 ? opt_.threads : default_threads();
+    const int threads = opt_.threads > 0 ? opt_.threads : default_threads(draft_);
     mind_memory();
     // the routed experts in the mapped files, and of them the ones the CPU reads through the mapping: those the
     // card does not have, as many as Options::ram_experts_mib keeps
@@ -3597,7 +3643,7 @@ void Engine::load(const Options& o) {
             if (dg_) files.insert(files.end(), dg_->paths().begin(), dg_->paths().end());
             node_ = stay_near(spans, files, threads, node_share_);
         }
-        workers_ = std::make_shared<Workers>(threads);
+        workers_ = std::make_shared<Workers>(threads, /*pin_cores=*/true);
     }
     if (!aside_) aside_ = std::make_unique<Aside>();
     // save_state()'s pinned memory, and read()'s for the checkpoints inside a read, with the load: made at the
@@ -3615,15 +3661,24 @@ void Engine::load(const Options& o) {
     reset();
     build_mirror();
     pin_mmap();
+    if (mmap_pinned_ && mmap_pinned_partial_) {
+        cpu.clear();
+        for (size_t il = 0; il < layers_.size(); ++il) {
+            const Layer& L = layers_[il];
+            if (!L.moe || L.mmap_pinned) continue;
+            const uint8_t* k = keep.data() + il * (size_t) n_expert_;
+            expert_runs(L, n_expert_, [&](int e) { return !L.slot[(size_t) e] && k[e]; }, to(cpu));
+        }
+    }
     std::vector<std::pair<int, int>> outside;
-    if (opt_.lock_experts && mirror_of_.empty() && !mmap_pinned_) {   // the mirror or pinned mmap is locked already
+    if (opt_.lock_experts && mirror_of_.empty() && (!mmap_pinned_ || mmap_pinned_partial_)) {   // the mirror or pinned mmap is locked already
         locked_.assign(layers_.size() * (size_t) n_expert_, 0);
         for (size_t il = 0; il < layers_.size(); ++il)
-            for (int e = 0; layers_[il].moe && e < n_expert_; ++e)
+            for (int e = 0; layers_[il].moe && !layers_[il].mmap_pinned && e < n_expert_; ++e)
                 if (!layers_[il].slot[(size_t) e]) outside.emplace_back((int) il, e);
     }
-    // nothing is read from the files when every expert is in VRAM, nor through the mapping for the mirror/pinned mmap
-    if (!all_cached() && mirror_of_.empty() && !mmap_pinned_) {
+    // nothing is read from the files when every expert is in VRAM, nor through the mapping for the mirror/full pinned mmap
+    if (!all_cached() && mirror_of_.empty() && (!mmap_pinned_ || mmap_pinned_partial_)) {
 #if defined(STRATA_GPU_METAL)
         if (opt_.metal_balanced) {
             if (metal_warm_bytes_ > 0) {
@@ -3674,7 +3729,7 @@ void Engine::load(const Options& o) {
         } else
 #endif
         mapper_ = std::thread([this, cpu = std::move(cpu), outside = std::move(outside)] {
-            map_pages(cpu, *gg_, map_quit_);
+            map_pages(cpu, *gg_, map_quit_, &lock_idle_);
             if (!outside.empty()) lock_outside(outside);
         });
     }
@@ -3825,8 +3880,22 @@ void Engine::alloc() {
     at_ = (long long*) dmalloc(at_rows * 2 * sizeof(long long), "scratch");
     h_at_ = (long long*) hmalloc(at_rows * 2 * sizeof(long long), "pinned memory");
     h_rl_ = (float*) hmalloc(n * n_expert_ * sizeof(float), "pinned memory");
-    h_x_ = (float*) hmalloc(n * n_embd_ * sizeof(float), "pinned memory");
-    h_cpu_ = (float*) hmalloc(n * n_embd_ * sizeof(float), "pinned memory");
+    auto hmalloc_bell = [&](size_t bytes) -> void* {
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+        if (bells()) {
+            void* p = nullptr;
+            if (hipHostMalloc(&p, std::max<size_t>(bytes, 256), hipHostMallocMapped | hipHostMallocCoherent) ==
+                hipSuccess) {
+                host_allocs_.push_back(p);
+                return p;
+            }
+            (void) hipGetLastError();
+        }
+#endif
+        return hmalloc(bytes, "pinned memory");
+    };
+    h_x_ = (float*) hmalloc_bell(n * n_embd_ * sizeof(float));
+    h_cpu_ = (float*) hmalloc_bell(n * n_embd_ * sizeof(float));
     h_logits_ = (float*) hmalloc((size_t) n_vocab_ * sizeof(float), "pinned memory");
 
     if (mmq_) {
@@ -3921,7 +3990,6 @@ void Engine::alloc() {
         d_nfetch_ = (int*) dmalloc(sizeof(int), "scratch");
         d_use_ = (int32_t*) dmalloc(layers_.size() * (size_t) n_expert_ * sizeof(int32_t), "scratch");
         ck(cudaMemset(d_use_, 0, layers_.size() * (size_t) n_expert_ * sizeof(int32_t)), "expert uses");
-#if (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
         // the doorbell (bell_on()): every layer's experts by picks on the card, or none of them; STRATA_POLY_BELL=0: none
         const char* bell_env = std::getenv("STRATA_POLY_BELL");
         bool bell = bells() && !split_ && !(bell_env && bell_env[0] == '0');
@@ -3934,7 +4002,7 @@ void Engine::alloc() {
             most = std::max(most, L.gu2() + L.d_bytes);   // (slot_bytes is not known before fill_expert_cache())
         }
         if (bell && most > 0) {
-            h_bell_ = (ExpertBell*) hmalloc(sizeof(ExpertBell), "pinned memory");
+            h_bell_ = (ExpertBell*) hmalloc_bell(sizeof(ExpertBell));
             std::memset((void*) h_bell_, 0, sizeof(ExpertBell));
             d_bell_seq_ = (uint32_t*) dmalloc(2 * sizeof(uint32_t), "scratch");
             ck(cudaMemset(d_bell_seq_, 0, 2 * sizeof(uint32_t)), "the doorbell");
@@ -3946,7 +4014,6 @@ void Engine::alloc() {
             ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");
             ev_bell_ = ev;
         }
-#endif
 #endif
         tab_ = (int32_t*) dmalloc(tab, "scratch");
         h_tab_ = (int32_t*) hmalloc(tab, "pinned memory");
@@ -3982,7 +4049,13 @@ void Engine::alloc() {
 #else
         const bool lend = widens;
 #endif
-        const int stage_mib = opt_.stage_mib > 0 ? opt_.stage_mib : lend ? 128 : 2048;
+        bool small_vram = false;
+        if (opt_.stage_mib <= 0 && !lend) {
+            size_t free_b = 0, total_b = 0;
+            if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) small_vram = (total_b > 0 && total_b <= (size_t(6) << 30));
+            else (void) cudaGetLastError();
+        }
+        const int stage_mib = opt_.stage_mib > 0 ? opt_.stage_mib : (lend || small_vram) ? 128 : 2048;
         const int read_mib = opt_.stage_read_mib >= 0 ? opt_.stage_read_mib : opt_.stage_mib > 0 || !lend ? 0 : 2048;
         stage_bytes_ = std::max(std::min((size_t) stage_mib << 20, (size_t) n_expert_ * one_expert), one_expert);
         chunk_bytes_ = std::max(kChunkBytes, one_expert);
@@ -4308,6 +4381,7 @@ void Engine::trim() {
         std::fill(prompt_use_.begin(), prompt_use_.end(), 0.f);
         prompt_rows_ = 0;
     }
+    lock_idle_.store(true, std::memory_order_relaxed);
     if (lock_thread_.joinable()) {   // between requests: lock_loop()'s turn
         {
             std::lock_guard<std::mutex> l(lock_m_);
@@ -5547,7 +5621,7 @@ bool Engine::moe_card(Layer& L, int il, int n) {
 }
 
 bool Engine::bell_on(int n) const {
-#if defined(STRATA_GPU_METAL) || (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906))
+#if defined(STRATA_GPU_METAL)
     (void) n;
     return false;
 #else
@@ -5560,29 +5634,35 @@ bool Engine::bell_on(int n) const {
 // the card is past the token's last launch.  Here, not on threads of its own: the token's launches are all handed
 // over by then, and this thread would wait for the card anyway.
 void Engine::bell_serve() {
-#if !defined(STRATA_GPU_METAL) && (!defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906))
+#if !defined(STRATA_GPU_METAL)
     ck(cudaEventRecord((cudaEvent_t) ev_bell_, cs(st_)), "the doorbell");
+    uint32_t spins = 0;
     for (;;) {
-        const uint32_t r = h_bell_->ring;
+        const uint32_t r = __atomic_load_n((const uint32_t*) &h_bell_->ring, __ATOMIC_ACQUIRE);
         if (r != bell_seen_) {
-            std::atomic_thread_fence(std::memory_order_acquire);
             bell_seen_ = r;
             try {
                 bell_job();
             } catch (...) {
-                h_bell_->abort = 1;   // the card's waits end; what it adds is spoiled, and the call throws
+                __atomic_store_n((uint32_t*) &h_bell_->abort, 1u, __ATOMIC_SEQ_CST);   // the card's waits end; what it adds is spoiled, and the call throws
                 cudaStreamSynchronize(cs(st_));
-                h_bell_->abort = 0;
-                bell_seen_ = h_bell_->ring;
+                __atomic_store_n((uint32_t*) &h_bell_->abort, 0u, __ATOMIC_SEQ_CST);
+                bell_seen_ = __atomic_load_n((const uint32_t*) &h_bell_->ring, __ATOMIC_ACQUIRE);
                 throw;
             }
-            std::atomic_thread_fence(std::memory_order_release);
-            h_bell_->ack = r;
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            __atomic_store_n((uint32_t*) &h_bell_->ack, r, __ATOMIC_RELEASE);
+            spins = 0;
             continue;
         }
-        const cudaError_t q = cudaEventQuery((cudaEvent_t) ev_bell_);
-        if (q == cudaSuccess) return;
-        if (q != cudaErrorNotReady) ck(q, "the doorbell");
+        if ((++spins & 15u) == 0) {
+            const cudaError_t q = cudaEventQuery((cudaEvent_t) ev_bell_);
+            if (q == cudaSuccess) {
+                if (__atomic_load_n((const uint32_t*) &h_bell_->ring, __ATOMIC_ACQUIRE) != bell_seen_) continue;
+                return;
+            }
+            if (q != cudaErrorNotReady) ck(q, "the doorbell");
+        }
         _mm_pause();
     }
 #endif
@@ -6135,10 +6215,17 @@ void Engine::pin_mmap() {
         return false;
     };
 
-    std::vector<Span> raw;
-    std::vector<size_t> sel_layers;
+    struct LayerCand {
+        size_t il;
+        Span sg, su, sd;
+        bool need_u;
+        size_t lbytes;
+        int64_t cold_heat;
+    };
+    std::vector<LayerCand> cands;
     size_t moe_layers = 0;
-    size_t budget_used = 0;
+    size_t all_lbytes = 0;
+    bool any_heat = false;
     for (size_t il = 0; il < layers_.size(); ++il) {
         const Layer& L = layers_[il];
         if (!L.moe) continue;
@@ -6151,12 +6238,33 @@ void Engine::pin_mmap() {
         if (!has_g || !has_u || !has_d) continue;
         const size_t lbytes = (size_t) (sg.hi - sg.lo) + (need_u ? (size_t) (su.hi - su.lo) : 0u) +
                               (size_t) (sd.hi - sd.lo);
-        if (max_bytes > 0 && budget_used + lbytes > max_bytes) continue;
-        raw.push_back(sg);
-        if (need_u) raw.push_back(su);
-        raw.push_back(sd);
-        sel_layers.push_back(il);
-        budget_used += lbytes;
+        int64_t heat = 0;
+        for (int e = 0; e < n_expert_; ++e) {
+            if ((size_t) e < L.slot.size() && L.slot[(size_t) e]) continue;
+            const size_t idx = il * (size_t) n_expert_ + (size_t) e;
+            heat += (idx < prior_.size() ? prior_[idx] : 0) + (idx < use_.size() ? use_[idx] : 0);
+        }
+        any_heat = any_heat || (heat > 0);
+        all_lbytes += lbytes;
+        cands.push_back({il, sg, su, sd, need_u, lbytes, heat});
+    }
+    if (max_bytes > 0 && all_lbytes > max_bytes && any_heat) {
+        std::stable_sort(cands.begin(), cands.end(), [](const LayerCand& a, const LayerCand& b) {
+            const double da = (double) a.cold_heat / (double) std::max<size_t>(a.lbytes, 1);
+            const double db = (double) b.cold_heat / (double) std::max<size_t>(b.lbytes, 1);
+            return da != db ? da > db : a.il < b.il;
+        });
+    }
+    std::vector<Span> raw;
+    std::vector<size_t> sel_layers;
+    size_t budget_used = 0;
+    for (const LayerCand& c : cands) {
+        if (max_bytes > 0 && budget_used + c.lbytes > max_bytes) continue;
+        raw.push_back(c.sg);
+        if (c.need_u) raw.push_back(c.su);
+        raw.push_back(c.sd);
+        sel_layers.push_back(c.il);
+        budget_used += c.lbytes;
     }
     if (raw.empty() || sel_layers.empty()) return;
     const bool partial = (sel_layers.size() < moe_layers);

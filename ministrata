@@ -17,22 +17,34 @@ PY="$TERM_DIR/.venv/bin/python"
 
 # name | config | one-line use
 MODELS=(
-  "qwen4|strata-qwen4.json|Qwen4 35B-A3B, thinking, 32k, MTP drafter - best coder, ~40 tok/s"
-  "qwen4-gfx90c|strata-qwen4-gfx90c.json|Qwen4 35B-A3B, gfx90c Vega iGPU UMA, 64k, Q4 KV, MTP3"
-  "qwen4-nothink|strata-qwen4-nothink.json|Qwen4 35B-A3B, no thinking, 32k, MTP drafter - fast edit loops"
-  "qwen4-64k|strata-qwen4-64k.json|Qwen4 35B-A3B, thinking, 64k, no drafter - big contexts, ~24 tok/s"
-  "mellum-instruct|strata-mellum-instruct.json|Mellum 2.1 Instruct, 64k - quick answers, ~53 tok/s"
+  "qwen4-swift-pi|strata-qwen4-swift-pi.json|Swift-Qwen4 35B-A3B Pi LoRA + QUASAR Q2_K_XL, 128k, MTP3 + Vision (default)"
+  "agent-venus|strata-agent-venus.json|Agent-Venus 35B-A3B VAL-APEX MiniPlus V3, 128k, MTP3 + Vision"
+  "qwen4-swift-omni|strata-qwen4-swift-omni.json|Swift-Qwen4 35B-A3B 4-LoRA stack, 128k, MTP3 + Vision"
+  "gemma4-26b|strata-gemma4-26b.json|Gemma 4 26B-A4B QAT Q4_0, 128k, INT8 KV, MTP win=2 + CPU Vision"
+  "inkling-2-mini-pi|strata-inkling-2-mini-pi.json|Inkling 2 Mini Pi LoRA QUASAR IQ2_XXS, 128k, Q4_0 KV"
+  "dory2-4b|strata-dory2.json|Dory 2.0 4B (K=2 Looped GDP, 128k, HTTP backend)"
+  "qwen4|strata-qwen4.json|Qwen4 35B-A3B GSQ-RCO IQ2_S, thinking, 128k, INT8 KV, MTP"
+  "qwen4-gfx90c|strata-qwen4-gfx90c.json|Qwen4 35B-A3B, gfx90c Vega iGPU UMA, 64k, Q4 KV, MTP2"
+  "qwen4-nothink|strata-qwen4-nothink.json|Qwen4 35B-A3B, no thinking, 128k, MTP - fast edit loops"
+  "qwen4-64k|strata-qwen4-64k.json|Qwen4 35B-A3B, thinking, 64k, INT8 KV, MTP"
+  "mellum-instruct|strata-mellum-instruct.json|Mellum 2.1 Instruct, 128k - quick answers, ~53 tok/s"
   "mellum-instruct-gfx90c|strata-mellum-instruct-gfx90c.json|Mellum 2.1 Instruct, gfx90c Vega iGPU UMA, 64k, Q8 KV, MTP"
-  "mellum-think|strata-mellum-think.json|Mellum 2.1 Thinking, 64k - ~55-69 tok/s"
+  "mellum-think|strata-mellum-think.json|Mellum 2.1 Thinking, 128k - ~55-69 tok/s"
   "mellum-think-gfx90c|strata-mellum-think-gfx90c.json|Mellum 2.1 Thinking, gfx90c Vega iGPU UMA, 64k, Q8 KV, MTP"
-  "minicpm5|strata-minicpm5.json|MiniCPM5 15B-A2.5B, thinking, 64k - ~39 tok/s"
+  "minicpm5|strata-minicpm5.json|MiniCPM5 15B-A2.5B, thinking, 128k - ~39 tok/s"
   "minicpm5-gfx90c|strata-minicpm5-gfx90c.json|MiniCPM5 15B-A2.5B, gfx90c Vega iGPU UMA, 64k, Q8 KV"
   "ling-tiny-gfx90c|strata-ling-tiny-gfx90c.json|Ling-3.0-tiny Q4_K_M, gfx90c Vega iGPU UMA, 100% GPU, 3x64k"
-  "minicpm5-nothink|strata-minicpm5-nothink.json|MiniCPM5 15B-A2.5B, no thinking, 64k"
+  "minicpm5-nothink|strata-minicpm5-nothink.json|MiniCPM5 15B-A2.5B, no thinking, 128k"
 )
 # short names people type
 alias_of() {
   case "$1" in
+    swift-pi|qwen4-default) echo qwen4-swift-pi ;;
+    venus) echo agent-venus ;;
+    swift-omni|omni) echo qwen4-swift-omni ;;
+    gemma4|gemma) echo gemma4-26b ;;
+    inkling|inkling2|inkling-2-mini) echo inkling-2-mini-pi ;;
+    dory|dory2) echo dory2-4b ;;
     qwen|q4|qwen4-think) echo qwen4 ;;
     qwen4-vega|q4-gfx90c|gfx90c|vega) echo qwen4-gfx90c ;;
     qwen-nothink|q4-nothink|qwen4-instruct) echo qwen4-nothink ;;
@@ -98,11 +110,12 @@ import json, os, sys
 d = json.load(open(sys.argv[1])); a = d["args"]
 def opt(k, dflt="-"):
     return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else dflt
-missing = [p for p in [d["exe"]] + [opt(k, "") for k in ("--model", "--native", "--ple-gguf", "--pack", "--mtp")] if p and not os.path.exists(p)]
+missing = [p for p in [d["exe"]] + [opt(k, "") for k in ("--model", "-m", "--native", "--ple-gguf", "--pack", "--mtp")] if p and not os.path.exists(p)]
 for p in missing: print(f"MISSING {p}")
 print(f"  {d.get('display_name', '')}")
 print(f"  engine   {os.path.relpath(d['exe'], os.path.dirname(os.path.dirname(sys.argv[1])) or '.')}")
-print(f"  context  {opt('--max-context')}   kv {opt('--kv')}" + ("   kv-grow" if "--kv-grow" in a else "")
+ctx = d.get("max_context") or opt("--max-context", opt("--ctx-size", "-"))
+print(f"  context  {ctx}   kv {opt('--kv', opt('--cache-type-k', '-'))}" + ("   kv-grow" if "--kv-grow" in a else "")
       + (f"   vram-reserve {opt('--vram-reserve-mib')} MiB" if "--vram-reserve-mib" in a else ""))
 if "--mtp" in a: print(f"  drafter  MTP ({'4-bit' if opt('--mtp-q4','') in ('proj','all') else '8-bit'} projections), window {opt('--spec')}")
 env = d.get("env") or {}

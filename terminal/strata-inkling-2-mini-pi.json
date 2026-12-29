@@ -17,6 +17,8 @@
   "128",
   "--expert-swaps",
   "32",
+  "--lookup",
+  "3",
   "--threads",
   "4",
   "--prompt-batch",

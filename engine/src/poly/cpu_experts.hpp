@@ -21,13 +21,14 @@ namespace strata::poly {
 /// inside fn does its work on the thread it is on.
 class Workers {
 public:
-    explicit Workers(int threads);
+    explicit Workers(int threads, bool pin_cores = false);
     ~Workers();
     Workers(const Workers&) = delete;
     Workers& operator=(const Workers&) = delete;
 
     void run(int n, const std::function<void(int)>& fn);
     int threads() const { return (int) th_.size() + 1; }
+    void restore_unpinned() const;
 
 private:
     // Every thread takes tasks from next and counts what it ran down from left once, when it finds no more: with a
@@ -48,6 +49,9 @@ private:
 
     std::vector<std::thread> th_;
     std::vector<Busy> busy_;                     ///< a worker's Busy
+    std::vector<int> ordered_cpus_;              ///< physical cores first, SMT siblings after (when pin_cores_)
+    std::vector<unsigned long> saved_mask_;      ///< unpinned process CPU mask captured at construction
+    bool pin_cores_ = false;
     alignas(64) std::atomic<Batch*> cur_{nullptr};   ///< every idle worker reads it in a loop
     alignas(64) std::atomic<int> sleepers_{0};
     std::mutex one_;                             ///< one batch at a time: on several cards, each card's thread posts

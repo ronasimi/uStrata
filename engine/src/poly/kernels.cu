@@ -4079,8 +4079,8 @@ __global__ void bell_ring_kernel(const void* const* __restrict__ slots, const in
         int j = 0;
         for (int k = 0; k < n_used && j < kBellJobs; ++k)
             if (!slots[ids[k]] && k < skip_from) {
-                bell->e[j] = ids[k];
-                bell->w[j] = w[k];
+                *(volatile int32_t*) &bell->e[j] = ids[k];
+                *(volatile float*) &bell->w[j] = w[k];
                 ++j;
             }
         jobs = j;
@@ -4090,12 +4090,12 @@ __global__ void bell_ring_kernel(const void* const* __restrict__ slots, const in
         if (threadIdx.x == 0) seq[1] = 0;
         return;
     }
-    for (int i = threadIdx.x; i < n; i += blockDim.x) hx[i] = x[i];
+    for (int i = threadIdx.x; i < n; i += blockDim.x) *(volatile float*) (hx + i) = x[i];
     __threadfence_system();   // the input and the jobs are the host's before the ring
     __syncthreads();
     if (threadIdx.x == 0) {
-        bell->layer = layer;
-        bell->n = jobs;
+        *(volatile int32_t*) &bell->layer = layer;
+        *(volatile int32_t*) &bell->n = jobs;
         __threadfence_system();
         const uint32_t s = ++seq[0];
         bell->ring = s;
@@ -4114,6 +4114,8 @@ __global__ void bell_add_kernel(const ExpertBell* bell, const uint32_t* __restri
         while (bell->ack != s && !bell->abort) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
             __nanosleep(500);
+#elif defined(__HIP_DEVICE_COMPILE__) || defined(__HIPCC__)
+            __builtin_amdgcn_s_sleep(8);
 #endif
         }
     __syncthreads();

@@ -892,7 +892,7 @@ protected:
     std::mutex lock_m_;
     std::condition_variable lock_cv_;
     bool lock_quit_ = false;
-    std::atomic<bool> lock_idle_{false};
+    std::atomic<bool> lock_idle_{true};
     std::vector<int64_t> lock_want_;
     std::vector<std::pair<int64_t, uint8_t*>> lock_done_;
     std::atomic<int> lock_done_n_{0};
