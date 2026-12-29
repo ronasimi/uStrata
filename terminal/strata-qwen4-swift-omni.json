@@ -93,7 +93,8 @@
   "STRATA_HEAD_Q4": "1",
   "STRATA_Q4_CPU_IQ8": "1",
   "STRATA_QSA_DP4A": "1",
-  "STRATA_AUX_CPUS": "auto"
+  "STRATA_AUX_CPUS": "auto",
+  "STRATA_SPEC_COST": "1"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {

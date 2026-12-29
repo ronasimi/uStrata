@@ -24,6 +24,9 @@ All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6
 ### Evaluated & Ruled Out on `gfx1034`
 - **MTP sweep (`agent-venus`):** Verified `--spec 3 --spec-min-p 0.50` (`37.80 s` wall, `73.1%` accept, `19.4–21.9 tok/s`) beats `--spec 4` (`38.67 s`) and `--spec-min-p 0.40` (`38.52–39.77 s`).
 - **DFlash2 on `qwen4-swift-quasar` & `qwen4-quasar` (`RadixArk/Qwen4-35B-A3B-Dflash2`, `quant-mind/Swift-Qwen4-35B-A3B-Dflash2-Agent` packed `--q4_0 --q4_0-selector`):** Ran cleanly (`356 MiB` drafter + `116.8 MiB` draft head), but stole `~195` VRAM expert cache slots (`636 → 441` on Swift, `644 → 452` on Quasar), dropping cache hit rate by `8–10%` and trailing MTP by `11–13%` (`35.25 s` vs `31.69 s` on Swift; `36.28 s` vs `32.12 s` on Quasar). Kept MTP.
+- **`STRATA_SPEC_COST=1` Rollout (`terminal/strata-*.json`, all 12 Qwen4/Swift/Quasar/`agent-venus` MTP profiles) & Demiurge Depth-Shift Audit:**
+  - Enabled built-in cost-aware calibrated MTP windowing (`STRATA_SPEC_COST=1`, `DraftPolicy::keep_draft`) across all 12 MTP profiles at `--spec 3`.
+  - **4-prompt greedy A/B (`agent-venus`, 768 tok: code, prose, JSON, refactor):** stock `STRATA_SPEC_COST=1 --spec 3` won **4/4 prompts** (`19.85 → 20.64 tok/s`, **`+4.0%`**, `+1.4%` to `+7.6%`, `38.48 s → 37.02 s` gen, `0` extra VRAM). `--spec 4` regressed (`19.69 tok/s`, extra verify graph VRAM + DDR3 miss cost). Prototyped `Aero-by-AI/demiurge` per-answer depth-shift logit formula (`20.45 tok/s`, `+3.0%`, won `refactor` at `20.94` but trailed stock `STRATA_SPEC_COST=1` on 3/4 prompts) — reverted prototype, kept stock `STRATA_SPEC_COST=1`.
 - **`STRATA_ADAPT_FETCH=1|2`:** Confirmed no-op on HIP megakernel path (identical hit counts across `0/1/2`); left off.
 
 ## [0.16.4] - 2026-12-27 (Remaining Uplift Pass: `--kv-grow` VMM-Hole Fix, Gemma 4 `PIN_MAX_MIB=3072` + `--head-requant q4_0`, `STRATA_CPU_SORT_EXPERTS=1`)
