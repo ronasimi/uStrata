@@ -11952,7 +11952,11 @@ int main(int argc, char** argv) {
         if (ev == nullptr)
             std::fprintf(stderr, "strata: the CPU prefill share is not armed by default: %s. STRATA_PREFILL_CPU_SHARE=auto "
                                  "turns it on anyway\n", v.why.c_str());
-        else if (std::strcmp(ev, "0") != 0)
+        else if (std::strcmp(ev, "auto") == 0) {
+            strata::prefill::Prefill::disarm_cpu_share_auto();
+            std::fprintf(stderr, "strata: STRATA_PREFILL_CPU_SHARE=auto disarmed due to low RAM (%s) to prevent swap/TTM stalls\n",
+                         v.why.c_str());
+        } else if (std::strcmp(ev, "0") != 0)
             std::fprintf(stderr, "strata: WARNING STRATA_PREFILL_CPU_SHARE=%s is set and kept, but %s: the share can slow "
                                  "prompts or fail on a machine this short of memory (STRATA_PREFILL_CPU_SHARE=0 turns it off)\n",
                          ev, v.why.c_str());

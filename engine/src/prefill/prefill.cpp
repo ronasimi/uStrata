@@ -690,6 +690,7 @@ inline void own_only_line_flush() {
 // STRATA_PREFILL_CPU_SHARE=0 turns it off: the output is then the 0.1.40.3 bytes.  g_share_default is set by
 // Prefill::arm_cpu_share(.., true) from the paths that qualify; the layer split and batch slots stay off, and HIP except a single gfx12 card (AMD-Q, arm_cpu_share).
 bool g_share_default = false;
+bool g_share_auto_disarmed = false;
 // Prefill::fix_cpu_share (--draft-costs, repeatable output): a share learned once on this machine, used like a fixed
 // STRATA_PREFILL_CPU_SHARE while the variable is unset and the default share is armed: no measured time then changes
 // which experts the CPU takes (the balance's EMA and the per-layer gate are both skipped, as with the variable).
@@ -705,6 +706,7 @@ inline double cpu_share_explicit() {   // -2: the variable is not set; -1: measu
 }
 inline double cpu_share_env() {   // -1: measured
     const double v = cpu_share_explicit();
+    if (v == -1.0 && g_share_auto_disarmed) return 0.0;
     return v == -2.0 ? (g_share_default ? (g_share_fixed >= 0.0 ? g_share_fixed : -1.0) : 0.0) : v;
 }
 inline bool cpu_share_on() { return cpu_share_env() != 0.0; }
@@ -3891,6 +3893,8 @@ int64_t Prefill::ring_max_slots() {
 
 int64_t Prefill::ring_slots_for(int64_t chunk) { return ring_slots((size_t) chunk); }
 void Prefill::set_cpu_pool(kernels::cpu::ExpertPool* pool) { cpu_pool_ = pool; }
+void Prefill::disarm_cpu_share_auto() { g_share_auto_disarmed = true; }
+
 void Prefill::arm_cpu_share(bool applies, bool by_default) {
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
     if (applies && by_default && cpu_share_explicit() == -2.0 && !g_share_default) {

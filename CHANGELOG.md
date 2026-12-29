@@ -10,6 +10,13 @@ All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6
 - **`native_head.cpp` (`STRATA_HEAD_Q4=1`):** Added `(n_in % 256) == 0` guard before Q5_K/Q6_K → Q4_0 requantization so non-256-multiple hidden dimensions cannot truncate.
 - **Verified:** `platform_memory_test`, `conversation_copy_streams_test`, `auto_cache_test`, and `poly_cpu_iq8_test` all PASS (`4/4`), plus live adversarial stress test on `turing` (`13,738`-tok needle recall at `305.6 tok/s`, 5-turn conversation switching, 5-request mid-stream abort storm, 4-client concurrent burst, 384-tok high-temp sustained decode — **0 crashes, 0 swap growth, 0 `dmesg` GPU/TTM faults**).
 
+### v1.0.0 Hill-Climb Uplift (on `alpha-0.9`)
+- **Auto-disarm `STRATA_PREFILL_CPU_SHARE=auto` on tight RAM (`prefill.hpp`, `prefill.cpp`, `generate.cpp`):** When `share_default_ok()` detects `< 3.0 GiB` free RAM headroom, `STRATA_PREFILL_CPU_SHARE=auto` now automatically disarms itself (`Prefill::disarm_cpu_share_auto()`) instead of warning and risking `[TTM] Buffer eviction failed` swap stalls.
+- **`STRATA_MOE_SKIP=light` Rollout (11 Qwen4/Swift/Quasar/`agent-venus` configs; `qwen4-swift-pi` stays `fast`):** Passed 4/4 accuracy gate (`math`, `code`, `json`, `logic`) on `agent-venus` with **`+5.7%` decode** (`21.32 → 22.53 tok/s`, `-2.17 s` gen, `0` extra VRAM).
+- **VRAM Expert Cache Reclaim (`terminal/strata-agent-venus.json`, `--vram-reserve-mib 384 → 256`):** Reclaimed **`+104` VRAM expert slots** (`406 → 510`, `162 MiB` free VRAM after graph capture), lifting 3.3k PP **`+7.4%`** (`283.8 → 304.8 tok/s`) and 256-tok code decode **`+10.3%`** (`21.27 → 23.47 tok/s`).
+- **Offline CI Check (`tools/ci_check.sh`):** Validates shell syntax (`bash -n`), all 34 tracked `terminal/strata-*.json` configs, and fast C++ `ctest` targets.
+- **Final Soak Verification (`agent-venus`, `PID 385119`):** 13,735-tok needle recall at **`352.6 tok/s` PP** (`38.95 s`, `COBALT-4419` PASS), 3× mid-stream aborts + recovery PASS, 4-client concurrent burst PASS, 256-tok code decode **`23.31 tok/s`**, **`0` `dmesg` faults**, swap flat at `127 MiB`.
+
 ### Packaging & Documentation
 - **End-user `README.md`:** Rewritten with clear requirements, 3-option Quick Start (Arch `PKGBUILD`, non-Arch `install-linux.sh`, Windows `install.ps1`), Web UI & OpenAI/Anthropic API examples, concise performance table, and host-tuning/troubleshooting guide.
 - **Arch Linux package (`packaging/arch/PKGBUILD`, `.SRCINFO`):** Bumped to `0.9.0alpha` (`alpha-0.9`), switched to the unified `strata` build (symlinking `ustrata-poly -> ustrata`), installed `CHANGELOG.md` and `STATUS.md`, and added `%h/.models` to `ustrata.service` `ReadWritePaths`.

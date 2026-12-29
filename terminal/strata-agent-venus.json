@@ -26,7 +26,7 @@
   "--expert-cache",
   "auto",
   "--vram-reserve-mib",
-  "384",
+  "256",
   "--mtp",
   "/home/ron/.models/packs/qwen4-venus-val-apex/mtp",
   "--mtp-q4",
@@ -89,7 +89,8 @@
   "STRATA_Q4_CPU_IQ8": "1",
   "STRATA_QSA_DP4A": "1",
   "STRATA_AUX_CPUS": "auto",
-  "STRATA_SPEC_COST": "1"
+  "STRATA_SPEC_COST": "1",
+  "STRATA_MOE_SKIP": "light"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {

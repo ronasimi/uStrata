@@ -77,6 +77,7 @@
   "STRATA_QSA_DP4A": "1",
   "STRATA_AUX_CPUS": "auto",
   "STRATA_Q4_CPU_IQ8": "1",
-  "STRATA_SPEC_COST": "1"
+  "STRATA_SPEC_COST": "1",
+  "STRATA_MOE_SKIP": "light"
  }
 }

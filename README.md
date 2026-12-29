@@ -119,7 +119,7 @@ Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (
 
 | Profile | Model | Quant | Context | Prefill (tok/s) | Decode (tok/s) | Vision |
 |---|---|---|---:|---:|---:|:---:|
-| `agent-venus` | Agent-Venus 35B-A3B (VAL-APEX MiniPlus V3 + MTP) | IQ3_S / IQ3_XXS | 128K | **267–316** | **19–21** *(cost-aware MTP)* | CPU |
+| `agent-venus` | Agent-Venus 35B-A3B (VAL-APEX MiniPlus V3 + MTP) | IQ3_S / IQ3_XXS | 128K | **305–353** | **21–23.5** *(cost-aware MTP + `MOE_SKIP=light`)* | CPU |
 | `qwen4-swift-quasar` | Swift-Qwen4 35B-A3B QUASAR-QAT + MTP | Q2_K_XL | 128K | **324** | **22–28** | CPU |
 | `qwen4-swift-omni` | Swift-Qwen4 35B-A3B (4-LoRA stack + MTP) | IQ2_S | 128K | **313–347** | **20–26** | CPU |
 | `qwen4-quasar` | Qwen4 35B-A3B QUASAR-QAT + MTP | Q2_K_XL | 128K | **313–347** | **22–25** | CPU |
@@ -147,7 +147,7 @@ For complete A/B benchmarks, hardware logs, and reproducibility scripts, see [`C
    * hard memlock unlimited
    ```
    For `systemd --user` services, also set `DefaultLimitMEMLOCK=infinity` in `/etc/systemd/user.conf.d/99-memlock.conf`.
-3. **16 GB RAM hosts with larger quants (`VAL-APEX`):** If free RAM drops below ~1.5 GB, keep `STRATA_PREFILL_CPU_SHARE=0` and `--vram-reserve-mib 384` (already configured in `terminal/strata-agent-venus.json`) to prevent AMDGPU TTM eviction stalls.
+3. **16 GB RAM hosts with larger quants (`VAL-APEX`):** If free RAM drops below ~1.5 GB, keep `STRATA_PREFILL_CPU_SHARE=0` and `--vram-reserve-mib 256` (already configured in `terminal/strata-agent-venus.json`) to prevent AMDGPU TTM eviction stalls.
 4. **Slow prefill after a ROCm / `rocblas` upgrade:** Re-run `auto_tune_rocblas.py --force` (or let `ustrata-serve` regenerate the table automatically).
 
 ---
