@@ -2,7 +2,7 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
-## [0.9.0-alpha] - 2026-12-29 (Hot-Path Correctness & Alignment Audit)
+## [1.0.0] - 2026-12-29 (Hot-Path Audit, v1.0 Hill-Climb & Release Packaging)
 
 ### Fixed
 - **`qsa_decode_attn.cu` (`DP4A` Q4_0 alignment & LDS alignment):** Replaced unaligned 8-byte `uint2` global load on 2-byte-aligned `block_q4_0::qs` (`sizeof(block_q4_0) == 18`, `qs` at `+2`) with aligned 4× `uint16_t` loads, and upgraded `sq_i8` shared memory from `__align__(4)` to `__align__(16)` for `uint2` LDS loads.
@@ -10,7 +10,7 @@ All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6
 - **`native_head.cpp` (`STRATA_HEAD_Q4=1`):** Added `(n_in % 256) == 0` guard before Q5_K/Q6_K → Q4_0 requantization so non-256-multiple hidden dimensions cannot truncate.
 - **Verified:** `platform_memory_test`, `conversation_copy_streams_test`, `auto_cache_test`, and `poly_cpu_iq8_test` all PASS (`4/4`), plus live adversarial stress test on `turing` (`13,738`-tok needle recall at `305.6 tok/s`, 5-turn conversation switching, 5-request mid-stream abort storm, 4-client concurrent burst, 384-tok high-temp sustained decode — **0 crashes, 0 swap growth, 0 `dmesg` GPU/TTM faults**).
 
-### v1.0.0 Hill-Climb Uplift (on `alpha-0.9`)
+### v1.0.0 Hill-Climb Uplift
 - **Auto-disarm `STRATA_PREFILL_CPU_SHARE=auto` on tight RAM (`prefill.hpp`, `prefill.cpp`, `generate.cpp`):** When `share_default_ok()` detects `< 3.0 GiB` free RAM headroom, `STRATA_PREFILL_CPU_SHARE=auto` now automatically disarms itself (`Prefill::disarm_cpu_share_auto()`) instead of warning and risking `[TTM] Buffer eviction failed` swap stalls.
 - **`STRATA_MOE_SKIP=light` Rollout (11 Qwen4/Swift/Quasar/`agent-venus` configs; `qwen4-swift-pi` stays `fast`):** Passed 4/4 accuracy gate (`math`, `code`, `json`, `logic`) on `agent-venus` with **`+5.7%` decode** (`21.32 → 22.53 tok/s`, `-2.17 s` gen, `0` extra VRAM).
 - **VRAM Expert Cache Reclaim (`terminal/strata-agent-venus.json`, `--vram-reserve-mib 384 → 256`):** Reclaimed **`+104` VRAM expert slots** (`406 → 510`, `162 MiB` free VRAM after graph capture), lifting 3.3k PP **`+7.4%`** (`283.8 → 304.8 tok/s`) and 256-tok code decode **`+10.3%`** (`21.27 → 23.47 tok/s`).

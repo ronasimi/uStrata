@@ -1,4 +1,4 @@
-# μStrata (`uStrata`) — `v0.9.0-alpha`
+# μStrata (`uStrata`) — `v1.0.0`
 
 **Run 12B–35B Mixture-of-Experts LLMs at 128K context on a 4 GB AMD GPU.**
 
@@ -33,7 +33,7 @@
 Arch Linux users can build and install `uStrata` as a native package via [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD):
 
 ```bash
-git clone -b alpha-0.9 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.0 https://github.com/ronasimi/uStrata.git
 cd uStrata/packaging/arch
 makepkg -si                      # defaults to GPU_ARCH=gfx1034; override e.g. GPU_ARCH=gfx90c
 ```
@@ -55,7 +55,7 @@ ustrata-serve --engine /usr/bin/ustrata --config ~/.config/ustrata/config.json -
 Use the distro-aware installer [`install-linux.sh`](install-linux.sh). It detects your distribution, installs build/runtime prerequisites (with `--install-deps`), checks ROCm and GPU group permissions, compiles the unified engine, auto-tunes `rocBLAS`, downloads your chosen model(s), and optionally installs a `systemd --user` service:
 
 ```bash
-git clone -b alpha-0.9 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.0 https://github.com/ronasimi/uStrata.git
 cd uStrata
 ./install-linux.sh --install-deps --models qwen4 --install-service
 ```
@@ -77,7 +77,7 @@ ministrata qwen4                 # Web UI + API at http://127.0.0.1:8080
 **Prerequisites:** AMD ROCm / HIP SDK (`ROCM_PATH` or `HIP_PATH` set), Python 3.10+, `curl.exe`.
 
 ```powershell
-git clone -b alpha-0.9 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.0 https://github.com/ronasimi/uStrata.git
 cd uStrata
 .\install.ps1 -Models qwen4
 cd terminal
