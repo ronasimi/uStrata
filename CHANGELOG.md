@@ -2,6 +2,29 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.16.6] - 2026-12-29 (Direct-to-SSD Streamed Conversation Spill, `Agent-Venus` VAL-APEX MiniPlus V3, `--pcie-frac 0.25` Rollout & DFlash2/MoEShift Audit)
+
+### Added & Fixed
+- **Direct-to-SSD Streamed Conversation Spill (`engine/include/strata/core/conversation_spill.hpp`, `engine/src/program/generate.cpp`):**
+  - Added `ConversationSpill::put_streamed(...)` and `spill_live_direct(...)` so conversations that exceed `--conversation-cache-mib` or fail the physical RAM admission gate stream their live K/V straight to the SSD spill tier via `session_file_write` (zero host K/V copy) instead of being dropped (`skip parking`).
+  - Added `--conversation-cache-min-free-mib 384` (replacing the 2,560 MiB default that exceeded 16 GiB host free RAM with 12+ GiB experts loaded) across `strata-agent-venus.json` and all 12 active `qwen4`/`quasar`/`swift` profiles.
+  - **Verified A/B (3.3k-token Conversation A -> B -> A switch on `agent-venus`):**
+    - Baseline (before): Turn A2 skipped parking (`0` reused, `10,702 ms` full re-prefill, `14.33 s` wall).
+    - RAM park (`256 MiB`, floor `384 MiB`): parked in `74.9 ms`, restored `3,333` tokens in `31.7 ms` (**`5.83 s` wall, `2.46×` faster**).
+    - Forced direct-to-SSD spill (`64 MiB` RAM cap): streamed `151 MiB` to SSD in `1.12 s`, read back in `1.28 s` (`3,333` reused, **`7.09 s` wall, `2.02×` faster**, identical greedy output).
+
+### Tuned & Upgraded
+- **`Agent-Venus-35BA3B-VAL-APEX-MiniPlus-V3` (`terminal/strata-agent-venus.json`):** Replaced uniform `IQ2_M` (`10.20 GiB` experts) with `IsValorum/Agent-Venus-35BA3B-VAL-APEX-MiniPlus-V3-GGUF` (`12.19 GiB` experts: `Q4_K` attn/gates, `IQ3_S` layers 0–9 & 30–39, `IQ3_XXS` layers 10–29, `622` GPU expert cache slots); passed 3/3 accuracy checks (math/code/JSON) with faster 3-prompt wall time (`32.56 s` vs `34.90 s`) and `1.03 GiB` available RAM.
+- **`--pcie-frac 0.25` Rollout (all 13 `agent-venus`/`qwen4`/`quasar`/`swift` profiles, plus `--prefill-mode auto` & `STRATA_Q4_CPU_IQ8=1` where missing):**
+  - `agent-venus`: 3.3k PP `309.6 → 315.7 tok/s`, decode `18.2–19.8 → 19.3–20.7 tok/s` (`-1.55 s` wall).
+  - `qwen4-swift-quasar`: 3.3k PP `319.1 → 324.1 tok/s`, decode `20.3–24.5 → 22.1–27.5 tok/s` (`+7–12%`, `-1.79 s` wall).
+  - `STRATA_PREFILL_CPU_SHARE=0.30` showed no gain over `auto` (kept `auto`).
+
+### Evaluated & Ruled Out on `gfx1034`
+- **MTP sweep (`agent-venus`):** Verified `--spec 3 --spec-min-p 0.50` (`37.80 s` wall, `73.1%` accept, `19.4–21.9 tok/s`) beats `--spec 4` (`38.67 s`) and `--spec-min-p 0.40` (`38.52–39.77 s`).
+- **DFlash2 on `qwen4-swift-quasar` & `qwen4-quasar` (`RadixArk/Qwen4-35B-A3B-Dflash2`, `quant-mind/Swift-Qwen4-35B-A3B-Dflash2-Agent` packed `--q4_0 --q4_0-selector`):** Ran cleanly (`356 MiB` drafter + `116.8 MiB` draft head), but stole `~195` VRAM expert cache slots (`636 → 441` on Swift, `644 → 452` on Quasar), dropping cache hit rate by `8–10%` and trailing MTP by `11–13%` (`35.25 s` vs `31.69 s` on Swift; `36.28 s` vs `32.12 s` on Quasar). Kept MTP.
+- **`STRATA_ADAPT_FETCH=1|2`:** Confirmed no-op on HIP megakernel path (identical hit counts across `0/1/2`); left off.
+
 ## [0.16.4] - 2026-12-27 (Remaining Uplift Pass: `--kv-grow` VMM-Hole Fix, Gemma 4 `PIN_MAX_MIB=3072` + `--head-requant q4_0`, `STRATA_CPU_SORT_EXPERTS=1`)
 
 ### Fixed

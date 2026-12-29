@@ -298,6 +298,45 @@ public:
         return true;
     }
 
+    /// Streams a live session directly to the SSD tier without holding a host K/V copy in RAM.
+    bool put_streamed(const SavedConversation& meta, const std::vector<SessionKvSource>& kv,
+                      uint64_t est_bytes, const SessionFileIdentity& id, std::string& error,
+                      uint64_t* serial_out = nullptr) {
+        const uint64_t need = est_bytes + (uint64_t(1) << 20);
+        uint64_t serial = 0;
+        std::filesystem::path f;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!enabled_locked()) { error = "the SSD tier is off"; return false; }
+            if (need > budget_.cap) { error = "larger than the whole SSD tier"; return false; }
+            while (!budget_.reserve(need)) {
+                if (entries_.empty()) { error = "no room in the SSD tier"; return false; }
+                drop_locked(0);
+            }
+            serial = next_serial_++;
+            f = ns_.file_for(serial);
+        }
+        size_t written = 0;
+        const bool ok = session_file_write(f.string(), meta, kv, id, written, error);
+        if (!ok) {
+            std::error_code ec;
+            std::filesystem::remove(f, ec);
+        }
+        Entry e;
+        if (ok) {
+            e.serial = serial; e.file = f; e.bytes = written; e.cvec = meta.cvec;
+            e.live = stub(meta.live);
+            for (const auto& c : meta.checkpoints) e.checkpoints.push_back(stub(c));
+        }
+        std::lock_guard<std::mutex> lk(mu_);
+        budget_.finish(need, ok ? written : 0);
+        if (!ok) return false;
+        entries_.push_back(std::move(e));
+        while (budget_.over() && entries_.size() > 1) drop_locked(0);
+        if (serial_out) *serial_out = serial;
+        return true;
+    }
+
     /// The entry and the prefix it gives `prompt`, by the RAM cache's rule (ConversationCache::best): its live state or a
     /// checkpoint, same pictures, same steering; ties prefer the newest.  Reach it by `serial` (find / take_serial).
     template <class Token>

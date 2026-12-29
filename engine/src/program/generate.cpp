@@ -13768,6 +13768,69 @@ int main(int argc, char** argv) {
         std::mutex spill_cost_mu;   // (the background writer measures writes while the serve loop asks the rule)
         // On the serve thread: whether `img` goes to the SSD tier at all - the tier is on, one stage, the cost rule says it pays -
         // and the model's identity is known (it is fingerprinted once, here, never on the writer thread).
+        auto spill_ready_meta = [&](int64_t tokens, uint64_t bytes, const char* why) -> bool {
+            if (!spill.enabled() || !stages.empty()) return false;
+            {
+                std::lock_guard<std::mutex> lk(spill_cost_mu);
+                if (!spill_cost.worth(tokens, bytes)) {
+                    std::fprintf(stderr, "strata serve: conversation cache: not spilling %lld tokens (%s): reading them again "
+                                         "(about %.0f ms here) costs less than the SSD round trip of %llu MiB (about %.0f ms)\n",
+                                 (long long) tokens, why, spill_cost.reread_ms(tokens), (unsigned long long) (bytes >> 20),
+                                 spill_cost.round_trip_ms(bytes));
+                    return false;
+                }
+            }
+            if (!spill_id) {
+                try {
+                    std::string e;
+                    strata::core::SessionFileIdentity id;
+                    if (!session_identity(id, e, {})) {
+                        std::fprintf(stderr, "strata serve: conversation cache: no SSD tier from now on: the model cannot be "
+                                             "fingerprinted (%s)\n", e.c_str());
+                        spill.close();
+                        return false;
+                    }
+                    spill_id = id;
+                } catch (...) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto spill_live_direct = [&](const strata::core::ConversationView& view, const strata::core::SessionState& session,
+                                     const strata::core::QsaState* draft, uint64_t est_bytes, const char* why) -> bool {
+            if (!spill_ready_meta((int64_t) view.ids.size(), est_bytes, why)) return false;
+            try {
+                strata::core::SavedConversation meta;
+                std::vector<strata::core::SessionKvSource> sources;
+                std::string e;
+                const auto t0 = Clock::now();
+                if (!strata::core::conversation_snapshot_sources(meta, sources, view, session, g, draft, e)) {
+                    std::fprintf(stderr, "strata serve: conversation cache: could not stream-spill %zu tokens (%s): %s\n",
+                                 view.ids.size(), why, e.c_str());
+                    return false;
+                }
+                uint64_t serial = 0;
+                const bool ok = spill_id && spill.put_streamed(meta, sources, est_bytes, *spill_id, e, &serial);
+                const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                if (ok) {
+                    if (const auto en = spill.find(serial)) {
+                        std::lock_guard<std::mutex> lk(spill_cost_mu);
+                        spill_cost.saw_write(en->bytes, ms);
+                    }
+                    std::fprintf(stderr, "strata serve: conversation cache: spilled %zu tokens directly to the SSD tier (%s) in %.1f ms; "
+                                         "on SSD %zu, %llu MiB\n", view.ids.size(), why, ms, spill.size(),
+                                 (unsigned long long) (spill.bytes() >> 20));
+                    return true;
+                }
+                std::fprintf(stderr, "strata serve: conversation cache: could not stream-spill %zu tokens (%s): %s\n",
+                             view.ids.size(), why, e.c_str());
+                return false;
+            } catch (...) {
+                std::fprintf(stderr, "strata serve: conversation cache: could not stream-spill (%s): out of memory\n", why);
+                return false;
+            }
+        };
         auto spill_ready = [&](const strata::core::SavedConversation& img, const char* why) -> bool {
             if (!spill.enabled() || !img.stage_images.empty()) return false;
             const int64_t tokens = (int64_t) img.live.ids.size();
@@ -14027,6 +14090,7 @@ int main(int argc, char** argv) {
             // capacity and directories, and put() charges that same true size -
             // a capped figure would under-evict and overfill the budget.
             if (!conversations.make_room(estimate, held)) {
+                if (n_st == 0 && spill_live_direct(view, src.session, draft0, estimate, "RAM budget")) return true;
                 std::fprintf(stderr, "strata serve: conversation cache: skip parking (snapshot %zu MiB exceeds available budget)\n",
                              estimate >> 20);
                 return true;
@@ -14093,6 +14157,7 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (!fits) {
+                    if (n_st == 0 && spill_live_direct(view, src.session, draft0, estimate, "RAM admission")) return true;
                     std::fprintf(stderr, "strata serve: conversation cache: skip parking (physical RAM admission; need %zu MiB plus %lld MiB floor, %s; evicted %zu, %zu still parked%s%s)\n",
                                  additional >> 20, (long long) o.conversation_cache_min_free_mib, ram_note(mem).c_str(),
                                  evicted, conversations.size(),

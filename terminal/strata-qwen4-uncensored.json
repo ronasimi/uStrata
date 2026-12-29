@@ -31,7 +31,7 @@
   "proj",
   "--vision",
   "--pcie-frac",
-  "0.15",
+  "0.25",
   "--conversation-cache-mib",
   "256",
   "--prefill-mode",
@@ -41,7 +41,9 @@
   "--lora",
   "/home/ron/.models/qwen4/Qwen4-35B-A3B-Uncensored-LoRA-F16.gguf",
   "--spec-min-p",
-  "0.50"
+  "0.50",
+  "--conversation-cache-min-free-mib",
+  "384"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-quasar-q2kxl/tokenizer",
