@@ -8,7 +8,13 @@ All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6
 - **`qsa_decode_attn.cu` (`DP4A` Q4_0 alignment & LDS alignment):** Replaced unaligned 8-byte `uint2` global load on 2-byte-aligned `block_q4_0::qs` (`sizeof(block_q4_0) == 18`, `qs` at `+2`) with aligned 4× `uint16_t` loads, and upgraded `sq_i8` shared memory from `__align__(4)` to `__align__(16)` for `uint2` LDS loads.
 - **`conversation_spill.hpp` (`put_streamed` budget safety):** Added `UINT64_MAX` overflow guard before margin addition and an over-cap single-entry drop guard so `budget_.used` can never exceed `budget_.cap` if a streamed file exceeds its estimate.
 - **`native_head.cpp` (`STRATA_HEAD_Q4=1`):** Added `(n_in % 256) == 0` guard before Q5_K/Q6_K → Q4_0 requantization so non-256-multiple hidden dimensions cannot truncate.
-- **Verified:** `platform_memory_test`, `conversation_copy_streams_test`, `auto_cache_test`, and `poly_cpu_iq8_test` all PASS (`4/4`).
+- **Verified:** `platform_memory_test`, `conversation_copy_streams_test`, `auto_cache_test`, and `poly_cpu_iq8_test` all PASS (`4/4`), plus live adversarial stress test on `turing` (`13,738`-tok needle recall at `305.6 tok/s`, 5-turn conversation switching, 5-request mid-stream abort storm, 4-client concurrent burst, 384-tok high-temp sustained decode — **0 crashes, 0 swap growth, 0 `dmesg` GPU/TTM faults**).
+
+### Packaging & Documentation
+- **End-user `README.md`:** Rewritten with clear requirements, 3-option Quick Start (Arch `PKGBUILD`, non-Arch `install-linux.sh`, Windows `install.ps1`), Web UI & OpenAI/Anthropic API examples, concise performance table, and host-tuning/troubleshooting guide.
+- **Arch Linux package (`packaging/arch/PKGBUILD`, `.SRCINFO`):** Bumped to `0.9.0alpha` (`alpha-0.9`), switched to the unified `strata` build (symlinking `ustrata-poly -> ustrata`), installed `CHANGELOG.md` and `STATUS.md`, and added `%h/.models` to `ustrata.service` `ReadWritePaths`.
+- **Non-Arch Linux installer (`install-linux.sh`):** Added distro-aware installer supporting Ubuntu/Debian (`apt`), Fedora/RHEL (`dnf`), openSUSE (`zypper`), and generic Linux (`--install-deps`, `--models`, `--no-vision`, `--install-service`).
+- **`build.sh`:** Fixed unbound `HIP_BACKEND_FLAGS` error under `set -u` on `gfx1034` and switched `all`/`q4lite` to build the unified `strata` (`-DSTRATA_BUILD_POLY=ON`) + `tune_rocblas` binary.
 
 ## [0.16.6] - 2026-12-29 (Direct-to-SSD Streamed Conversation Spill, `Agent-Venus` VAL-APEX MiniPlus V3, `--pcie-frac 0.25` Rollout & DFlash2/MoEShift Audit)
 

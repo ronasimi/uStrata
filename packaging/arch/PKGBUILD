@@ -1,6 +1,6 @@
 # Maintainer: ronasimi <https://github.com/ronasimi/uStrata>
 pkgname=ustrata
-pkgver=0.15.0
+pkgver=0.9.0alpha
 pkgrel=1
 pkgdesc="PolyStrata fork tuned for 4 GB RDNA2 gfx1034 GPUs (RX 6400 / 6500 XT / 6500M) on ROCm"
 arch=("x86_64")
@@ -32,11 +32,11 @@ optdepends=(
 )
 options=("!lto")
 # Run `updpkgsums` after publishing the GitHub tag tarball to pin the sha256sum.
-source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/heads/alpha-0.9.tar.gz")
 sha256sums=("SKIP")
 
 build() {
-  cd "${srcdir}/uStrata-${pkgver}"
+  cd "${srcdir}/uStrata-alpha-0.9"
 
   local _jobs
   _jobs="${JOBS:-$(nproc)}"
@@ -47,12 +47,12 @@ build() {
 }
 
 package() {
-  cd "${srcdir}/uStrata-${pkgver}"
+  cd "${srcdir}/uStrata-alpha-0.9"
 
   # Engine binaries
   install -Dm755 terminal/build-q4lite/strata "${pkgdir}/usr/bin/ustrata"
   install -Dm755 terminal/build-q4lite/tune_rocblas "${pkgdir}/usr/bin/ustrata-tune-rocblas"
-  install -Dm755 terminal/build-tune/strata-poly "${pkgdir}/usr/bin/ustrata-poly"
+  ln -sf ustrata "${pkgdir}/usr/bin/ustrata-poly"
   install -Dm755 terminal/build-vision/bin/strata-vision "${pkgdir}/usr/bin/ustrata-vision"
 
   # Host-tuning verification script (read-only)
@@ -180,7 +180,7 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
-ReadWritePaths=%h/.cache/ustrata %h/.config/ustrata
+ReadWritePaths=%h/.cache/ustrata %h/.config/ustrata %h/.models
 
 [Install]
 WantedBy=default.target
@@ -188,5 +188,7 @@ UNIT
 
   # Documentation
   install -Dm644 README.md "${pkgdir}/usr/share/doc/ustrata/README.md"
+  install -Dm644 CHANGELOG.md "${pkgdir}/usr/share/doc/ustrata/CHANGELOG.md"
+  install -Dm644 STATUS.md "${pkgdir}/usr/share/doc/ustrata/STATUS.md"
   install -Dm644 AGENTS.md "${pkgdir}/usr/share/doc/ustrata/AGENTS.md"
 }

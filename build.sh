@@ -13,7 +13,7 @@ ARCH="${GPU_ARCH:-gfx1034}"
 [ "$ARCH" = "gfx90c" ] && ARCH="gfx900"
 case "$ARCH" in
   gfx90*) HIP_BACKEND_FLAGS=(-DSTRATA_ENABLE_CUDA=OFF -DSTRATA_ENABLE_HIP=OFF -DSTRATA_HIP_GFX906=ON) ;;
-  *)      HIP_BACKEND_FLAGS=(${HIP_BACKEND_FLAGS[@]}) ;;
+  *)      HIP_BACKEND_FLAGS=(-DSTRATA_ENABLE_HIP=ON) ;;
 esac
 JOBS="${JOBS:-$(( $(nproc) / 2 > 1 ? $(nproc) / 2 : 1 ))}"
 WHAT="${1:-all}"
@@ -77,12 +77,12 @@ configure_and_build() {  # <build dir> <targets...> -- <extra cmake args...>
   nice -n 5 "$CMAKE" --build "$B" --target "${TARGETS[@]}" -j "$JOBS"
 }
 
-case "$WHAT" in all|poly)
-  echo "== strata-poly (Mellum 2.1, MiniCPM5)"
+case "$WHAT" in poly)
+  echo "== strata-poly (standalone compatibility build)"
   configure_and_build "$ROOT/terminal/build-tune" strata-poly -- -DSTRATA_BUILD_POLY=ON -DSTRATA_GEOMETRY=flash_next
   ls -la "$ROOT/terminal/build-tune/strata-poly" ;; esac
 case "$WHAT" in all|q4lite|qwen4)
-  echo "== strata q4_lite + tune_rocblas (Qwen4 35B-A3B)"
-  configure_and_build "$ROOT/terminal/build-q4lite" strata tune_rocblas -- -DSTRATA_BUILD_POLY=OFF -DSTRATA_GEOMETRY=q4_lite
+  echo "== unified strata (q4_lite + poly) + tune_rocblas"
+  configure_and_build "$ROOT/terminal/build-q4lite" strata tune_rocblas -- -DSTRATA_BUILD_POLY=ON -DSTRATA_GEOMETRY=q4_lite
   ls -la "$ROOT/terminal/build-q4lite/strata" "$ROOT/terminal/build-q4lite/tune_rocblas" ;; esac
 case "$WHAT" in all|poly|q4lite|qwen4|vision) ;; *) echo "build.sh: unknown target '$WHAT' (all|poly|q4lite|vision)" >&2; exit 2 ;; esac
