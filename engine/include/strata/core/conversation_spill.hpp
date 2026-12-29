@@ -302,7 +302,9 @@ public:
     bool put_streamed(const SavedConversation& meta, const std::vector<SessionKvSource>& kv,
                       uint64_t est_bytes, const SessionFileIdentity& id, std::string& error,
                       uint64_t* serial_out = nullptr) {
-        const uint64_t need = est_bytes + (uint64_t(1) << 20);
+        constexpr uint64_t kMargin = uint64_t(1) << 20;
+        if (est_bytes > UINT64_MAX - kMargin) { error = "larger than the whole SSD tier"; return false; }
+        const uint64_t need = est_bytes + kMargin;
         uint64_t serial = 0;
         std::filesystem::path f;
         {
@@ -333,6 +335,11 @@ public:
         if (!ok) return false;
         entries_.push_back(std::move(e));
         while (budget_.over() && entries_.size() > 1) drop_locked(0);
+        if (budget_.over()) {
+            drop_locked(0);
+            error = "written file exceeds SSD tier budget";
+            return false;
+        }
         if (serial_out) *serial_out = serial;
         return true;
     }

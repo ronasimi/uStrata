@@ -79,6 +79,7 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
         const char* hq4_env = std::getenv("STRATA_HEAD_Q4");
         const bool want_q4 = hq4_env != nullptr && hq4_env[0] == '1' &&
                              (tensor->type == 13 || tensor->type == 14) &&
+                             (n_in % 256) == 0 &&
                              strata::kernels::native_mmvq_supported(2);
         std::vector<uint8_t> q4_buf;
         int eff_type = (int) tensor->type;

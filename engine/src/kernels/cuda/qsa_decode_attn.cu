@@ -179,7 +179,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     part_m += (size_t) blockIdx.z * (size_t) scratch_stride;
     part_l += (size_t) blockIdx.z * (size_t) scratch_stride;
     __shared__ __align__(16) float sq[G][HD];     // 12 KB: this KV head's query heads
-    __shared__ __align__(4) int8_t sq_i8[DP4A ? G : 1][DP4A ? HD : 1];
+    __shared__ __align__(16) int8_t sq_i8[DP4A ? G : 1][DP4A ? HD : 1];
     __shared__ float sq_sc[DP4A ? G : 1][DP4A ? (HD / 32) : 1];
     __shared__ int32_t sq_sum[DP4A ? G : 1][DP4A ? (HD / 32) : 1];
     __shared__ float sp[G][CHUNK];                // scores, then probabilities
@@ -357,9 +357,12 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         const int rem = d0 & 31;
         const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.k_q4 + srow[c] * bytes_per_head) + b;
         const float k_sc = __half2float(__ushort_as_half(blk->d));
-        const uint2 packed = *reinterpret_cast<const uint2*>(blk->qs + (rem & 8));
-        const uint32_t k0 = (rem < 16) ? (packed.x & 0x0F0F0F0Fu) : ((packed.x >> 4) & 0x0F0F0F0Fu);
-        const uint32_t k1 = (rem < 16) ? (packed.y & 0x0F0F0F0Fu) : ((packed.y >> 4) & 0x0F0F0F0Fu);
+        // block_q4_0 is 18 bytes (qs at +2): load 4 aligned uint16_t instead of an unaligned uint2.
+        const uint16_t* qp = reinterpret_cast<const uint16_t*>(blk->qs + (rem & 8));
+        const uint32_t px = (uint32_t) qp[0] | ((uint32_t) qp[1] << 16);
+        const uint32_t py = (uint32_t) qp[2] | ((uint32_t) qp[3] << 16);
+        const uint32_t k0 = (rem < 16) ? (px & 0x0F0F0F0Fu) : ((px >> 4) & 0x0F0F0F0Fu);
+        const uint32_t k1 = (rem < 16) ? (py & 0x0F0F0F0Fu) : ((py >> 4) & 0x0F0F0F0Fu);
 #pragma unroll
         for (int h = 0; h < G; ++h) {
             const uint2 qraw = *reinterpret_cast<const uint2*>(&sq_i8[h][d0]);

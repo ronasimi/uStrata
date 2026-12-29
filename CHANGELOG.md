@@ -2,6 +2,14 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [0.9.0-alpha] - 2026-12-29 (Hot-Path Correctness & Alignment Audit)
+
+### Fixed
+- **`qsa_decode_attn.cu` (`DP4A` Q4_0 alignment & LDS alignment):** Replaced unaligned 8-byte `uint2` global load on 2-byte-aligned `block_q4_0::qs` (`sizeof(block_q4_0) == 18`, `qs` at `+2`) with aligned 4× `uint16_t` loads, and upgraded `sq_i8` shared memory from `__align__(4)` to `__align__(16)` for `uint2` LDS loads.
+- **`conversation_spill.hpp` (`put_streamed` budget safety):** Added `UINT64_MAX` overflow guard before margin addition and an over-cap single-entry drop guard so `budget_.used` can never exceed `budget_.cap` if a streamed file exceeds its estimate.
+- **`native_head.cpp` (`STRATA_HEAD_Q4=1`):** Added `(n_in % 256) == 0` guard before Q5_K/Q6_K → Q4_0 requantization so non-256-multiple hidden dimensions cannot truncate.
+- **Verified:** `platform_memory_test`, `conversation_copy_streams_test`, `auto_cache_test`, and `poly_cpu_iq8_test` all PASS (`4/4`).
+
 ## [0.16.6] - 2026-12-29 (Direct-to-SSD Streamed Conversation Spill, `Agent-Venus` VAL-APEX MiniPlus V3, `--pcie-frac 0.25` Rollout & DFlash2/MoEShift Audit)
 
 ### Added & Fixed
