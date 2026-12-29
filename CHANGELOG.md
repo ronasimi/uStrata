@@ -18,7 +18,8 @@ All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6
 - **`--pcie-frac 0.25` Rollout (all 13 `agent-venus`/`qwen4`/`quasar`/`swift` profiles, plus `--prefill-mode auto` & `STRATA_Q4_CPU_IQ8=1` where missing):**
   - `agent-venus`: 3.3k PP `309.6 → 315.7 tok/s`, decode `18.2–19.8 → 19.3–20.7 tok/s` (`-1.55 s` wall).
   - `qwen4-swift-quasar`: 3.3k PP `319.1 → 324.1 tok/s`, decode `20.3–24.5 → 22.1–27.5 tok/s` (`+7–12%`, `-1.79 s` wall).
-  - `STRATA_PREFILL_CPU_SHARE=0.30` showed no gain over `auto` (kept `auto`).
+  - `STRATA_PREFILL_CPU_SHARE=0.30` showed no gain over `auto` (kept `auto` on smaller quants).
+- **`Agent-Venus` VAL-APEX 16 GiB RAM / 4 GB VRAM stability guard (`terminal/strata-agent-venus.json`):** Because `VAL-APEX-MiniPlus-V3` experts use `12.19 GiB` of host RAM (leaving `~1.0–1.2 GiB` free), set `STRATA_PREFILL_CPU_SHARE=0`, `--vram-reserve-mib 384` (`291 MiB` free VRAM after graph capture vs `98 MiB`), and `STRATA_PARTIAL_PIN_GIB=6.0` to eliminate `[TTM] Buffer eviction failed` swap thrashing on multi-thousand-token prompts (verified: `538 tok` PP `115.0 tok/s` / `20.4 tok/s` TG; `3,791 tok` PP `266.8 tok/s` / `18.9 tok/s` TG, `0` TTM/OOM events).
 
 ### Evaluated & Ruled Out on `gfx1034`
 - **MTP sweep (`agent-venus`):** Verified `--spec 3 --spec-min-p 0.50` (`37.80 s` wall, `73.1%` accept, `19.4–21.9 tok/s`) beats `--spec 4` (`38.67 s`) and `--spec-min-p 0.40` (`38.52–39.77 s`).
