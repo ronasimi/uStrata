@@ -40,13 +40,6 @@
   "auto",
   "--prompt-cache-tail",
   "--prompt-cache-spread",
-  "--control-vector-scaled",
-  "/home/ron/.models/qwen4-venus/venus-cvec-v2-pca.gguf:1.0",
-  "--control-vector-layer-range",
-  "10",
-  "34",
-  "--cvec-mode",
-  "project",
   "--conversation-cache-min-free-mib",
   "384"
  ],
@@ -54,7 +47,7 @@
  "tokenizer": "/home/ron/.models/packs/qwen4-venus-val-apex/tokenizer",
  "model_name": "agent-venus",
  "arch": "qwen4exp",
- "display_name": "Agent-Venus 35B-A3B VAL-APEX-MiniPlus-V3 (Q8_0 PLE, Venus MTP, cvec-v2, k8v4, Vision)",
+ "display_name": "Agent-Venus 35B-A3B VAL-APEX-MiniPlus-V3 (Q8_0 PLE, Venus MTP, k8v4, Vision)",
  "log": "/home/ron/repos/ministrata1034/terminal/strata-agent-venus.log",
  "lib_dirs": [
   "/opt/rocm/lib"
