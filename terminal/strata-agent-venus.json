@@ -35,7 +35,7 @@
   "--pcie-frac",
   "0.25",
   "--conversation-cache-mib",
-  "256",
+  "128",
   "--prefill-mode",
   "auto",
   "--prompt-cache-tail",
@@ -48,7 +48,7 @@
   "--cvec-mode",
   "project",
   "--conversation-cache-min-free-mib",
-  "384"
+  "768"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-venus-val-apex/tokenizer",
