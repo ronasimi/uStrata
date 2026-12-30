@@ -13804,27 +13804,96 @@ int main(int argc, char** argv) {
         };
         auto spill_live_direct = [&](const strata::core::ConversationView& view, const strata::core::SessionState& session,
                                      const strata::core::QsaState* draft, uint64_t est_bytes, const char* why) -> bool {
-            if (!spill_ready_meta((int64_t) view.ids.size(), est_bytes, why)) return false;
+            // Trim checkpoints before streaming to SSD: copying all 6 checkpoints at 80K+ context into `meta`
+            // can exceed 2 GiB of transient RAM and thrash 16 GiB hosts into swap/watchdog SIGABRT.
+            // Keep at most the single deepest checkpoint when RAM allows, otherwise spill live-only (`0` checkpoints).
+            const ConvCheckpoint* deepest = strata::core::session_deepest_checkpoint(view.checkpoints);
+            uint64_t all_ckpt_bytes = 0;
+            for (const auto& c : view.checkpoints) all_ckpt_bytes += (uint64_t) c.bytes();
+            const uint64_t deepest_bytes = deepest ? (uint64_t) deepest->bytes() : 0;
+
+            strata::core::SessionSaveLive sl;
+            {
+                strata::core::ConversationStateSizes z;
+                std::string sz_err;
+                uint64_t state = UINT64_MAX;
+                if (strata::core::conversation_session_sizes(g, session, z, sz_err)) {
+                    const uint64_t q = (uint64_t) std::max<int64_t>(session.qsa_alloc, 0);
+                    const uint64_t per = (uint64_t) z.tail + z.dead + z.block_pos;
+                    if (q == 0 || per <= (UINT64_MAX - z.gdn - z.ple) / q) state = z.gdn + z.ple + q * per;
+                }
+                sl.state_bytes = state;
+                sl.tokens = view.ids.size();
+                sl.images = view.images.size();
+                sl.kv_layers = (uint64_t) std::max<int64_t>(session.qsa_alloc, 0) + (draft ? 1 : 0);
+            }
+            // Transient SSD stream-spill releases its staging memory immediately when write returns;
+            // cap the floor at 256 MiB here so 16 GiB hosts with ~400-500 MiB free can still spill live-only cleanly without swapping.
+            const uint64_t floor = std::min<uint64_t>((uint64_t) o.conversation_cache_min_free_mib << 20, 256ull << 20);
+            constexpr uint64_t kDoubleBufExtra = 16ull << 20;   // second 16 MiB block in double-buffered FileSink
+            auto add_sat = [](uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; };
+            const uint64_t peak_ckpt = add_sat(strata::core::session_save_peak_bytes(deepest, sl), kDoubleBufExtra);
+            const uint64_t peak_live = add_sat(strata::core::session_save_peak_bytes(nullptr, sl), kDoubleBufExtra);
+
+            std::optional<strata::core::HostMemoryReading> mem;
+            auto admit_peak = [&](uint64_t need) {
+                mem = strata::core::sample_host_memory();
+                const std::optional<uint64_t> avail = mem ? std::optional<uint64_t>(mem->available) : std::nullopt;
+                return strata::core::conversation_memory_admit(avail, need, floor);
+            };
+
+            bool keep_deepest = deepest != nullptr && admit_peak(peak_ckpt);
+            if (!keep_deepest && deepest != nullptr) {
+                if (pools_budget.idle_bytes() > 0) pools_budget.shrink((size_t) -1);
+                (void) strata::core::release_free_heap();
+                keep_deepest = admit_peak(peak_ckpt);
+            }
+            bool allow_live = keep_deepest || admit_peak(peak_live);
+            if (!allow_live) {
+                if (pools_budget.idle_bytes() > 0) pools_budget.shrink((size_t) -1);
+                (void) strata::core::release_free_heap();
+                allow_live = admit_peak(peak_live);
+            }
+            if (!allow_live) {
+                std::fprintf(stderr, "strata serve: conversation cache: skip stream-spill %zu tokens (%s): "
+                                     "not enough RAM (%llu MiB plus %lld MiB floor needed, %llu MiB available)\n",
+                             view.ids.size(), why,
+                             (unsigned long long) (peak_live == UINT64_MAX ? 0 : (peak_live >> 20)),
+                             (long long) o.conversation_cache_min_free_mib,
+                             (unsigned long long) (mem ? (mem->available >> 20) : 0));
+                return false;
+            }
+
+            const uint64_t kept_ckpt_bytes = keep_deepest ? deepest_bytes : 0;
+            const uint64_t dropped_bytes = all_ckpt_bytes > kept_ckpt_bytes ? all_ckpt_bytes - kept_ckpt_bytes : 0;
+            const uint64_t spill_est = est_bytes > dropped_bytes ? est_bytes - dropped_bytes : est_bytes;
+            if (!spill_ready_meta((int64_t) view.ids.size(), spill_est, why)) return false;
+
             try {
+                std::vector<ConvCheckpoint> disk_checks;
+                if (keep_deepest && deepest != nullptr) disk_checks.push_back(*deepest);
+                const strata::core::ConversationView spill_view{view.ids, view.images, disk_checks, view.cvec};
                 strata::core::SavedConversation meta;
                 std::vector<strata::core::SessionKvSource> sources;
                 std::string e;
                 const auto t0 = Clock::now();
-                if (!strata::core::conversation_snapshot_sources(meta, sources, view, session, g, draft, e)) {
+                strata::core::progress_beat();
+                if (!strata::core::conversation_snapshot_sources(meta, sources, spill_view, session, g, draft, e)) {
                     std::fprintf(stderr, "strata serve: conversation cache: could not stream-spill %zu tokens (%s): %s\n",
                                  view.ids.size(), why, e.c_str());
                     return false;
                 }
+                strata::core::progress_beat();
                 uint64_t serial = 0;
-                const bool ok = spill_id && spill.put_streamed(meta, sources, est_bytes, *spill_id, e, &serial);
+                const bool ok = spill_id && spill.put_streamed(meta, sources, spill_est, *spill_id, e, &serial);
                 const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
                 if (ok) {
                     if (const auto en = spill.find(serial)) {
                         std::lock_guard<std::mutex> lk(spill_cost_mu);
                         spill_cost.saw_write(en->bytes, ms);
                     }
-                    std::fprintf(stderr, "strata serve: conversation cache: spilled %zu tokens directly to the SSD tier (%s) in %.1f ms; "
-                                         "on SSD %zu, %llu MiB\n", view.ids.size(), why, ms, spill.size(),
+                    std::fprintf(stderr, "strata serve: conversation cache: spilled %zu tokens directly to the SSD tier (%s, %zu ckpt) in %.1f ms; "
+                                         "on SSD %zu, %llu MiB\n", view.ids.size(), why, disk_checks.size(), ms, spill.size(),
                                  (unsigned long long) (spill.bytes() >> 20));
                     return true;
                 }
@@ -18170,7 +18239,9 @@ int main(int argc, char** argv) {
                             sl.images = live_imgs.size();
                             sl.kv_layers = (uint64_t) std::max<int64_t>(ss.qsa_alloc, 0) + (session_draft ? 1 : 0);
                         }
-                        const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
+                        // Transient SSD stream-spill releases its staging memory immediately when write returns;
+            // cap the floor at 256 MiB here so 16 GiB hosts with ~400-500 MiB free can still spill live-only cleanly without swapping.
+            const uint64_t floor = std::min<uint64_t>((uint64_t) o.conversation_cache_min_free_mib << 20, 256ull << 20);
                         pools_budget.shrink((size_t) -1);   // (the park pools' idle memory goes back before the RAM checks of a session save)
                         if (o.session_save_reclaim) {
                             const auto freed = strata::core::session_save_reclaim(
@@ -18242,7 +18313,9 @@ int main(int argc, char** argv) {
                         // file size follows from them.  The RAM the parse needs at its peak is asked first.
                         strata::core::SessionReadLimits limits;
                         limits.progress = moving;
-                        const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
+                        // Transient SSD stream-spill releases its staging memory immediately when write returns;
+            // cap the floor at 256 MiB here so 16 GiB hosts with ~400-500 MiB free can still spill live-only cleanly without swapping.
+            const uint64_t floor = std::min<uint64_t>((uint64_t) o.conversation_cache_min_free_mib << 20, 256ull << 20);
                         pools_budget.shrink((size_t) -1);   // (the park pools' idle memory goes back before the RAM checks of a session load)
                         limits.admit = [floor, &o](uint64_t need, std::string& why) {
                             const auto mem = strata::core::sample_host_memory();
@@ -19079,7 +19152,9 @@ int main(int argc, char** argv) {
                     std::string why;
                     try {
                         strata::core::SessionReadLimits limits;
-                        const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
+                        // Transient SSD stream-spill releases its staging memory immediately when write returns;
+            // cap the floor at 256 MiB here so 16 GiB hosts with ~400-500 MiB free can still spill live-only cleanly without swapping.
+            const uint64_t floor = std::min<uint64_t>((uint64_t) o.conversation_cache_min_free_mib << 20, 256ull << 20);
                         pools_budget.shrink((size_t) -1);
                         limits.admit = [floor, &o](uint64_t need, std::string& w) {
                             const auto mem = strata::core::sample_host_memory();
