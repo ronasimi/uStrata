@@ -183,7 +183,7 @@ def main():
     mape = sum(abs(r["error_pct"]) for r in val) / len(val)
     max_err = max(abs(r["error_pct"]) for r in val)
 
-    base = HWConfig("Baseline (turing: PCIe 3.0 x4, i7-4790, 811 slots)", 3.192, 8.07, 811, 0.25)
+    base = HWConfig("Baseline (ratatoskr: PCIe 3.0 x4, i7-4790, 811 slots)", 3.192, 8.07, 811, 0.25)
     base_tg = predict_tg(base)["tg_tps"]
 
     scenarios = [

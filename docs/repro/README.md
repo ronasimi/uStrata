@@ -1,6 +1,6 @@
 # Headline Benchmark Reproducibility Bundle (`docs/repro/`)
 
-This bundle captures the exact configuration, environment, checksums, and raw JSON outputs for the Round 6 verified headline benchmarks on `turing` (`gfx1034` RX 6400 4 GB + Intel i7-4790 + 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0).
+This bundle captures the exact configuration, environment, checksums, and raw JSON outputs for the Round 6 verified headline benchmarks on `ratatoskr` (`gfx1034` RX 6400 4 GB + Intel i7-4790 + 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0).
 
 ## Contents
 

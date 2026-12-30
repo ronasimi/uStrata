@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lightweight native Streamable-HTTP MCP server for turing (Pi-like ~/workspace tools + web_fetch/web_search).
+"""Lightweight native Streamable-HTTP MCP server for ratatoskr (Pi-like ~/workspace tools + web_fetch/web_search).
 
 - Pure Python 3 stdlib (~20-30 MiB RSS, zero Docker, zero GPU/VRAM usage).
 - Speaks MCP Streamable HTTP (2025-06-18) on POST /mcp + GET /health.
@@ -30,17 +30,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-HOST = os.environ.get("TURING_MCP_HOST", "0.0.0.0")
-PORT = int(os.environ.get("TURING_MCP_PORT", "8930"))
-MEDIA_PORT = int(os.environ.get("TURING_MEDIA_PORT", "8932"))
-ADVERTISE_IP = os.environ.get("TURING_ADVERTISE_IP", "192.168.1.101")
-MEDIA_CACHE_DIR = Path(os.environ.get("TURING_MEDIA_CACHE", "/tmp/turing-cast-cache"))
+HOST = os.environ.get("RATATOSKR_MCP_HOST") or os.environ.get("TURING_MCP_HOST", "0.0.0.0")
+PORT = int(os.environ.get("RATATOSKR_MCP_PORT") or os.environ.get("TURING_MCP_PORT", "8930"))
+MEDIA_PORT = int(os.environ.get("RATATOSKR_MEDIA_PORT") or os.environ.get("TURING_MEDIA_PORT", "8932"))
+ADVERTISE_IP = os.environ.get("RATATOSKR_ADVERTISE_IP") or os.environ.get("TURING_ADVERTISE_IP", "192.168.1.101")
+MEDIA_CACHE_DIR = Path(os.environ.get("RATATOSKR_MEDIA_CACHE") or os.environ.get("TURING_MEDIA_CACHE", "/tmp/ratatoskr-cast-cache"))
 MEDIA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-WORKSPACE = Path(os.environ.get("TURING_MCP_WORKSPACE", "/home/ron/workspace")).resolve()
+WORKSPACE = Path(os.environ.get("RATATOSKR_MCP_WORKSPACE") or os.environ.get("TURING_MCP_WORKSPACE", "/home/ron/workspace")).resolve()
 WORKSPACE.mkdir(parents=True, exist_ok=True)
-MEMORY_FILE = Path(os.environ.get("TURING_MCP_MEMORY", str(Path.home() / ".local/share/turing-mcp/memory.json")))
+MEMORY_FILE = Path(os.environ.get("RATATOSKR_MCP_MEMORY") or os.environ.get("TURING_MCP_MEMORY", str(Path.home() / ".local/share/ratatoskr-mcp/memory.json")))
 MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-KIWIX_URL = os.environ.get("TURING_KIWIX_URL", "http://127.0.0.1:8931").rstrip("/")
+KIWIX_URL = (os.environ.get("RATATOSKR_KIWIX_URL") or os.environ.get("TURING_KIWIX_URL", "http://127.0.0.1:8931")).rstrip("/")
 
 ALLOWED_NETS = [
     ipaddress.ip_network("127.0.0.0/8"),
@@ -52,7 +52,7 @@ MEDIA_ALLOWED_NETS = ALLOWED_NETS + [
 ]
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "turing-mcp", "version": "1.0.0"}
+SERVER_INFO = {"name": "ratatoskr-mcp", "version": "1.0.0"}
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:134.0) Gecko/20100101 Firefox/134.0"
 
 
@@ -1355,7 +1355,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "key": {"type": "string", "description": "Short unique memory key (e.g. 'hardware-turing', 'music-taste')"},
+                "key": {"type": "string", "description": "Short unique memory key (e.g. 'hardware-ratatoskr', 'music-taste')"},
                 "content": {"type": "string", "description": "Fact or preference to remember"},
                 "tags": {"type": "array", "items": {"type": "string"}, "description": "Optional tags"},
             },
@@ -1466,7 +1466,7 @@ class McpHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        sys.stderr.write(f"[turing-mcp] {self.client_address[0]} - {fmt % args}\n")
+        sys.stderr.write(f"[ratatoskr-mcp] {self.client_address[0]} - {fmt % args}\n")
         sys.stderr.flush()
 
     def _send_json(self, status: int, obj: Any, extra_headers: dict[str, str] | None = None) -> None:
@@ -1556,7 +1556,7 @@ class MediaHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        sys.stderr.write(f"[turing-media] {self.client_address[0]} - {fmt % args}\n")
+        sys.stderr.write(f"[ratatoskr-media] {self.client_address[0]} - {fmt % args}\n")
         sys.stderr.flush()
 
     def _allowed(self) -> bool:
@@ -1653,9 +1653,9 @@ class MediaHandler(BaseHTTPRequestHandler):
 def main() -> None:
     media_srv = ThreadingHTTPServer((HOST, MEDIA_PORT), MediaHandler)
     threading.Thread(target=media_srv.serve_forever, daemon=True).start()
-    sys.stderr.write(f"[turing-media] listening on http://{HOST}:{MEDIA_PORT}/media/ (cache={MEDIA_CACHE_DIR})\n")
+    sys.stderr.write(f"[ratatoskr-media] listening on http://{HOST}:{MEDIA_PORT}/media/ (cache={MEDIA_CACHE_DIR})\n")
     srv = ThreadingHTTPServer((HOST, PORT), McpHandler)
-    sys.stderr.write(f"[turing-mcp] listening on http://{HOST}:{PORT}/mcp (workspace={WORKSPACE})\n")
+    sys.stderr.write(f"[ratatoskr-mcp] listening on http://{HOST}:{PORT}/mcp (workspace={WORKSPACE})\n")
     sys.stderr.flush()
     srv.serve_forever()
 

@@ -7,7 +7,7 @@
   "exe": "/home/ron/repos/llama.cpp-dory/build-hip/bin/llama-server",
   "cwd": "/home/ron/repos/llama.cpp-dory",
   "args": [
-    "-m", "/home/ron/.models/dory2/NVIDIA-Nemotron-Labs-Dory2.0-4B-Q4_K_M-turing.gguf",
+    "-m", "/home/ron/.models/dory2/NVIDIA-Nemotron-Labs-Dory2.0-4B-Q4_K_M-ratatoskr.gguf",
     "--alias", "dory2-4b-k4",
     "--host", "127.0.0.1",
     "--port", "8091",

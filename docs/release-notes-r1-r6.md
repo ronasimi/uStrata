@@ -20,7 +20,7 @@
 - **Stability:** 4-hour soak + concurrency (2 & 4 simultaneous requests) + mid-prefill/mid-decode cancellation + 16k/32k LM + model-switch stress matrix: `0` GPU faults, `0` memory leaks, `-0.39%` TG drift.
 
 ## Known Limits
-- **Single-host measurements:** All Round 1–6 numbers were collected on one headless Linux host (`turing`: i7-4790 Haswell 4C/8T, 16 GB DDR3, RX 6400 `gfx1034`, PCIe 3.0 ×4, ROCm 10.2 / rocBLAS 5.8.0).
+- **Single-host measurements:** All Round 1–6 numbers were collected on one headless Linux host (`ratatoskr`: i7-4790 Haswell 4C/8T, 16 GB DDR3, RX 6400 `gfx1034`, PCIe 3.0 ×4, ROCm 10.2 / rocBLAS 5.8.0).
 - **Hardware-specific optimizations:** The Round 3 Port-5 AVX2 rebalancing (`4116b49`) specifically targets Intel Haswell's single-port shuffle bottleneck and should be re-evaluated on newer x86 microarchitectures (Zen 4/5, Golden Cove+).
 - **16 GB RAM floor:** 128k `--kv int8` requires `11,061 MiB` (`10.80 GiB`) of pinned KFD RAM (`amdgpu.gttsize=12288 ttm.pages_limit=3145728` and `RLIMIT_MEMLOCK=unlimited`). Systems with `<16 GB` RAM must reduce `--max-context` or use `--kv q4_0` / `--mmap-experts`.
 - **Single-request decode ceiling:** At batch=1 on this hardware, decode is CPU-straggler-bound in `66.9%` of layers (`97.01%` 4-core parallel efficiency) and prefill is `99.4%` GPU compute-bound under the RX 6400's 43 W VBIOS cap.

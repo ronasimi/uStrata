@@ -6,9 +6,9 @@ Everything in this directory is **strictly opt-in** — `serve/server.py` does n
 
 ### 1. Native Streamable-HTTP MCP Server (`strata_local_mcp.py`, ~28 MiB RSS, zero Docker)
 Listens on `0.0.0.0:8930/mcp` (LAN-only: `127.0.0.0/8`, `192.168.1.0/24`, `::1`) and exposes:
-- **Sandboxed `~/workspace` tools:** `read`, `write`, `edit`, `list_dir`, `find`, `grep`, `bash` (all paths strictly jailed inside `TURING_MCP_WORKSPACE`).
+- **Sandboxed `~/workspace` tools:** `read`, `write`, `edit`, `list_dir`, `find`, `grep`, `bash` (all paths strictly jailed inside `RATATOSKR_MCP_WORKSPACE`).
 - **Web search & fetch:** `web_search` (keyless DuckDuckGo) and `web_fetch` (SSRF-protected public HTTP/HTTPS text extraction).
-- **Offline Wikipedia (via `kiwix-serve`):** `wiki_search` and `wiki_read` querying a local Kiwix `.zim` library (`TURING_KIWIX_URL`, default `http://127.0.0.1:8931`).
+- **Offline Wikipedia (via `kiwix-serve`):** `wiki_search` and `wiki_read` querying a local Kiwix `.zim` library (`RATATOSKR_KIWIX_URL`, default `http://127.0.0.1:8931`).
 - **Data-driven charts (`matplotlib`):** `make_chart` (`bar`, `barh`, `line`, `area`, `scatter`, `pie`, `hist`) saving high-DPI PNGs to `~/workspace/charts/` and returning inline MCP `image/png` blocks.
 - **Google Cast & YouTube Music (`pychromecast`, `ytmusicapi`, `yt-dlp`, `ffmpeg`):** `cast_list`, `cast_status`, `cast_volume`, `cast_playback`, `cast_play_media`, `cast_play_song` — keeps persistent Cast connections and serves remuxed faststart `.m4a` audio on a dedicated media-only port (`8932`, read-only `/media/*`).
 
@@ -22,16 +22,16 @@ Completely offline using locally vendored Chart.js (`4.4.7`) and Mermaid (`11.4.
 
 ```bash
 # 1. Optional venv for matplotlib / pychromecast / ytmusicapi
-python3 -m venv ~/.local/share/turing-mcp-venv
-~/.local/share/turing-mcp-venv/bin/pip install matplotlib pychromecast ytmusicapi
+python3 -m venv ~/.local/share/ratatoskr-mcp-venv
+~/.local/share/ratatoskr-mcp-venv/bin/pip install matplotlib pychromecast ytmusicapi
 
 # 2. Copy and enable the systemd user services
-cp tools/mcp/strata-mcp.example.json ~/.config/turing-mcp/strata-mcp.json
-cp tools/mcp/strata-local-mcp.service.example ~/.config/systemd/user/turing-mcp.service
+cp tools/mcp/strata-mcp.example.json ~/.config/ratatoskr-mcp/strata-mcp.json
+cp tools/mcp/strata-local-mcp.service.example ~/.config/systemd/user/ratatoskr-mcp.service
 systemctl --user daemon-reload
-systemctl --user enable --now turing-mcp.service
+systemctl --user enable --now ratatoskr-mcp.service
 
 # 3. Pass --mcp-config to serve/server.py
 python serve/server.py --engine strata --config strata-qwen4-swift-quasar.json \
-  --port 8080 --host 0.0.0.0 --mcp-config ~/.config/turing-mcp/strata-mcp.json
+  --port 8080 --host 0.0.0.0 --mcp-config ~/.config/ratatoskr-mcp/strata-mcp.json
 ```

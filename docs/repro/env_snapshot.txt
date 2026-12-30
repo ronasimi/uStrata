@@ -1,6 +1,6 @@
 # uStrata Round 6 Phase 0 Reproducibility Environment Snapshot
 date: 2026-12-20
-host: turing (Arch Linux x86_64)
+host: ratatoskr (Arch Linux x86_64)
 baseline_commit: 699c2e9f74182b6f21b37f8bff1ccb36c91b3b0d
 kernel: 7.3.9-arch1-1
 cmdline: root=PARTUUID=aee9fe3b-ad0b-4b15-9657-426cac7293c2 zswap.enabled=0 rw rootfstype=ext4 mitigations=off pcie_aspm=off amdgpu.ppfeaturemask=0xffffffff amdgpu.gttsize=12288 ttm.pages_limit=3145728 ttm.page_pool_size=3145728 transparent_hugepage=madvise nowatchdog intel_idle.max_cstate=2
