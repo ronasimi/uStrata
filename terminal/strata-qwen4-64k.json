@@ -40,7 +40,7 @@
   "--prompt-cache-tail",
   "--prompt-cache-spread",
   "--conversation-cache-min-free-mib",
-  "384"
+  "768"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-quasar-q2kxl/tokenizer",

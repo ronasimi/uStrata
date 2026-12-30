@@ -43,7 +43,7 @@
   "--lora",
   "/home/ron/.models/qwen4/Qwen4-35B-A3B-pi-adapted-lora-F16.gguf",
   "--conversation-cache-min-free-mib",
-  "384"
+  "768"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-swift-quasar-q2kxl/tokenizer",
