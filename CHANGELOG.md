@@ -2,6 +2,15 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [1.0.3] - 2026-12-29 (Long-Context & Multi-Turn Layer-Major Borrow Cliff Fix)
+
+### Fixed & Optimized
+- **Eliminated `1,024..3,071`-token `STRATA_LM_BORROW` prefill cliff (`engine/src/program/generate.cpp`):**
+  - Lowered the `STRATA_LM_BORROW` (`set_lm_borrow`) activation threshold from hardcoded `tokens >= 3072` to `std::max<int64_t>(lm_borrow_min, 2 * want_p)` (`1,024` tokens by default, matching `Prefill::lm_prepare`'s `min_s = 2 * m.T`; overrideable via `STRATA_LM_BORROW_MIN`).
+  - Previously, `1,024..3,071`-token prompts and multi-turn coding-agent deltas skipped `xcache` slot `[32, first)` borrowing and relied on unallocated free VRAM (`free_b - 96 MiB`). Once long-context QSA buffers dropped free VRAM below `123 MiB` (around `~50K` context with `--vram-reserve-mib 256`, or from token `0` with `--vram-reserve-mib 128`), `layer-major` turned off completely and collapsed to `512`-token chunked prefill (`120.7 tok/s`); below `50K` context, `1,537..3,071`-token deltas split into two PCIe passes instead of one.
+  - Tracked `PfPart::lent_lm` across the `!p.lent.empty()` loan-reuse check so multi-segment prompts (e.g. short prefix segment followed by a `>= 1,024`-token segment) cleanly upgrade to `lm_borrow`, and cleared `set_lm_borrow(nullptr, 0)` inside `refill_wait()` when lent slots are restored from the host arena before decode.
+  - **Verified on `turing` (`gfx1034`, `agent-venus` VAL-APEX 128K):** `2,711`-token multi-turn delta ran in **1 `layer-major` super-chunk at `273.3 tok/s` (`9.92 s`, `286.6 tok/s` `lm_run`) vs `120.7 tok/s` (`23.80 s`) before (`2.26×` faster)** with full decode expert-cache hit rate restored (`44.7%` + `8.3%` PCIe); `2,345` cold tokens ran at **`261.1 tok/s`** (`280.3 tok/s` `lm_run`), and `4,985` cold tokens ran at **`333.9 tok/s`** (`345.1 tok/s` `lm_run`).
+
 ## [1.0.2] - 2026-12-29 (P0/P1 Scheduling Uplift: HIP Poly Doorbell, Gemma 4 VRAM/Threading, Double-Buffered Spill & HTTP Proxy Hardening)
 
 ### Added & Optimized (P0 — `strata_poly_lib`)

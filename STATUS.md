@@ -1,5 +1,8 @@
 # uStrata Uplift Status
 
+- **v1.0.3 (Long-Context & Multi-Turn `STRATA_LM_BORROW` Prefill Cliff Fix):** DONE.
+  - Lowered `STRATA_LM_BORROW` threshold in `engine/src/program/generate.cpp` from hardcoded `3,072` tokens to `std::max<int64_t>(lm_borrow_min, 2 * want_p)` (`1,024` tokens default, `STRATA_LM_BORROW_MIN` override), tracked `PfPart::lent_lm` for multi-segment loan upgrades, and cleared `set_lm_borrow(nullptr, 0)` on `refill_wait()`.
+  - Eliminated the `50K+`-context (and `--vram-reserve-mib 128`) `<123 MiB` free-VRAM cliff where `1,024..3,071`-token multi-turn agent deltas fell back to `512`-token chunked prefill (`120.7 tok/s`): verified **`2.26×` speedup** on `turing` (`agent-venus` `2,711`-token delta: **`273.3 tok/s` / `9.92 s`** vs `120.7 tok/s` / `23.80 s`; `2,345`-token cold: **`261.1 tok/s`**; `4,985`-token cold: **`333.9 tok/s`**, full decode cache hit rate intact).
 - **v1.0.2 (P0/P1 Scheduling Uplift — HIP Poly Doorbell, Gemma 4 VRAM/Threading, Double-Buffered Spill & HTTP Proxy Hardening):** DONE.
   - Enabled HIP coherent mapped-memory doorbell (`bell_on()` / `bell_serve()`) in `strata_poly_lib` + `--lookup 3` across all 4 Inkling 2 Mini profiles (**`+13.7%` TG** `12.10 → 13.76 tok/s`, peak `14.21`, `0` faults).
   - Reclaimed **`+88` VRAM expert slots (`257 → 345`, `+34.2%`)** on Gemma 4 26B via 128 MiB small-card staging, physical-core `poly::Workers` thread pinning (`--threads 5` without restricting lazy rocBLAS thread affinity), heat-ranked `STRATA_POLY_PIN_MAX_MIB=3072` layer selection, idle-gated `mapper_` unpinned-layer readahead, and `u`-over-`dr` `down`-projection loop inversion (**`+9.8%` TG** `25.50 → 28.00 tok/s`, peak `29.07`, `1K PP` `198.6 tok/s`, `13/13` `poly_cpu_iq8_test` PASS, `0` faults).

@@ -12101,6 +12101,7 @@ int main(int argc, char** argv) {
             int32_t first = -1;            // the first slot it may lend, for the chunk that was chosen
             int32_t first_now = -1;        // where its buffers are laid out now
             int64_t lent_chunk = 0;
+            bool lent_lm = false;
             std::vector<std::pair<int32_t, int32_t>> lent;
         };
         // bytes -> slots for one cache: exact when it knows its per-slot offsets (a native pack's blobs differ
@@ -19960,8 +19961,10 @@ int main(int argc, char** argv) {
                 for (const auto& [i, slot] : p.lent)
                     srcp->release(i / g.n_expert, i % g.n_expert);
 #endif
+                p.sp->set_lm_borrow(nullptr, 0);
                 p.lent.clear();
                 p.lent_chunk = 0;
+                p.lent_lm = false;
                 return true;
             };
             auto refill_one = [&](PfPart& p, std::string& e) -> bool {
@@ -20052,13 +20055,24 @@ int main(int argc, char** argv) {
                 const int64_t floor_t = Prefill::stream_all_min_tokens();
                 const bool tail_ok = tail_loan_on && pf_parts.size() == 1 && stages.empty() && !multi_gpu && !peer.valid() &&
                                      !o.prefill_head_alias && o.batch <= 1;
+                static const bool lm_borrow_on = [] {
+                    const char* v = std::getenv("STRATA_LM_BORROW");
+                    return v != nullptr && v[0] == '1';
+                }();
+                static const int64_t lm_borrow_min = [] {
+                    const char* v = std::getenv("STRATA_LM_BORROW_MIN");
+                    return v != nullptr && std::atoll(v) > 0 ? (int64_t) std::atoll(v) : (int64_t) 1024;
+                }();
                 for (PfPart& p : pf_parts) {
                     if (p.first < 0) continue;
                     if (!p.lent.empty()) {
+                        const bool need_lm_now = lm_borrow_on && p.cache != nullptr &&
+                                                 tokens >= std::max<int64_t>(lm_borrow_min, 2 * want) && tokens > want;
                         // its current loan already covers this: the chunk, and (a fused layout) the tail the segment's last
-                        // chunk needs when it is read in the loan's own chunks
-                        if (tail_ok && !dbg_tail_noreuse ? lr::reuse_ok(want, tokens, p.lent_chunk, p.sp->tail_room(), floor_t)
-                                                         : want <= p.lent_chunk) continue;
+                        // chunk needs when it is read in the loan's own chunks (and any layer-major borrow this segment needs)
+                        if ((!need_lm_now || p.lent_lm) &&
+                            (tail_ok && !dbg_tail_noreuse ? lr::reuse_ok(want, tokens, p.lent_chunk, p.sp->tail_room(), floor_t)
+                                                          : want <= p.lent_chunk)) continue;
                         // ONLY this participant's loan goes back: `refill` would return the other participants'
                         // loans too, and their buffers are still laid out in their caches - marking those slots
                         // resident again would hand the next window a prompt buffer in place of an expert
@@ -20144,12 +20158,10 @@ int main(int argc, char** argv) {
                         }
                     }
                     p.sp->set_lm_borrow(nullptr, 0);
+                    p.lent_lm = false;
                     int32_t evict_from = first;
-                    static const bool lm_borrow_on = [] {
-                        const char* v = std::getenv("STRATA_LM_BORROW");
-                        return v != nullptr && v[0] == '1';
-                    }();
-                    if (lm_borrow_on && tokens >= 3072 && tokens > want_p && p.cache != nullptr) {
+                    const int64_t lm_min_p = std::max<int64_t>(lm_borrow_min, 2 * want_p);
+                    if (lm_borrow_on && tokens >= lm_min_p && tokens > want_p && p.cache != nullptr) {
                         const int32_t lm_first = 32;
                         // With --kv-grow, VMM chunks in [kvg.lo, kvg.top) may be unmapped; never borrow across an unmapped hole.
                         int32_t lm_end = (kvg.on && kvg.from_cache && p.cache == &xcache)
@@ -20176,6 +20188,7 @@ int main(int argc, char** argv) {
                             if (lm_bytes >= (64ull << 20)) {
                                 p.sp->set_lm_borrow(p.cache->device_slot(lm_first), lm_bytes);
                                 evict_from = lm_first;
+                                p.lent_lm = true;
                             }
                         }
                     }
