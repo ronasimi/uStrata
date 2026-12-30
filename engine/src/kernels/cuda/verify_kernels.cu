@@ -1368,14 +1368,17 @@ __device__ __forceinline__ void strata_wait_flag_ge_bounded(const volatile uint3
     constexpr unsigned long long kWddmTdrEscapeNs = 1'200'000'000ull;
     const unsigned long long t0 = strata_now_ns();
     uint32_t iter = 0;
-    while (*flag < value) {
+    while (__hip_atomic_load(const_cast<uint32_t*>(flag), __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) < value) {
         strata_spin_pause();
         if ((++iter & 255u) == 0u && strata_now_ns() - t0 > kWddmTdrEscapeNs) break;
     }
+#elif defined(__HIP_DEVICE_COMPILE__) || defined(__HIPCC__)
+    while (__hip_atomic_load(const_cast<uint32_t*>(flag), __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) < value)
+        strata_spin_pause();
 #else
     while (*flag < value) strata_spin_pause();
-#endif
     __threadfence_system();
+#endif
 }
 
 __global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t value) {
