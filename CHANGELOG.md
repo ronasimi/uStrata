@@ -2,6 +2,13 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [Unreleased]
+
+### Optimized (Caldera RDNA 2 HIP Cherry-Picks — `strata_poly_lib`)
+- **System-scope HIP doorbell atomics (`engine/src/poly/kernels.cu`):** Replaced 3× `__threadfence_system()` + `volatile` polling in `bell_ring_kernel` / `bell_add_kernel` on HIP with `__hip_atomic_store(..., __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM)` and `__hip_atomic_load(..., __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM)` (eliminating 2 redundant full-L2 flushes per layer = 96/token on Inkling 2 Mini; verified on `ratatoskr` `1.5K`: `160.4 tok/s` PP, `12.3 tok/s` TG, `0` faults).
+- **16-byte aligned `ds_read_b128` LDS loads in Gemma 4 RDNA 2 FlashAttention (`engine/src/poly/hip_fa_r2d.cuh`):** Updated `VSTR` for `D=256` from `BC + 2` to `BC + 8` (`28 KiB <= 32 KiB`, preserving 2 WG/CU occupancy) and replaced 8× `ds_read_b32` with 2× `uint4` (`ds_read_b128`) on every `P × V` tile (verified on `ratatoskr`: `123.3–143.1 tok/s` 1.5K–6.1K PP, `24.1–26.4 tok/s` TG, `0` faults).
+- **Branchless `__builtin_amdgcn_perm` FP8 E4M3 dequant (`engine/src/poly/inkling2.cu`):** Replaced divergent `__constant__ float kE4m3Lut[256]` lookup in `e4m3_val()` with a zero-memory-traffic register-LUT converter (256/256 bit-exact parity, eliminating constant-cache waterfall stalls on `--kv fp8`).
+
 ## [1.0.3] - 2026-12-29 (Long-Context & Multi-Turn Layer-Major Borrow Cliff Fix)
 
 ### Fixed & Optimized

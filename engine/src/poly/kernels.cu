@@ -4091,6 +4091,17 @@ __global__ void bell_ring_kernel(const void* const* __restrict__ slots, const in
         return;
     }
     for (int i = threadIdx.x; i < n; i += blockDim.x) *(volatile float*) (hx + i) = x[i];
+#if defined(__HIP_DEVICE_COMPILE__) || defined(__HIPCC__)
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        *(volatile int32_t*) &bell->layer = layer;
+        *(volatile int32_t*) &bell->n = jobs;
+        const uint32_t s = ++seq[0];
+        // System-scope release store guarantees hx and job metadata are visible to the host before ring.
+        __hip_atomic_store(const_cast<uint32_t*>(&bell->ring), s, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+        seq[1] = s;
+    }
+#else
     __threadfence_system();   // the input and the jobs are the host's before the ring
     __syncthreads();
     if (threadIdx.x == 0) {
@@ -4102,6 +4113,7 @@ __global__ void bell_ring_kernel(const void* const* __restrict__ slots, const in
         __threadfence_system();
         seq[1] = s;
     }
+#endif
 }
 
 // One block: one thread asks the bell every half microsecond or so, the others sleep at the barrier (a spinning card
@@ -4110,16 +4122,24 @@ __global__ void bell_add_kernel(const ExpertBell* bell, const uint32_t* __restri
                                 float* __restrict__ acc, int n) {
     const uint32_t s = seq[1];
     if (s == 0) return;
-    if (threadIdx.x == 0)
+    if (threadIdx.x == 0) {
+#if defined(__HIP_DEVICE_COMPILE__) || defined(__HIPCC__)
+        while (__hip_atomic_load(const_cast<uint32_t*>(&bell->ack), __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) != s &&
+               !__hip_atomic_load(const_cast<uint32_t*>(&bell->abort), __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) {
+            __builtin_amdgcn_s_sleep(8);
+        }
+#else
         while (bell->ack != s && !bell->abort) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
             __nanosleep(500);
-#elif defined(__HIP_DEVICE_COMPILE__) || defined(__HIPCC__)
-            __builtin_amdgcn_s_sleep(8);
 #endif
         }
+#endif
+    }
     __syncthreads();
+#if !defined(__HIP_DEVICE_COMPILE__) && !defined(__HIPCC__)
     __threadfence_system();
+#endif
     for (int i = threadIdx.x; i < n; i += blockDim.x) acc[i] += *(volatile const float*) (hy + i);
 }
 

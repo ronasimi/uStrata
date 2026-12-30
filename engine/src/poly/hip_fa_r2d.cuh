@@ -110,7 +110,7 @@ fa_q8_r2d_kernel(const float* __restrict__ q,
     constexpr int BR = QW * 16;            // 32 for D=256, 16 for D=512
     constexpr int TOK = BR / G;            // 16 for D=256/G=2, 2 for D=512/G=8
     constexpr int BC = 16;                 // keys per tile (matches r2d_wmma_f16)
-    constexpr int VSTR = (D == 256) ? (BC + 2) : BC;  // 25 KiB LDS (D=256), 32 KiB exact (D=512)
+    constexpr int VSTR = (D == 256) ? (BC + 8) : BC;  // 16B-aligned for ds_read_b128: 28 KiB LDS (D=256), 32 KiB exact (D=512)
     constexpr int D_SLICE = 256;
     constexpr int DC = D_SLICE / 16;       // 16 chunks of 16 dims per wave
 
@@ -317,13 +317,9 @@ fa_q8_r2d_kernel(const float* __restrict__ q,
             const int d0 = d_base + dc * 16;
             v16hf v_frag;
             {
-                const _Float16* vp = smem.v + (d0 + l16) * VSTR;
-                uint32_t vu[8];
-#pragma unroll
-                for (int i = 0; i < 8; ++i) {
-                    vu[i] = *reinterpret_cast<const uint32_t*>(vp + 2 * i);
-                }
-                __builtin_memcpy(&v_frag, vu, 32);
+                const uint4* vp = reinterpret_cast<const uint4*>(smem.v + (d0 + l16) * VSTR);
+                const uint4 tmp[2] = {vp[0], vp[1]};
+                __builtin_memcpy(&v_frag, tmp, 32);
             }
             O[dc] = r2d_wmma_f16(v_frag, p_frag, O[dc]);
         }
