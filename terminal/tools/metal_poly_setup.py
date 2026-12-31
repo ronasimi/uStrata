@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tools.gguf_reader import GGUFFile
 
-Q8_FAMILIES = frozenset({"qwen36", "ornith", "tiel", "minicpmv"})
+Q8_FAMILIES = frozenset({"qwen36", "ornith", "tiel", "minicpmv", "minicpmo"})
 
 
 def add_arguments(parser):
@@ -29,7 +29,7 @@ def validate(a, poly_families):
     if requested(a) and a.family not in poly_families:
         raise ValueError("--metal-optimize, --no-metal-optimize, --metal-memory and --poly-kv require a strata-poly --family")
     if getattr(a, "poly_kv", None) == "q8_0" and a.family not in Q8_FAMILIES:
-        raise ValueError("--poly-kv q8_0 requires qwen36, ornith, tiel or minicpmv (Qwen35MoE)")
+        raise ValueError("--poly-kv q8_0 requires qwen36, ornith, tiel, minicpmv or minicpmo (Qwen35MoE)")
 
 
 def read_config(path):

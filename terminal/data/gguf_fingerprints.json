@@ -1505,5 +1505,85 @@
     "43bdc1b0cb764b5531d320816fb6004245256a414bfd55f1fdb69e3db42eaa57"
    ]
   }
+ },
+ "minicpmo/IQ2_XS": {
+  "engine": "strata-poly",
+  "archs": [
+   "qwen35moe"
+  ],
+  "files": [
+   "MiniCPM-o-5_5-IQ2_XS.gguf"
+  ],
+  "repo": "bartowski/MiniCPM-o-5_5-GGUF",
+  "pins": {
+   "MiniCPM-o-5_5-IQ2_XS.gguf": [
+    11264646560,
+    "7dd234c631fa4e5540a91499c38493ce292dbbcdae9369dfa5ce398ec815d0ba"
+   ]
+  }
+ },
+ "minicpmo/IQ2_M": {
+  "engine": "strata-poly",
+  "archs": [
+   "qwen35moe"
+  ],
+  "files": [
+   "MiniCPM-o-5_5-IQ2_M.gguf"
+  ],
+  "repo": "bartowski/MiniCPM-o-5_5-GGUF",
+  "pins": {
+   "MiniCPM-o-5_5-IQ2_M.gguf": [
+    13228856736,
+    "a0f2e0448584e0c77d5a64892fda6c7e052163e33fc4c5f0a0c55e04efb92137"
+   ]
+  }
+ },
+ "minicpmo/IQ3_XXS": {
+  "engine": "strata-poly",
+  "archs": [
+   "qwen35moe"
+  ],
+  "files": [
+   "MiniCPM-o-5_5-IQ3_XXS.gguf"
+  ],
+  "repo": "bartowski/MiniCPM-o-5_5-GGUF",
+  "pins": {
+   "MiniCPM-o-5_5-IQ3_XXS.gguf": [
+    15581083040,
+    "7032a6ae3823d780429231d0a7c141d7479159419b3c4ca0eb3f83718e51a64f"
+   ]
+  }
+ },
+ "minicpmo/IQ4_XS": {
+  "engine": "strata-poly",
+  "archs": [
+   "qwen35moe"
+  ],
+  "files": [
+   "MiniCPM-o-5_5-IQ4_XS.gguf"
+  ],
+  "repo": "bartowski/MiniCPM-o-5_5-GGUF",
+  "pins": {
+   "MiniCPM-o-5_5-IQ4_XS.gguf": [
+    19885159840,
+    "dd92b9dadc19a4bbfeb43a7430af18d2e957ad1eae734976e5584ac7c577fb65"
+   ]
+  }
+ },
+ "minicpmo/Q4_K_M": {
+  "engine": "strata-poly",
+  "archs": [
+   "qwen35moe"
+  ],
+  "files": [
+   "MiniCPM-o-5_5-Q4_K_M.gguf"
+  ],
+  "repo": "bartowski/MiniCPM-o-5_5-GGUF",
+  "pins": {
+   "MiniCPM-o-5_5-Q4_K_M.gguf": [
+    21143451040,
+    "3840a3868762f857499923c9e139c8797e1b6c3756217e19f6022a0e83427804"
+   ]
+  }
  }
 }

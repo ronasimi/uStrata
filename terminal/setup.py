@@ -140,6 +140,7 @@ HF_REVISIONS = {
     "LiquidAI/LFM2.5-24B-A2B-GGUF": "0912d33141f77e10705345a6732bfd83f0252fdc",                       # 2026-10-15
     "unsloth/flint-GGUF": "20468edfc38ab43d6914cc88b08cbecb05d0fc62",                                 # 2026-10-21
     "openbmb/MiniCPM-V-4.7-35B-A3B-gguf": "77f6d8cb08b2b115ce27d2e2ac1359e126921689",                   # 2026-10-12
+    "bartowski/MiniCPM-o-5_5-GGUF": "a15246d8a155f2487361c4d7f4a8665e01540f61",                         # 2026-12-30
     "Hob-forge/Kolibri-1-GGUF": "40eaa5cf6cfca3afaf8b8832bac962652edb0bde",                              # 2026-10-08
     "maternion/Clover-35B-A3B-Preview-GGUF": "2077d69015d943d8a82fa80bf39b36cf080cd520",                 # 2026-10-28
     "IsValorum/Clover-35B-A3B-Preview-APEX-I-NanoPlus-V2.1-GGUF": "d22b8db8efc6dfe15df84264e2fae26fafe530bb",  # 2026-10-28
@@ -1244,6 +1245,36 @@ FAMILIES = {
                            (28513556672, "159ce7d2fe4aab95233096ad007c23d86d99dd6c4a20d3f7c31e990d09aa71b7"),
                            "mmproj-model-f16.gguf":
                            (1119575840, "bff3b688e14c300eca273092c37c50a0ddfcc2054e079af1a0480edeed5d20f1")}},
+    "minicpmo": {"title": "MiniCPM-o 5.5 35B-A3B", "by": "OpenBMB; quantized by bartowski",
+                 "about": "Qwen3.5-35B-A3B's architecture, OpenBMB's omni weights (text + image vision in Strata); "
+                         "11.3 GB at IQ2_XS fits 16 GB RAM, up to 21.1 GB Q4_K_M",
+                 "hf": hf("bartowski/MiniCPM-o-5_5-GGUF"), "file": "MiniCPM-o-5_5-{q}.gguf",
+                 "shards": 1, "tag": "minicpmo-", "name": "minicpm-o-5.5-35b-a3b", "engine": "poly", "vision": True,
+                 "experimental": True, "windows": True, "ran_on_gb": 4, "row_bytes": 26624, "batch_gb": 0.4,
+                 "mmproj_hf": hf("bartowski/MiniCPM-o-5_5-GGUF"), "mmproj": "mmproj-MiniCPM-o-5_5-f16.gguf",
+                 "vision_gb": 1.1, "vision_vram_gb": 2.0,
+                 "models": {"IQ2_XS": {"about": "2-bit imatrix experts: fits 16 GB RAM beside a 4 GB card",
+                                       "download_gb": 11.3, "ram_gb": 14, "arena_gb": 9.8, "vram_beside_gb": 3.4},
+                            "IQ2_M": {"about": "2-bit imatrix experts (higher quality than IQ2_XS)",
+                                      "download_gb": 13.2, "ram_gb": 16, "arena_gb": 11.7, "vram_beside_gb": 3.4},
+                            "IQ3_XXS": {"about": "3-bit imatrix experts",
+                                        "download_gb": 15.6, "ram_gb": 19, "arena_gb": 13.9, "vram_beside_gb": 3.4},
+                            "IQ4_XS": {"about": "4-bit imatrix experts",
+                                       "download_gb": 19.9, "ram_gb": 23, "arena_gb": 18.2, "vram_beside_gb": 3.4},
+                            "Q4_K_M": {"about": "4-bit experts (K-quant), 5- and 6-bit where they write",
+                                       "download_gb": 21.1, "ram_gb": 25, "arena_gb": 19.5, "vram_beside_gb": 3.4}},
+                 "sha256": {"MiniCPM-o-5_5-IQ2_XS.gguf":
+                           (11264646560, "7dd234c631fa4e5540a91499c38493ce292dbbcdae9369dfa5ce398ec815d0ba"),
+                           "MiniCPM-o-5_5-IQ2_M.gguf":
+                           (13228856736, "a0f2e0448584e0c77d5a64892fda6c7e052163e33fc4c5f0a0c55e04efb92137"),
+                           "MiniCPM-o-5_5-IQ3_XXS.gguf":
+                           (15581083040, "7032a6ae3823d780429231d0a7c141d7479159419b3c4ca0eb3f83718e51a64f"),
+                           "MiniCPM-o-5_5-IQ4_XS.gguf":
+                           (19885159840, "dd92b9dadc19a4bbfeb43a7430af18d2e957ad1eae734976e5584ac7c577fb65"),
+                           "MiniCPM-o-5_5-Q4_K_M.gguf":
+                           (21143451040, "3840a3868762f857499923c9e139c8797e1b6c3756217e19f6022a0e83427804"),
+                           "mmproj-MiniCPM-o-5_5-f16.gguf":
+                           (1118221344, "93cf63b9d7b6afda90d6447321e50a68c4d62e6dbb649d9ad41e8399588892f5")}},
     "ornith122": {"title": "Ornith 1.5 122B", "by": "ornith-ai; quantized by Unsloth",
                   "about": "on the strata-poly engine: one NVIDIA card, Linux or Windows; a 60 GB file, ~47 GB of RAM beside a 24 GB card; 5 sizes, images",
                   "hf": hf("unsloth/Ornith-1.5-122B-GGUF"), "file": "Ornith-1.5-122B-{q}.gguf",
@@ -10116,11 +10147,11 @@ def poly_verdict(d, ram, vram_gb, hip, windows=False) -> str:
 
 # --kv for a model of strata-poly (docs/Q8_KV.md): the formats its architecture's attention caches have beside
 # fp16, the default.  The other engine's own are STRATA_KV.
-POLY_KV = {"q8_0": ("qwen36", "ornith", "ornith122", "tiel", "minicpmv", "kolibri", "flint", "lfm25"),
+POLY_KV = {"q8_0": ("qwen36", "ornith", "ornith122", "tiel", "minicpmv", "minicpmo", "kolibri", "flint", "lfm25"),
            "int8": ("gemma4",), "int8k": ("gemma4",)}
 STRATA_KV = ("int8", "q4_0", "k8v4")
 # the strata-poly families --kv-streaming on gives --kv-resident (their engine streams the attention caches from RAM)
-POLY_KV_STREAMING = ("ornith122", "ornith", "qwen36", "tiel")
+POLY_KV_STREAMING = ("ornith122", "ornith", "qwen36", "tiel", "minicpmo")
 
 
 def poly_saved_kv(paths) -> str | None:
@@ -12365,7 +12396,7 @@ def main() -> int:
                          "Qwen3.6-35B-A3B on strata-poly, groot = Groot 19B-A3B (experimental; docs/models/groot.md), "
                          "clover = Clover-35B-A3B-Preview, ornith = "
                          "Ornith 1.5, gemma4 = Gemma 4 26B-A4B, tiel = Tiel Coder 35B-A3B, minicpmv = MiniCPM-V 4.7 "
-                         "35B-A3B, ornith122 = Ornith 1.5 122B (docs/BACKENDS.md), inkling = Inkling 2 Mini (experimental, text "
+                         "35B-A3B, minicpmo = MiniCPM-o 5.5 35B-A3B, ornith122 = Ornith 1.5 122B (docs/BACKENDS.md), inkling = Inkling 2 Mini (experimental, text "
                          "only; docs/models/inkling.md), qwen36-strata = Qwen3.6-35B-A3B on the Strata project's "
                          "own engine (UD-Q4_K_XL and up, 32 GB of RAM or more; pictures with --vision, several "
                          "requests at once with --parallel; docs/QWEN36.md), hy4-flash = Tencent Hy4-Flash on the Strata "

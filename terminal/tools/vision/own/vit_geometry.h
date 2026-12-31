@@ -60,7 +60,7 @@ struct VitGeometry {
     bool post_ln = false;             // inkling2v: a v.post_ln norm after the last layer (the file of 11-22 has none)
     bool mm_bias = false;             // inkling2v: biases on mm.1 and mm.2 (the file of 11-22 has none)
 
-    bool minicpmv() const { return projector == "minicpmv4_7"; }
+    bool minicpmv() const { return projector == "minicpmv4_7" || projector == "minicpmo5" || projector == "minicpmo5_5"; }
     bool inkling() const { return projector == "inkling2v"; }
     // tokens a patch grid gives: (w / merge) * (h / merge) for a w x h patch grid
     int align() const { return patch * merge; }   // image sides are multiples of this

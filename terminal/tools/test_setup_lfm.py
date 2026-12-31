@@ -69,6 +69,7 @@ class Batch(unittest.TestCase):
                 "tiel": ["UD-Q3_K_XL", "UD-IQ3_XXS", "UD-Q4_K_XL"],
                 "ornith": ["APEX-I-COMPACT", "APEX-I-MINI", "APEX-I-QUALITY"],
                 "minicpmv": ["Q4_K_M", "mix_q3gud_im", "Q6_K"],
+                "minicpmo": ["IQ2_XS", "IQ2_M", "IQ3_XXS", "IQ4_XS", "Q4_K_M"],
                 "gemma4": ["UD-Q3_K_M", "UD-Q2_K_XL", "UD-Q4_K_M", "QAT-UD-Q4_K_XL"],
                 "kolibri": ["Q2_K"], "groot": ["Q4_K_M", "Q6_K", "Q8_0"]}
         for family, sizes in want.items():
