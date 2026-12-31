@@ -41,7 +41,9 @@
   "--prompt-cache-tail",
   "--prompt-cache-spread",
   "--conversation-cache-min-free-mib",
-  "384"
+  "384",
+  "--resident-budget-gib",
+  "10"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/uni-merge-qwen4/tokenizer",
