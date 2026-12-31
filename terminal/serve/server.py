@@ -4444,9 +4444,12 @@ class Service:
         # A template that writes the marker alone (MiniCPM-V 4.7's, like Gemma 4's) has no token before it to tell
         # an image's marker from the same text in a message: the first ones are the images (prepare()).
         # Inkling 2's template writes <|content_image|><|unused_200054|> in a block of its own: the rows take the second's place
+        # MiniCPM-o 5.5's template writes the multi-token marker (<image>./</image>) instead of <|image_pad|>
+        tpl_src = getattr(self.template, "source", VISION_START)
         self.image_marks = ("<|image|>", None, ("<|image>", "<image|>")) if self.call_format == "gemma" else \
             ("<|unused_200054|>", "<|content_image|>", None) if self.call_format == "inkling" else \
-            (IMAGE_PAD, VISION_START if VISION_START in getattr(self.template, "source", VISION_START) else None, None)
+            ("(<image>./</image>)", None, None) if "(<image>./</image>)" in tpl_src and IMAGE_PAD not in tpl_src else \
+            (IMAGE_PAD, VISION_START if VISION_START in tpl_src else None, None)
         # #567: a prompt re-encodes only what follows the last special token it shares with a recent prompt (the
         # same ids as a full encode: tools/strata_tokenizer.py PromptEncoder).  Tokenizers without resume points
         # encode in full.
@@ -6006,7 +6009,9 @@ class Service:
             def one(text):
                 return self.tok.encode(text, parse_special=True)[0]
 
-            pad, start = one(mark), one(before) if before else None
+            mark_ids = self.tok.encode(mark, parse_special=True)
+            pad = mark_ids[0] if len(mark_ids) == 1 else one(IMAGE_PAD)
+            start = one(before) if before else None
             # An image URL is downloaded first, outside the FIFO: under it, a slow server held every other request
             # for as long as urlopen waited.
             def fetch(src):
@@ -6037,17 +6042,33 @@ class Service:
             literal = self.tok.encode(mark, parse_special=False)
             begin, end = ([one(around[0])], [one(around[1])]) if around else ([], [])
             out, k = [], 0
-            for j, t in enumerate(ids):
-                if t == pad and (k < len(encoded) if start is None else j > 0 and ids[j - 1] == start):
-                    # more pairs than images: text parts that cut both markers apart (the literal marks keep whole ones text)
-                    if k == len(encoded):
-                        raise ValueError("the prompt and its images do not match")
-                    out += begin + [pad] * encoded[k][1] + end
-                    k += 1
-                elif t == pad:
-                    out += literal
-                else:
-                    out.append(t)
+            if len(mark_ids) > 1:
+                mlen, j = len(mark_ids), 0
+                while j < len(ids):
+                    if ids[j:j + mlen] == mark_ids and (k < len(encoded) if start is None else j > 0 and ids[j - 1] == start):
+                        if k == len(encoded):
+                            raise ValueError("the prompt and its images do not match")
+                        out += begin + [pad] * encoded[k][1] + end
+                        k += 1
+                        j += mlen
+                    elif ids[j:j + mlen] == mark_ids:
+                        out += literal
+                        j += mlen
+                    else:
+                        out.append(ids[j])
+                        j += 1
+            else:
+                for j, t in enumerate(ids):
+                    if t == pad and (k < len(encoded) if start is None else j > 0 and ids[j - 1] == start):
+                        # more pairs than images: text parts that cut both markers apart (the literal marks keep whole ones text)
+                        if k == len(encoded):
+                            raise ValueError("the prompt and its images do not match")
+                        out += begin + [pad] * encoded[k][1] + end
+                        k += 1
+                    elif t == pad:
+                        out += literal
+                    else:
+                        out.append(t)
             if k != len(encoded):
                 raise ValueError("the prompt and its images do not match")
             ids = out

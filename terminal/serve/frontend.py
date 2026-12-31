@@ -164,6 +164,8 @@ def _text_of(content) -> str:
 
 
 IMAGE_PARTS = ("image_url", "input_image", "image")
+VIDEO_PARTS = ("video_url", "video", "input_video")
+AUDIO_PARTS = ("input_audio", "audio_url", "audio")
 
 # Thinking levels.  Qwen4's chat template supports off, low, high (default) and xhigh (older templates also
 # accept high -> xhigh, but current Qwen4 GGUF templates reject "medium").  Map client "medium" -> "high"
@@ -216,8 +218,31 @@ def budget_effort(tokens) -> dict:
     return {"reasoning_effort": level}
 
 
+def _video_frames(part: dict) -> list[str]:
+    """Explicit frame list on a video content part (each frame a data:/http(s): URL, path, or image part dict)."""
+    frames = part.get("frames")
+    if frames is None:
+        v = part.get("video_url") or part.get("video")
+        if isinstance(v, dict):
+            frames = v.get("frames")
+    if not isinstance(frames, list):
+        return []
+    out = []
+    for f in frames:
+        if isinstance(f, str) and f:
+            out.append(f)
+        elif isinstance(f, dict):
+            src = _image_source(f) or f.get("url") or f.get("path") or ""
+            if src:
+                out.append(src)
+    return out
+
+
 def _has_image(content) -> bool:
-    return isinstance(content, list) and any(isinstance(p, dict) and p.get("type") in IMAGE_PARTS for p in content)
+    return isinstance(content, list) and any(
+        isinstance(p, dict) and (p.get("type") in IMAGE_PARTS or (p.get("type") in VIDEO_PARTS and _video_frames(p)))
+        for p in content
+    )
 
 
 def _image_source(part: dict) -> str:
@@ -238,7 +263,8 @@ def _image_source(part: dict) -> str:
 
 def _parts_of(content):
     """Message content for the template: a string when there is no image (unchanged behaviour), otherwise the
-    template's list form - text items and image items, in order - whose image items carry their source."""
+    template's list form - text items and image items, in order - whose image items carry their source.
+    A video part with an explicit `frames` list expands into one image item per frame."""
     if not _has_image(content):
         return _text_of(content)
     items = []
@@ -247,6 +273,9 @@ def _parts_of(content):
             continue
         if part.get("type") in IMAGE_PARTS:
             items.append({"type": "image", "source": _image_source(part)})
+        elif part.get("type") in VIDEO_PARTS:
+            for src in _video_frames(part):
+                items.append({"type": "image", "source": src})
         elif part.get("type") in TEXT_PARTS and "text" in part:
             items.append({"type": "text", "text": part.get("text", "")})
     return items
@@ -256,8 +285,8 @@ def _parts_of(content):
 # redacted_thinking is allowed only to be dropped without an error: another server's encrypted reasoning, which
 # carries nothing this server can read - the same reason responses.py's _reasoning_text gives for another server's
 # encrypted_content.
-ANTHROPIC_BLOCKS = ("text",) + IMAGE_PARTS + ("thinking", "tool_use", "tool_result", "redacted_thinking",
-                                               "tool_addition")
+ANTHROPIC_BLOCKS = ("text",) + IMAGE_PARTS + VIDEO_PARTS + ("thinking", "tool_use", "tool_result", "redacted_thinking",
+                                                             "tool_addition")
 
 
 def _check_parts(content, path: str, kinds):
@@ -311,6 +340,10 @@ THINK_TAGS = {"<think>": "\U000F0E01", "</think>": "\U000F0E02"}
 # the same special ids, so text with <|vision_start|><|image_pad|> before a picture took that picture's embeddings
 VISION_TAGS = {"<|vision_start|>": "\U000F0E03", "<|image_pad|>": "\U000F0E04", "<|vision_end|>": "\U000F0E05",
                "<|video_pad|>": "\U000F0E06"}
+# MiniCPM-o and other omni templates emit inline media tags (<image>./</image>, <audio>./</audio>, <|audio_*|>);
+# escape them in plain text so quoting them never collides with real media markers.
+MEDIA_LITERAL_TAGS = {"(<image>./</image>)": "\U000F0E0B", "<audio>./</audio>": "\U000F0E0C",
+                      "<|audio_start|>": "\U000F0E0D", "<|audio_pad|>": "\U000F0E0E", "<|audio_end|>": "\U000F0E0F"}
 # #2026: `</tool_call>` the same way.  A user asking for the string verbatim handed the model the real end-of-call token
 # (type 4, matched everywhere); it copied that token into its answer and the reply came back empty.  An assistant
 # message keeps its own: a client replaying the model's raw call text sends the tokens the model wrote.
@@ -319,7 +352,7 @@ VISION_TAGS = {"<|vision_start|>": "\U000F0E03", "<|image_pad|>": "\U000F0E04", 
 # writes the tool-result markers around a tool message itself; only the text inside a message is marked.
 TOOL_LITERAL_TAGS = {"</tool_call>": "\U000F0E07", "<tool_call>": "\U000F0E08", "<tool_response>": "\U000F0E09",
                      "</tool_response>": "\U000F0E0A"}
-LITERAL_TAGS = {**THINK_TAGS, **VISION_TAGS, **TOOL_LITERAL_TAGS}
+LITERAL_TAGS = {**THINK_TAGS, **VISION_TAGS, **TOOL_LITERAL_TAGS, **MEDIA_LITERAL_TAGS}
 THINK_MARKS = {v: k for k, v in LITERAL_TAGS.items()}
 CONTROL_MARK0 = 0xF0E10      # the control tokens' marks start here, clear of the two sets above
 
@@ -681,7 +714,7 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
         # an image is read in a user, tool or assistant message; the system prompt takes text only, as _text_of reads
         images = role in ("user", "tool", "assistant")
         content = _check_parts(m.get("content"), f"messages[{i}].content",
-                               TEXT_PARTS + IMAGE_PARTS if images else TEXT_PARTS)
+                               TEXT_PARTS + IMAGE_PARTS + VIDEO_PARTS if images else TEXT_PARTS)
         out = {"role": role, "content": _parts_of(content) if images else _text_of(content)}
         if role == "tool":
             out["_call_id"] = m.get("tool_call_id")
@@ -898,7 +931,7 @@ def anthropic_to_messages(req: dict, think_unasked: bool = True) -> tuple[list[d
                 # path's tool messages already do; a text-only result is one string, as before.
                 messages.append({"role": "tool", "content": _parts_of(_check_parts(
                     _tool_references(block.get("content"), deferred),
-                    f"messages[{i}].content[{j}].content", TEXT_PARTS + IMAGE_PARTS)),
+                    f"messages[{i}].content[{j}].content", TEXT_PARTS + IMAGE_PARTS + VIDEO_PARTS)),
                                  "_call_id": block.get("tool_use_id"),
                                  **({"tool_call_id": block["tool_use_id"]} if block.get("tool_use_id") else {})})
         if text or calls or reasoning or parts:
