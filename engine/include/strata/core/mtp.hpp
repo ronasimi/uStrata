@@ -328,6 +328,7 @@ private:
     std::vector<Tensor> tensors_;
     uint8_t* dense_ = nullptr;
     uint8_t* experts_ = nullptr;
+    void* experts_host_mapped_ = nullptr;    ///< STRATA_MTP_EXP_HOST=1: zero-copy mapped pinned host RAM (0 MiB VRAM)
     // the prompt room: the experts' pinned host snapshot, its size, and whether a prompt has taken their contents
     // (the block itself stays where it is - see experts_lend)
     void* experts_host_ = nullptr;

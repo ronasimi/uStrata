@@ -16,7 +16,7 @@
   "--prefill",
   "auto",
   "--kv-resident",
-  "20480",
+  "8192",
   "--ple-io",
   "direct",
   "--expert-profile",

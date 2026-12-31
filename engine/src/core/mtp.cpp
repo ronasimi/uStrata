@@ -195,7 +195,8 @@ MtpDrafter::~MtpDrafter() {
             if (t.kind == "q8_0") strata::kernels::native_q8_0_sm60_release(dense_ + t.off);
         cudaFree(dense_);
     }
-    if (owns_weights_ && experts_) cudaFree(experts_);
+    if (owns_weights_ && experts_host_mapped_) cudaFreeHost(experts_host_mapped_);
+    else if (owns_weights_ && experts_) cudaFree(experts_);
     if (experts_host_) cudaFreeHost(experts_host_);   // the prompt room's host snapshot (the device copy never left)
     if (state_arena_) cudaFree(state_arena_);
     if (arena_) cudaFree(arena_);
@@ -368,18 +369,34 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
             FILE* f;
             ~Closer() { if (f != nullptr) std::fclose(f); }
         } closer{f};
-        if (cudaMalloc((void**) &experts_, bytes) != cudaSuccess) { err = "mtp: the 512 experts do not fit in VRAM"; return false; }
+        const bool exp_host = std::getenv("STRATA_MTP_EXP_HOST") != nullptr &&
+                              std::atoi(std::getenv("STRATA_MTP_EXP_HOST")) != 0;
+        if (exp_host) {
+            if (cudaHostAlloc(&experts_host_mapped_, (size_t) bytes, cudaHostAllocMapped) != cudaSuccess ||
+                cudaHostGetDevicePointer((void**) &experts_, experts_host_mapped_, 0) != cudaSuccess) {
+                err = "mtp: STRATA_MTP_EXP_HOST=1 failed to allocate mapped pinned host memory";
+                return false;
+            }
+            if (std::fread(experts_host_mapped_, 1, (size_t) bytes, f) != (size_t) bytes) {
+                err = "mtp: experts.bin is truncated";
+                return false;
+            }
+            std::fprintf(stderr, "strata mtp: STRATA_MTP_EXP_HOST=1: %lld experts (%.0f MiB) in mapped pinned host RAM (0 MiB VRAM)\n",
+                         (long long) n_exp_, (double) bytes / (1024.0 * 1024.0));
+        } else {
+            if (cudaMalloc((void**) &experts_, bytes) != cudaSuccess) { err = "mtp: the 512 experts do not fit in VRAM"; return false; }
 #if !defined(_WIN32)
-        strata::platform::advise_willneed(fileno(f), 0, bytes);
+            strata::platform::advise_willneed(fileno(f), 0, bytes);
 #endif
-        std::vector<uint8_t> chunk(64u << 20);
-        for (uint64_t off = 0; off < bytes;) {
-            const uint64_t n = std::min<uint64_t>(chunk.size(), bytes - off);
-            if (std::fread(chunk.data(), 1, (size_t) n, f) != (size_t) n) { err = "mtp: experts.bin is truncated"; return false; }
-            cudaMemcpy(experts_ + off, chunk.data(), n, cudaMemcpyHostToDevice);
-            off += n;
+            std::vector<uint8_t> chunk(64u << 20);
+            for (uint64_t off = 0; off < bytes;) {
+                const uint64_t n = std::min<uint64_t>(chunk.size(), bytes - off);
+                if (std::fread(chunk.data(), 1, (size_t) n, f) != (size_t) n) { err = "mtp: experts.bin is truncated"; return false; }
+                cudaMemcpy(experts_ + off, chunk.data(), n, cudaMemcpyHostToDevice);
+                off += n;
+            }
+            vram_ += bytes;
         }
-        vram_ += bytes;
     }
     const char* required[] = {"fc_embedding.weight", "fc_hidden.weight", "self_attn.q_proj.weight", "self_attn.k_proj.weight",
                               "self_attn.v_proj.weight", "self_attn.o_proj.weight", "mlp.shared_expert.gate_proj.weight",
@@ -614,7 +631,7 @@ void MtpDrafter::record_top2(int j) {
 
 // ---- the prompt room (see the header): the 512 experts leave the device while a prompt is read, and come back
 uint64_t MtpDrafter::experts_bytes() const {
-    if (!owns_weights_ || g_ == nullptr || experts_ == nullptr) return 0;   // a shared drafter's experts are the owner's
+    if (!owns_weights_ || g_ == nullptr || experts_ == nullptr || experts_host_mapped_ != nullptr) return 0;   // a shared or host-mapped drafter's experts are not in VRAM to lend
     return (uint64_t) n_exp_ * strata::kernels::cpu::BLOB;
 }
 
