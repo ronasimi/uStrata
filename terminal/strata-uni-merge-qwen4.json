@@ -4,7 +4,7 @@
   "--pack",
   "/home/ron/.models/packs/uni-merge-qwen4",
   "--native",
-  "/home/ron/.models/uni-merge-qwen4/Uni-Merge-Qwen4-35B-A3B-General-10in1-VAL-APEX-MiniPlus-V3-00001-of-00002.gguf",
+  "/home/ron/.models/uni-merge-qwen4/phantomic12-Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
   "--ple-gguf",
   "/home/ron/.models/qwen4/Qwen4-35B-A3B-ngram-Q8_0.gguf",
   "--max-context",
@@ -26,7 +26,7 @@
   "--expert-cache",
   "auto",
   "--vram-reserve-mib",
-  "256",
+  "128",
   "--mtp",
   "/home/ron/.models/packs/uni-merge-qwen4/mtp",
   "--mtp-q4",
@@ -41,9 +41,7 @@
   "--prompt-cache-tail",
   "--prompt-cache-spread",
   "--conversation-cache-min-free-mib",
-  "384",
-  "--resident-budget-gib",
-  "10"
+  "384"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/uni-merge-qwen4/tokenizer",
@@ -52,7 +50,7 @@
   "uni-merge"
  ],
  "arch": "qwen4exp",
- "display_name": "Uni-Merge Qwen4 35B-A3B General-10in1 VAL-APEX-MiniPlus-V3 (Q8_0 PLE, Strata MTP, q4_0 KV, Vision)",
+ "display_name": "Uni-Merge Qwen4 35B-A3B General-10in1 GSQ-RCO Q2_K_XL (Q8_0 PLE, Strata MTP, q4_0 KV, Vision)",
  "log": "/home/ron/repos/ministrata1034/terminal/strata-uni-merge-qwen4.log",
  "lib_dirs": [
   "/opt/rocm/lib"
@@ -66,7 +64,7 @@
  "vision": {
   "exe": "/home/ron/repos/ministrata1034/terminal/build-vision/bin/strata-vision",
   "mmproj": "/home/ron/.models/uni-merge-qwen4/mmproj-Uni-Merge-Qwen4-35B-A3B-Q8_0.gguf",
-  "model": "/home/ron/.models/uni-merge-qwen4/Uni-Merge-Qwen4-35B-A3B-General-10in1-VAL-APEX-MiniPlus-V3-00001-of-00002.gguf",
+  "model": "/home/ron/.models/uni-merge-qwen4/phantomic12-Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
   "gpu": false,
   "max_tokens": 512,
   "idle_s": 30
