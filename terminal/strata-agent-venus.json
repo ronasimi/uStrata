@@ -23,6 +23,8 @@
   "direct",
   "--expert-profile",
   "/home/ron/.models/packs/qwen4-venus-quantwise/expert-profile.bin",
+  "--expert-profile-save",
+  "/home/ron/.models/packs/qwen4-venus-quantwise/expert-profile.bin",
   "--expert-cache",
   "auto",
   "--vram-reserve-mib",

@@ -21,6 +21,8 @@
   "direct",
   "--expert-profile",
   "/home/ron/.models/packs/qwen4-swift-quasar-q2kxl/expert-profile.bin",
+  "--expert-profile-save",
+  "/home/ron/.models/packs/qwen4-swift-quasar-q2kxl/expert-profile.bin",
   "--expert-cache",
   "auto",
   "--vram-reserve-mib",

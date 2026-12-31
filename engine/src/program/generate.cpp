@@ -21,6 +21,7 @@
 #include "strata/platform/io_priority.hpp"
 #include "strata/core/adapt_async_default.hpp"
 #include "strata/core/adapt_hysteresis.hpp"
+#include "strata/core/expert_survival.hpp"
 #include "strata/core/arch_defaults.hpp"
 #include "strata/core/prompt_checkpoint_grid.hpp"
 #include "strata/core/reader_room.hpp"
@@ -15699,8 +15700,14 @@ int main(int argc, char** argv) {
             a_pl_idle = nullptr;
             a_res_dirty = false;
         };
-        // #477: write the learned profile (between requests and at QUIT: a prompt's lent slots are back by then).
-        // A swap still in flight counts as done - its expert is resident once the copy lands.  `why`: for the log.
+        // #477 + cross-session survival tracking: write the learned profile (between requests and at QUIT: a prompt's
+        // lent slots are back by then) and persist <profile>.history so always-hot experts across sessions load first.
+        strata::core::ExpertSurvival survival;
+        const std::string survival_path = o.expert_profile_save.empty() ? std::string() : o.expert_profile_save + ".history";
+        if (!survival_path.empty()) survival.load(survival_path, g.n_layers, g.n_expert);
+        std::vector<uint8_t> survival_prev_r;
+        std::vector<double> survival_prev_h;
+        bool survival_session_counted = false;
         auto save_profile = [&](const char* why) {
             if (heat.empty()) return;
             std::vector<uint8_t> resident(host_res.size(), 0);
@@ -15708,13 +15715,18 @@ int main(int argc, char** argv) {
             for (const auto& p : pending) resident[(size_t) p.first] = 1;
             if (astate == AState::SwapIn)   // --adapt-async: the same for a round past its step 2
                 for (const ASwap& w : aswaps) resident[(size_t) w.layer * g.n_expert + w.in] = 1;
+            survival.record_session(resident, heat, survival_prev_r, survival_prev_h, survival_session_counted);
             std::string e;
-            const auto ranked = strata::core::rank_learned_profile(g.n_layers, g.n_expert, resident, heat,
-                                                                   profile_loaded);
-            if (strata::core::write_expert_profile(o.expert_profile_save, g.n_layers, g.n_expert, ranked, e))
-                std::fprintf(stderr, "strata serve: expert profile saved to %s (%s)\n", o.expert_profile_save.c_str(),
-                             why);
-            else
+            const auto ranked = survival.rank(resident, profile_loaded);
+            if (strata::core::write_expert_profile(o.expert_profile_save, g.n_layers, g.n_expert, ranked, e)) {
+                const bool hist_ok = survival.save(survival_path);
+                uint64_t always_hot = 0;
+                const uint64_t thresh = std::max<uint64_t>(1, (survival.sessions * 4 + 4) / 5);   // >= 80% of sessions
+                for (uint32_t s : survival.survived) if (s >= thresh) ++always_hot;
+                std::fprintf(stderr, "strata serve: expert profile saved to %s (%s; session #%llu, %llu experts >=80%% hot%s)\n",
+                             o.expert_profile_save.c_str(), why, (unsigned long long) survival.sessions,
+                             (unsigned long long) always_hot, hist_ok ? "" : ", history write failed");
+            } else
                 std::fprintf(stderr, "strata serve: the expert profile was not saved: %s\n", e.c_str());
             profile_saved_at = Clock::now();
         };
