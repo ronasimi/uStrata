@@ -67,13 +67,13 @@
   "model": "/home/ron/.models/uni-merge-qwen4/Uni-Merge-Qwen4-35B-A3B-General-10in1-VAL-APEX-MiniPlus-V3-00001-of-00002.gguf",
   "gpu": false,
   "max_tokens": 512,
-  "idle_s": 120
+  "idle_s": 30
  },
  "env": {
   "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
   "STRATA_PF_FEWROWS": "1",
   "STRATA_MTP_KEEP": "1",
-  "STRATA_PARTIAL_PIN_GIB": "8.0",
+  "STRATA_PARTIAL_PIN_GIB": "6.5",
   "STRATA_KV_HOST_DMA": "1",
   "STRATA_PREFILL_CPU_SHARE": "auto",
   "STRATA_EXP_MODE": "8",

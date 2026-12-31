@@ -64,7 +64,7 @@
   "model": "/home/ron/.models/qwen4-venus/Agent-Venus-35BA3B-VAL-APEX-MiniPlus-V3-nople.gguf",
   "gpu": false,
   "max_tokens": 512,
-  "idle_s": 120
+  "idle_s": 30
  },
  "env": {
   "STRATA_ROCBLAS_TUNING": "/home/ron/repos/ministrata1034/terminal/tools/hip",
