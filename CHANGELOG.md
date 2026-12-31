@@ -2,7 +2,24 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
-## [Unreleased]
+## [1.0.4] - 2026-12-31 (VRAM Cache Uplift, Cross-Session Expert Survival, MiniCPM-o 5.5, Uni-Merge & QuantWise v4.1)
+
+### Added (VRAM Caching, Multimodal, Models & Plugins)
+- **Cross-session VRAM expert survival tracker (`engine/include/strata/core/expert_survival.hpp`, `engine/src/core/expert_survival_test.cpp`, `engine/src/program/generate.cpp`, `terminal/tools/hot_experts.py`):**
+  - Persists `<pack>/expert-profile.bin.history` on periodic saves and clean shutdown/model switch (idempotently within each session so a long session counts once) and re-ranks `expert-profile.bin` by cross-session survival count → current residency → cumulative heat → prior rank so always-hot experts load into VRAM from turn 1.
+  - Enabled `--expert-profile-save` across all 12 active Qwen4/Swift/Agent-Venus/Uni-Merge configs (`expert_survival_test: OK`; 2-session verification on `agent-venus` confirmed `953/1,144` (`83.3%`) VRAM experts surviving `2/2` sessions).
+- **Proportional + additive LFU hysteresis for VRAM expert swaps (`engine/include/strata/core/adapt_hysteresis.hpp`, `engine/src/core/adapt_hysteresis_test.cpp`, `engine/src/program/generate.cpp`):**
+  - Replaced flat `+1.5` additive eviction margin with `max(adapt_min_gain, victim * adapt_hyst_frac)` (default `0.25`, configurable via `--adapt-hyst-frac` / `STRATA_ADAPT_HYST_FRAC`), preventing warm-expert ping-pong on multi-topic sessions (`adapt_hysteresis_test: OK`; `+1.4%` avg TG across 3 diverse topics on `ratatoskr`, 3/3 wins).
+- **Hyper-connection Q8 requantization rollout (`STRATA_HC_REQ8=1`, all Qwen4 configs):**
+  - Requantized BF16 hyper-connection projections to `int8 + fp32/32`, reclaiming `~280–300 MiB` VRAM (`+47%` more expert cache slots, up to `1,039–1,144` slots and `65–70%` decode cache hit rate; `qwen4-quasar` `26.0 avg / 29.2 peak tok/s`, `swift-quasar` `26.0 avg / 27.6 peak tok/s`).
+- **`MiniCPM-o 5.5 35B-A3B` + multi-token media template handling (`terminal/setup.py`, `terminal/serve/{server,frontend}.py`, `engine/include/strata/vision/vit_geometry.h`, `terminal/strata-minicpmo-5.5.json`):**
+  - Added `minicpmo-5.5` (`qwen35moe`, `bartowski/MiniCPM-o-5_5-GGUF` `IQ2_XS` + vision projector), multi-token `(<image>./</image>)` marker replacement, `MEDIA_LITERAL_TAGS` escaping, and `VIDEO_PARTS` frame expansion (`141/141` vision tests + `31/31` parser/frontend tests + live image & 2-frame video PASS; `225.9 tok/s` PP, `27.6 tok/s` TG).
+- **New & upgraded Qwen4/Swift models (`terminal/strata-*.json`):**
+  - Added `uni-merge-qwen4` (`phantomic12/Uni-Merge-Qwen4-35B-A3B-GSQ-RCO-GGUF` `Q2_K_XL` + `Strata_mtp` + `Q8_0` mmproj, `--spec 2` after `n=0..4` MTP sweep: **`252.9 tok/s` PP, `25.1 avg / 27.8 peak tok/s` TG**, `1,039` VRAM slots, vision verified).
+  - Upgraded `agent-venus` to `Kataguru-Agent-Venus-35BA3B-QuantWise-v4.1-Medium.gguf` (`13.37 GiB`) + compact `mmproj-Agent-Venus-35BA3B-Q8_0.gguf` (`586 MiB`, `idle_s: 30`) and removed `venus-cvec-v2-pca`: **`235.0 tok/s` PP (`+33.5%`), `25.4 avg / 28.8 peak tok/s` TG (`+12.9%`)**, `68.0–70.2%` VRAM cache hit rate.
+  - Upgraded Qwen4/Swift uncensored LoRA to `nchapman/Qwen4-35B-A3B-Heretic-LoRA` v2, stripped `qwen4-` prefix from Swift aliases, added `swift-heretic` (`Heretic:0.7`) and `swift-heretic-pi` (`Heretic:0.7 + Pi:0.8`), and removed 6 duplicate/orphaned Qwen4 configs (`strata-qwen4{,-64k,-nothink,-linux-optimal,-abliterated,-swift}.json`, aliasing `qwen4`/`swift` to `qwen4-quasar`/`swift-quasar`).
+- **Pi Roam inference monitor plugin (`plugins/pi-roam-inference-monitor/`):** Packaged the native Pi Roam v1 `ron.inference-monitor` plugin matching the `uStrata` Web UI `#monitor` layout (6-badge model card, 9-metric sparkline grid, 270° context donut gauge, `GaugeIcon` SVG, 17/17 tests PASS).
+- **Host rename (`turing` → `ratatoskr`):** Updated all repo references and configs.
 
 ### Fixed (`q4_lite` Long-Context Stability)
 - **Bounded `spill_live_direct()` RAM usage at 80K+ context (`engine/src/program/generate.cpp`):** Trimmed checkpoints before calling `conversation_snapshot_sources()` during direct-to-SSD conversation spills (keeping at most the single deepest checkpoint when RAM allows, falling back to `0`-checkpoint live-only spill, or cleanly skipping when `MemAvailable < peak + min(floor, 256 MiB)`) with `progress_beat()` heartbeats. Eliminates the 6-checkpoint `~2.5 GiB` RAM-copy explosion that previously thrashed 16 GiB hosts into `3.3 GiB` swap and tripped the 60 s watchdog (`SIGABRT`) when switching/compacting at 85K context (verified on `ratatoskr`: `0` swap growth, `DMESG_DELTA=0`, `0`-ckpt live spill in `248 ms`).
