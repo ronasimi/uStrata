@@ -39,7 +39,7 @@
   "--prompt-cache-tail",
   "--prompt-cache-spread",
   "--lora",
-  "/home/ron/.models/qwen4/Qwen4-35B-A3B-Uncensored-LoRA-F16.gguf:1.0",
+  "/home/ron/.models/qwen4/Qwen4-35B-A3B-Heretic-LoRA.gguf:1.0",
   "--lora",
   "/home/ron/.models/qwen4/Qwen4-35B-A3B-pi-adapted-lora-F16.gguf:0.8",
   "--lora",
@@ -59,7 +59,7 @@
   "qwen4-swift-stack"
  ],
  "arch": "qwen4exp",
- "display_name": "Swift-Qwen4 35B-A3B 4-LoRA Omni (Uncensored:1.0 + Pi:0.8 + Cyber:0.6 + SelfForge:0.6, QUASAR-QAT Q2_K_XL, Vision)",
+ "display_name": "Swift-Qwen4 35B-A3B 4-LoRA Omni (Heretic:1.0 + Pi:0.8 + Cyber:0.6 + SelfForge:0.6, QUASAR-QAT Q2_K_XL, Vision)",
  "log": "/home/ron/repos/ministrata1034/terminal/strata-qwen4-swift-omni.log",
  "lib_dirs": [
   "/opt/rocm/lib"
