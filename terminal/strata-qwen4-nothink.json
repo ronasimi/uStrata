@@ -74,7 +74,8 @@
   "STRATA_QSA_DP4A": "1",
   "STRATA_AUX_CPUS": "auto",
   "STRATA_SPEC_COST": "1",
-  "STRATA_MOE_SKIP": "fast"
+  "STRATA_MOE_SKIP": "fast",
+  "STRATA_HC_REQ8": "1"
  },
  "sampling": {
   "temperature": 0.7,

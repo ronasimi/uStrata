@@ -83,6 +83,7 @@
   "STRATA_Q4_CPU_IQ8": "1",
   "STRATA_HEAD_Q4": "1",
   "STRATA_SPEC_COST": "1",
-  "STRATA_MOE_SKIP": "light"
+  "STRATA_MOE_SKIP": "light",
+  "STRATA_HC_REQ8": "1"
  }
 }
