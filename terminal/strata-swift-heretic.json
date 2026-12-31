@@ -41,18 +41,16 @@
   "--prompt-cache-tail",
   "--prompt-cache-spread",
   "--lora",
-  "/home/ron/.models/qwen4/Qwen4-35B-A3B-Heretic-LoRA.gguf:1.0",
-  "--lora",
-  "/home/ron/.models/qwen4/Qwen4-35B-A3B-pi-adapted-lora-F16.gguf:0.8",
+  "/home/ron/.models/qwen4/Qwen4-35B-A3B-Heretic-LoRA.gguf:0.7",
   "--conversation-cache-min-free-mib",
   "384"
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-swift-quasar-q2kxl/tokenizer",
- "model_name": "swift-heretic-pi",
+ "model_name": "swift-heretic",
  "arch": "qwen4exp",
- "display_name": "Swift-Qwen4 35B-A3B Heretic v2 + Pi-Adapted 2-LoRA (Heretic:1.0 + Pi:0.8, QUASAR-QAT Q2_K_XL, Vision)",
- "log": "/home/ron/repos/ministrata1034/terminal/strata-swift-heretic-pi.log",
+ "display_name": "Swift-Qwen4 35B-A3B Heretic v2 LoRA (0.7, QUASAR-QAT Q2_K_XL, Q8_0 PLE, Dec-7 MTP, Vision)",
+ "log": "/home/ron/repos/ministrata1034/terminal/strata-swift-heretic.log",
  "lib_dirs": [
   "/opt/rocm/lib"
  ],
