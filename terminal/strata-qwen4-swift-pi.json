@@ -47,7 +47,7 @@
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-swift-quasar-q2kxl/tokenizer",
- "model_name": "qwen4-swift-pi",
+ "model_name": "swift-pi",
  "arch": "qwen4exp",
  "display_name": "Swift-Qwen4 35B-A3B Pi-Adapted LoRA + QUASAR-QAT Q2_K_XL (Q8_0 PLE, Dec-7 MTP, k8v4, Vision)",
  "log": "/home/ron/repos/ministrata1034/terminal/strata-qwen4-swift-pi.log",

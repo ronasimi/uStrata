@@ -53,10 +53,9 @@
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-swift-quasar-q2kxl/tokenizer",
- "model_name": "qwen4-swift-omni",
+ "model_name": "swift-omni",
  "aliases": [
-  "swift-omni",
-  "qwen4-swift-stack"
+  "swift-stack"
  ],
  "arch": "qwen4exp",
  "display_name": "Swift-Qwen4 35B-A3B 4-LoRA Omni (Heretic:1.0 + Pi:0.8 + Cyber:0.6 + SelfForge:0.6, QUASAR-QAT Q2_K_XL, Vision)",

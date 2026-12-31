@@ -45,7 +45,7 @@
  ],
  "cwd": "/home/ron/repos/ministrata1034/terminal",
  "tokenizer": "/home/ron/.models/packs/qwen4-swift/tokenizer",
- "model_name": "qwen4-swift",
+ "model_name": "swift",
  "arch": "qwen4exp",
  "display_name": "Swift-Qwen4 35B-A3B GSQ-RCO IQ2_S (Linux /dev/kfd Optimal + Vision)",
  "log": "/home/ron/repos/ministrata1034/terminal/strata-qwen4-swift.log",
