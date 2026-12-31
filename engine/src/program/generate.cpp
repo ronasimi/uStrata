@@ -20,6 +20,7 @@
 #include "strata/core/win_hip_risky.hpp"
 #include "strata/platform/io_priority.hpp"
 #include "strata/core/adapt_async_default.hpp"
+#include "strata/core/adapt_hysteresis.hpp"
 #include "strata/core/arch_defaults.hpp"
 #include "strata/core/prompt_checkpoint_grid.hpp"
 #include "strata/core/reader_room.hpp"
@@ -1044,8 +1045,10 @@ struct Options {
     int adapt_iv(int64_t rounds) const { return adapt_warm_every > 0 && rounds < adapt_warm_rounds ? adapt_warm_every : adapt_every; }   ///< the interval in force at verify round `rounds`
     float adapt_decay = 0.7f;   ///< the usage counts are multiplied by this after each adaptation (--adapt-decay)
     /// an expert is swapped into the VRAM tier only when its decayed routing count beats the one it replaces by more than
-    /// this (--adapt-min-gain; both the blocking and the asynchronous tier)
+    /// max(adapt_min_gain, victim * adapt_hyst_frac) (--adapt-min-gain, --adapt-hyst-frac / STRATA_ADAPT_HYST_FRAC)
     float adapt_min_gain = 1.5f;
+    float adapt_hyst_frac = strata::core::kDefaultAdaptHystFrac;
+    bool adapt_hyst_frac_given = false;
     /// --adapt-async 1 (--serve with the resident RAM mode; opt-in): the adaptive tier's rounds advance between verify
     /// windows on a helper thread instead of one window waiting for a whole round (see the tier in the --serve block).
     /// Not bit-exact run to run.  0 = the blocking tier.
@@ -4029,6 +4032,7 @@ int main(int argc, char** argv) {
         else if (a == "--adapt-every") { o.adapt_every = std::atoi(next("--adapt-every")); o.adapt_every_given = true; }
         else if (a == "--adapt-decay") o.adapt_decay = strata::program::adapt_decay_checked(std::atof(next("--adapt-decay")));   // #1284: outside 0..1 -> 0.7, said
         else if (a == "--adapt-min-gain") o.adapt_min_gain = (float) std::atof(next("--adapt-min-gain"));
+        else if (a == "--adapt-hyst-frac") { o.adapt_hyst_frac = strata::core::adapt_hyst_frac_checked(std::atof(next("--adapt-hyst-frac"))); o.adapt_hyst_frac_given = true; }
         else if (a == "--adapt-async") { o.adapt_async = std::atoi(next("--adapt-async")) != 0 ? 1 : 0; o.adapt_async_given = o.adapt_async; }
         else if (a == "--spec-min-p") o.spec_min_p = std::atof(next("--spec-min-p"));
         else if (a == "--stop-eos") o.stop_eos = true;
@@ -15106,8 +15110,9 @@ int main(int argc, char** argv) {
                 const size_t nc = std::min(cand.size(), vict.size());
                 std::partial_sort(vict.begin(), vict.begin() + (ptrdiff_t) nc, vict.end(),
                                   [](auto& a, auto& b) { return a.first < b.first; });
+                const float hyst = strata::core::adapt_hyst_frac_effective(o.adapt_hyst_frac, o.adapt_hyst_frac_given);
                 for (size_t i = 0; i < nc; ++i) {
-                    if (cand[i].first < vict[i].first + o.adapt_min_gain) break;
+                    if (!strata::core::adapt_swap_worth(cand[i].first, vict[i].first, o.adapt_min_gain, hyst)) break;
                     swaps.push_back({cand[i].first - vict[i].first, (int32_t) l, cand[i].second, vict[i].second});
                 }
             }
@@ -15388,8 +15393,9 @@ int main(int argc, char** argv) {
                 const size_t nc = std::min(cand.size(), vict.size());
                 std::partial_sort(vict.begin(), vict.begin() + (ptrdiff_t) nc, vict.end(),
                                   [](auto& a, auto& b) { return a.first < b.first; });
+                const float hyst = strata::core::adapt_hyst_frac_effective(o.adapt_hyst_frac, o.adapt_hyst_frac_given);
                 for (size_t i = 0; i < nc; ++i) {
-                    if (cand[i].first < vict[i].first + o.adapt_min_gain) break;
+                    if (!strata::core::adapt_swap_worth(cand[i].first, vict[i].first, o.adapt_min_gain, hyst)) break;
                     all.push_back({cand[i].first - vict[i].first, (int32_t) l, cand[i].second, vict[i].second});
                 }
             }
