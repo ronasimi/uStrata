@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "ron.inference-monitor",
+	"version": "0.1.0",
+	"title": "Inference monitor",
+	"description": "A native Pi Roam thing that polls a μStrata-compatible /metrics endpoint and shows live inference engine health, token speed, GPU use, cache use, and recent requests."
+}

@@ -1,0 +1,550 @@
+.monitor {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium, 16px);
+	inline-size: 100%;
+	max-inline-size: 1920px;
+	margin-inline: auto;
+	color: var(--semantic-color-text-primary);
+}
+
+.cardInner {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small, 10px);
+	padding: var(--semantic-dimension-space-padding-medium, 16px);
+	min-inline-size: 0;
+}
+
+.cardTitle {
+	font-size: 0.875rem;
+	font-weight: 600;
+	color: var(--semantic-color-text-primary);
+	line-height: 1.3;
+}
+
+.muted {
+	color: var(--semantic-color-text-secondary);
+}
+
+.small {
+	font-size: 0.78rem;
+}
+
+/* ---------------------------------------------------------------- state card */
+.stateHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small, 10px);
+	flex-wrap: wrap;
+}
+
+.stateLeft {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-medium, 14px);
+	flex-wrap: wrap;
+	min-inline-size: 0;
+}
+
+.stateRight {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small, 10px);
+	flex-wrap: wrap;
+	font-size: 0.78rem;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.connDot {
+	display: inline-block;
+	inline-size: 7px;
+	block-size: 7px;
+	border-radius: var(--semantic-dimension-radius-full, 999px);
+	background: var(--semantic-color-text-secondary);
+	vertical-align: middle;
+	margin-inline-end: 6px;
+}
+
+.connDot[data-conn="live"] {
+	background: var(--semantic-color-background-fill-primary-positive, #16a34a);
+}
+
+.connDot[data-conn="stale"] {
+	background: var(--semantic-color-border-warning, #d97706);
+}
+
+.connDot[data-conn="disconnected"] {
+	background: var(--semantic-color-background-fill-primary-negative, #dc2626);
+}
+
+.badges {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 9px;
+	border-radius: var(--semantic-dimension-radius-full, 999px);
+	font-size: 0.75rem;
+	font-weight: 500;
+	line-height: 1.4;
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-on-secondary-fill, var(--semantic-color-text-primary));
+	border: 1px solid var(--semantic-color-border-secondary);
+	white-space: nowrap;
+}
+
+.badges .badge {
+	opacity: 0.36;
+	transition: opacity 160ms ease;
+}
+
+.badges .badgeOn {
+	opacity: 1;
+}
+
+.badgeReading {
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-on-secondary-fill-information, var(--semantic-color-text-information));
+	border-color: var(--semantic-color-border-information);
+}
+
+.badgeGenerating {
+	background: var(--semantic-color-background-fill-secondary-positive);
+	color: var(--semantic-color-text-positive);
+	border-color: var(--semantic-color-border-positive);
+}
+
+.badgeQueued {
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	border-color: var(--semantic-color-border-warning);
+}
+
+.badgeError {
+	background: var(--semantic-color-background-fill-secondary-negative);
+	color: var(--semantic-color-text-on-secondary-fill-negative, var(--semantic-color-text-negative));
+	border-color: var(--semantic-color-border-negative);
+}
+
+.stateRow {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium, 14px);
+	font-size: 0.85rem;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	flex-wrap: wrap;
+}
+
+.progress {
+	inline-size: 100%;
+	block-size: 6px;
+	border-radius: var(--semantic-dimension-radius-full, 999px);
+	background: var(--semantic-color-background-fill-secondary);
+	overflow: hidden;
+}
+
+.progressBar {
+	block-size: 100%;
+	border-radius: inherit;
+	background: var(
+		--semantic-color-background-fill-primary,
+		var(--semantic-color-background-fill-data-viz-100, #2563eb)
+	);
+	transition: width 220ms ease;
+}
+
+.progress[data-tone="info"] .progressBar {
+	background: var(--semantic-color-background-fill-primary-information, #0284c7);
+}
+
+.progress[data-tone="warn"] .progressBar {
+	background: var(--semantic-color-border-warning, #d97706);
+}
+
+.progress[data-tone="danger"] .progressBar {
+	background: var(--semantic-color-background-fill-primary-negative, #dc2626);
+}
+
+/* ---------------------------------------------------------------- 9-card metrics grid */
+.metrics {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+	gap: var(--semantic-dimension-space-gap-small, 12px);
+}
+
+.metricCard {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 14px 16px;
+	min-inline-size: 0;
+	block-size: 100%;
+	box-sizing: border-box;
+}
+
+.metricLabel {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 0.78rem;
+	font-weight: 500;
+	color: var(--semantic-color-text-secondary);
+}
+
+.metricValue {
+	font-size: 1.7rem;
+	font-weight: 700;
+	line-height: 1.15;
+	letter-spacing: -0.02em;
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-primary);
+}
+
+.metricValue small {
+	font-size: 0.9rem;
+	font-weight: 500;
+	color: var(--semantic-color-text-secondary);
+	margin-inline-start: 4px;
+}
+
+.metricSub {
+	font-size: 0.76rem;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	min-block-size: 1.1em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.speedValues {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.speedValues > div {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+}
+
+.speedValues > div:last-child {
+	text-align: end;
+}
+
+.speedValues .metricValue {
+	font-size: clamp(1.2rem, 1.8vw, 1.65rem);
+}
+
+.speedRange {
+	margin-block-start: -2px;
+	font-size: 0.72rem;
+}
+
+.modelName {
+	font-size: 1.05rem;
+	font-weight: 700;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+	color: var(--semantic-color-text-primary);
+}
+
+.modelFacts {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 3px 12px;
+	font-size: 0.75rem;
+	align-items: baseline;
+	margin-block-start: auto;
+	padding-block-start: 6px;
+}
+
+.mfKey {
+	color: var(--semantic-color-text-secondary);
+}
+
+.mfVal {
+	text-align: end;
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-primary);
+}
+
+.mfWide {
+	grid-column: 1 / -1;
+}
+
+.spark {
+	display: block;
+	inline-size: 100%;
+	block-size: 32px;
+	margin-block-start: auto;
+	overflow: visible;
+	color: var(--semantic-color-background-fill-data-viz-100, var(--semantic-color-background-fill-primary, #2563eb));
+}
+
+.spark[data-tone="warn"] {
+	color: var(--semantic-color-border-warning, #d97706);
+}
+
+.spark[data-tone="info"] {
+	color: var(--semantic-color-background-fill-primary-information, #0284c7);
+}
+
+.sparkPrefill {
+	color: var(--semantic-color-text-information, #0369a1);
+}
+
+/* ---------------------------------------------------------------- 2-column monitor row */
+.monitorRow {
+	display: grid;
+	grid-template-columns: minmax(min(260px, 100%), 1fr) minmax(0, 2.4fr);
+	gap: var(--semantic-dimension-space-gap-small, 12px);
+	align-items: start;
+}
+
+.ctxCard {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: var(--semantic-dimension-space-padding-medium, 16px);
+	min-inline-size: 0;
+}
+
+.ctxGauge {
+	position: relative;
+	inline-size: 150px;
+	max-inline-size: 100%;
+	aspect-ratio: 1;
+	margin: 4px auto 8px;
+}
+
+.gaugeSvg {
+	inline-size: 100%;
+	block-size: 100%;
+	display: block;
+}
+
+.gaugeTrack {
+	stroke: var(--semantic-color-background-fill-secondary);
+}
+
+.gaugeFill {
+	transition:
+		stroke-dasharray 320ms ease,
+		stroke-dashoffset 320ms ease;
+}
+
+.segCached {
+	stroke: var(--semantic-color-background-fill-data-viz-100, var(--semantic-color-background-fill-primary, #2563eb));
+}
+
+.segRead {
+	stroke: var(--semantic-color-text-information, #0369a1);
+}
+
+.segAnswer {
+	stroke: var(--semantic-color-background-fill-primary-positive, #16a34a);
+}
+
+.ctxGaugeLabel {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	font-size: 0.75rem;
+	text-align: center;
+}
+
+.ctxGaugePct {
+	font-weight: 800;
+	font-size: 1.45rem;
+	line-height: 1.1;
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-primary);
+}
+
+.ctxGaugePct[data-tone="warn"] {
+	color: var(--semantic-color-text-on-secondary-fill-warning, #d97706);
+}
+
+.ctxGaugePct[data-tone="danger"] {
+	color: var(--semantic-color-text-negative, #dc2626);
+}
+
+.ctxLegend {
+	list-style: none;
+	margin: 0 0 6px;
+	padding: 0;
+	display: grid;
+	gap: 3px;
+	font-size: 0.82rem;
+}
+
+.ctxLegend li {
+	display: grid;
+	grid-template-columns: 10px 1fr auto;
+	align-items: center;
+	gap: 8px;
+	font-variant-numeric: tabular-nums;
+}
+
+.ctxLegendNow {
+	font-weight: 700;
+}
+
+.ctxKey {
+	inline-size: 10px;
+	block-size: 10px;
+	border-radius: 2px;
+}
+
+.ctxKeyCached {
+	background: var(
+		--semantic-color-background-fill-data-viz-100,
+		var(--semantic-color-background-fill-primary, #2563eb)
+	);
+}
+
+.ctxKeyRead {
+	background: var(--semantic-color-text-information, #0369a1);
+}
+
+.ctxKeyAnswer {
+	background: var(--semantic-color-background-fill-primary-positive, #16a34a);
+}
+
+.ctxKeyFree {
+	background: var(--semantic-color-background-fill-secondary);
+	box-shadow: inset 0 0 0 1px var(--semantic-color-border-secondary);
+}
+
+.ctxNote {
+	margin: 0;
+	text-align: center;
+	font-size: 0.78rem;
+	color: var(--semantic-color-text-secondary);
+}
+
+.barRow {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 0.82rem;
+	font-weight: 500;
+	margin-block-start: 6px;
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- recent requests */
+.reqCard {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: var(--semantic-dimension-space-padding-medium, 16px);
+	min-inline-size: 0;
+}
+
+.reqHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.tableWrap {
+	overflow-x: auto;
+	min-inline-size: 0;
+}
+
+.tableWrapAll {
+	max-block-size: 420px;
+	overflow-y: auto;
+}
+
+.tableWrap th,
+.tableWrap td {
+	white-space: nowrap;
+}
+
+.reqTotals {
+	margin: 0;
+	font-size: 0.8rem;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- conversation cache */
+.ccBars {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px 24px;
+}
+
+.facts {
+	display: grid;
+	grid-template-columns: minmax(140px, max-content) 1fr;
+	gap: 6px 20px;
+	margin: 0;
+	font-size: 0.85rem;
+}
+
+.facts dt {
+	color: var(--semantic-color-text-secondary);
+}
+
+.facts dd {
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+
+.ccNote {
+	margin: 0;
+	font-size: 0.78rem;
+	color: var(--semantic-color-text-secondary);
+}
+
+/* ---------------------------------------------------------------- responsive */
+@media (max-width: 1000px) {
+	.metrics {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.ccBars {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (max-width: 900px) {
+	.monitorRow {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 640px) {
+	.facts {
+		grid-template-columns: 1fr;
+		gap: 2px;
+	}
+	.facts dd {
+		margin-block-end: 6px;
+	}
+}
+
+@media (max-width: 560px) {
+	.metrics {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
