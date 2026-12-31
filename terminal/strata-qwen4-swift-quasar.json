@@ -16,7 +16,7 @@
   "--prefill",
   "auto",
   "--kv-resident",
-  "8192",
+  "20480",
   "--ple-io",
   "direct",
   "--expert-profile",
@@ -89,7 +89,8 @@
   "STRATA_AUX_CPUS": "auto",
   "STRATA_SPEC_COST": "1",
   "STRATA_MOE_SKIP": "light",
-  "STRATA_HC_REQ8": "1"
+  "STRATA_HC_REQ8": "1",
+  "STRATA_MTP_EXP_HOST": "1"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {
