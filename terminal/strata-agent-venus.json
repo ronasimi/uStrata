@@ -28,7 +28,7 @@
   "--expert-cache",
   "auto",
   "--vram-reserve-mib",
-  "128",
+  "160",
   "--mtp",
   "/home/ron/.models/packs/qwen4-venus-quantwise/mtp",
   "--mtp-q4",
@@ -65,7 +65,7 @@
   "mmproj": "/home/ron/.models/qwen4-venus/mmproj-Agent-Venus-35BA3B-Q8_0.gguf",
   "model": "/home/ron/.models/qwen4-venus/Kataguru-Agent-Venus-35BA3B-QuantWise-v4.1-Medium.gguf",
   "gpu": false,
-  "max_tokens": 512,
+  "max_tokens": 256,
   "idle_s": 30
  },
  "env": {

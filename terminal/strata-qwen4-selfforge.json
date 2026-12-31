@@ -67,7 +67,7 @@
   "mmproj": "/home/ron/.models/qwen4/mmproj-F16.gguf",
   "model": "/home/ron/.models/qwen4-quasar/Qwen4-35B-A3B-QUASAR-Q2_K_XL-00001-of-00002.gguf",
   "gpu": false,
-  "max_tokens": 512,
+  "max_tokens": 256,
   "idle_s": 120
  },
  "env": {

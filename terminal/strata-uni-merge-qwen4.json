@@ -28,7 +28,7 @@
   "--expert-cache",
   "auto",
   "--vram-reserve-mib",
-  "128",
+  "160",
   "--mtp",
   "/home/ron/.models/packs/uni-merge-qwen4/mtp",
   "--mtp-q4",
@@ -68,7 +68,7 @@
   "mmproj": "/home/ron/.models/uni-merge-qwen4/mmproj-Uni-Merge-Qwen4-35B-A3B-Q8_0.gguf",
   "model": "/home/ron/.models/uni-merge-qwen4/phantomic12-Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
   "gpu": false,
-  "max_tokens": 512,
+  "max_tokens": 256,
   "idle_s": 30
  },
  "env": {
