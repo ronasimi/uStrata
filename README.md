@@ -1,4 +1,4 @@
-# μStrata (`uStrata`) — `v1.0.4`
+# μStrata (`uStrata`) — `v1.0.5`
 
 **Run 12B–35B Mixture-of-Experts LLMs at 128K context on a 4 GB AMD GPU.**
 
@@ -9,7 +9,7 @@
 ## Highlights
 
 - **Built for small GPUs:** Runs 35B MoE models (`Qwen4-35B-A3B`, `Agent-Venus`, `Uni-Merge`, `MiniCPM-o 5.5`, `Gemma 4 26B-A4B`, `Mellum 2.1`, `MiniCPM5`, `Inkling 2 Mini`) at **128K context** on a 4 GB RX 6400 with **16 GB RAM**.
-- **Fast out of the box:** Automatic `rocBLAS` GEMM tuning, cost-aware MTP speculative decoding (`STRATA_SPEC_COST=1`), `STRATA_HC_REQ8=1` (`1,000+` VRAM expert slots), proportional LFU hysteresis + cross-session VRAM expert survival tracking (`--expert-profile-save` + `tools/hot_experts.py`), `Q4_0` KV cache streaming, direct-to-SSD conversation caching, and AVX2 CPU expert kernels.
+- **Fast out of the box:** Automatic `rocBLAS` GEMM tuning, cost-aware MTP speculative decoding (`STRATA_SPEC_COST=1`), `STRATA_HC_REQ8=1` + zero-copy host-mapped MTP experts (`STRATA_MTP_EXP_HOST=1`, `~1,340` VRAM expert slots / `73.7%` hit rate), proportional LFU hysteresis + cross-session VRAM expert survival tracking (`--expert-profile-save` + `tools/hot_experts.py`), `Q4_0` KV cache streaming, direct-to-SSD conversation caching, and AVX2 CPU expert kernels.
 - **Drop-in API, Web UI & Pi Roam Plugin:** Built-in browser chat UI (`http://127.0.0.1:8080/`), **OpenAI** (`/v1/chat/completions`) and **Anthropic** (`/v1/messages`) endpoints, plus a native Pi Roam inference monitor plugin in [`plugins/pi-roam-inference-monitor/`](plugins/pi-roam-inference-monitor/).
 - **On-demand vision & multi-model switching:** Automatic model switching on request (`switch_on_request`), load-time multi-LoRA stacking (`--lora path[:scale]`), and zero-VRAM CPU vision (`--vision`).
 
@@ -33,7 +33,7 @@
 Arch Linux users can build and install `uStrata` as a native package via [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD):
 
 ```bash
-git clone -b v1.0.4 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.5 https://github.com/ronasimi/uStrata.git
 cd uStrata/packaging/arch
 makepkg -si                      # defaults to GPU_ARCH=gfx1034; override e.g. GPU_ARCH=gfx90c
 ```
@@ -55,7 +55,7 @@ ustrata-serve --engine /usr/bin/ustrata --config ~/.config/ustrata/config.json -
 Use the distro-aware installer [`install-linux.sh`](install-linux.sh). It detects your distribution, installs build/runtime prerequisites (with `--install-deps`), checks ROCm and GPU group permissions, compiles the unified engine, auto-tunes `rocBLAS`, downloads your chosen model(s), and optionally installs a `systemd --user` service:
 
 ```bash
-git clone -b v1.0.4 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.5 https://github.com/ronasimi/uStrata.git
 cd uStrata
 ./install-linux.sh --install-deps --models qwen4 --install-service
 ```
@@ -77,7 +77,7 @@ ministrata qwen4                 # Web UI + API at http://127.0.0.1:8080
 **Prerequisites:** AMD ROCm / HIP SDK (`ROCM_PATH` or `HIP_PATH` set), Python 3.10+, `curl.exe`.
 
 ```powershell
-git clone -b v1.0.4 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.5 https://github.com/ronasimi/uStrata.git
 cd uStrata
 .\install.ps1 -Models qwen4
 cd terminal
@@ -119,7 +119,7 @@ Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (
 
 | Profile | Model | Quant | Context | Prefill (tok/s) | Decode (tok/s) | Vision |
 |---|---|---|---:|---:|---:|:---:|
-| `agent-venus` | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **235–305** | **25–29+** *(`HC_REQ8=1`, 68–70% VRAM hit)* | CPU (`Q8_0`) |
+| `agent-venus` | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **314** | **25–29+** *(`HC_REQ8=1` + `MTP_EXP_HOST=1`, 73.7% hit)* | CPU (`Q8_0`) |
 | `uni-merge-qwen4` | Uni-Merge Qwen4 35B-A3B 10-in-1 (GSQ-RCO + MTP) | Q2_K_XL | 128K | **253** | **25–28** *(`1,039` VRAM slots, `--spec 2`)* | CPU (`Q8_0`) |
 | `swift-quasar` (`swift`) | Swift-Qwen4 35B-A3B QUASAR-QAT (+ `swift-heretic` / `swift-pi`) | Q2_K_XL | 128K | **250–331** | **26–30.6** *(`HC_REQ8=1` + cost-aware MTP)* | CPU |
 | `qwen4-quasar` (`qwen4`) | Qwen4 35B-A3B QUASAR-QAT (+ Heretic / Pi / Cyber / SelfForge) | Q2_K_XL | 128K | **250–347** | **26–29.2** *(`HC_REQ8=1`, 63%+ VRAM hit)* | CPU |

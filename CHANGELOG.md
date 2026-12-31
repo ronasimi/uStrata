@@ -2,6 +2,14 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [1.0.5] - 2026-12-31 (Zero-Copy Host-Mapped MTP Experts — `+34%` Prefill & `73.7%` VRAM Hit Rate)
+
+### Added & Optimized
+- **Zero-copy mapped pinned host RAM for MTP draft experts (`STRATA_MTP_EXP_HOST=1`, `engine/include/strata/core/mtp.hpp`, `engine/src/core/mtp.cpp`, all 12 active Qwen4 configs):**
+  - Places MTP's `216 MiB` Q2_0 expert table in `cudaHostAllocMapped` pinned host RAM (`0 MiB` VRAM, 100% bit-exact via the same GPU MoE kernel, cleanly skipped by `experts_lend`/`experts_reclaim`), freeing `+216 MiB` (`~+195` main expert cache slots) on 4 GB `gfx1034`.
+  - **Verified A/B on `ratatoskr` (`agent-venus` QuantWise v4.1 Medium, `--kv-resident 20480`):** 2.2K PP jumped **`+33.9%` (`234.2 → 313.6 tok/s`)** via full single-pass `layer-major` borrow, decode expert cache hit rate climbed to **`68.2% – 73.7%`**, and 3-prompt avg TG improved **`+1.2%` (`24.83 → 25.13 tok/s`)**.
+  - Also A/B verified `--kv-resident 8192` (`25.50 tok/s` avg TG, `29.7` peak, `99.1–99.4%` VRAM KV hit); kept `--kv-resident 20480` paired with `STRATA_MTP_EXP_HOST=1` for the best combined PP + TG balance.
+
 ## [1.0.4] - 2026-12-31 (VRAM Cache Uplift, Cross-Session Expert Survival, MiniCPM-o 5.5, Uni-Merge & QuantWise v4.1)
 
 ### Added (VRAM Caching, Multimodal, Models & Plugins)
