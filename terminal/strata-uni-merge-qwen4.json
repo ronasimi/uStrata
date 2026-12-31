@@ -63,7 +63,7 @@
  "switch_on_request": true,
  "vision": {
   "exe": "/home/ron/repos/ministrata1034/terminal/build-vision/bin/strata-vision",
-  "mmproj": "/home/ron/.models/qwen4/mmproj-F16.gguf",
+  "mmproj": "/home/ron/.models/uni-merge-qwen4/mmproj-Uni-Merge-Qwen4-35B-A3B-Q8_0.gguf",
   "model": "/home/ron/.models/uni-merge-qwen4/Uni-Merge-Qwen4-35B-A3B-General-10in1-VAL-APEX-MiniPlus-V3-00001-of-00002.gguf",
   "gpu": false,
   "max_tokens": 512,
