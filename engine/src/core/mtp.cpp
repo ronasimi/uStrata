@@ -603,6 +603,15 @@ bool full_head_env() {
     static const bool on = [] { const char* v = std::getenv("STRATA_MTP_FULL_HEAD"); return v && v[0] == '1'; }();
     return on;
 }
+// STRATA_MTP_VOCAB=N (opt-in, 0 = full): cap MTP draft head GEMV + argmax to the first N rows of
+// output.weight (0 extra VRAM; lossless because the full main verifier still checks all n_vocab tokens).
+int64_t mtp_vocab_cap_env() {
+    static const int64_t cap = [] {
+        const char* v = std::getenv("STRATA_MTP_VOCAB");
+        return (v && *v) ? (int64_t) std::atoll(v) : 0;
+    }();
+    return cap;
+}
 }  // namespace
 
 bool MtpDrafter::top2_env() {
@@ -613,7 +622,8 @@ bool MtpDrafter::top2_env() {
 // STRATA_MTP_TOP2=1 (a diagnostic for tree drafts): draft j's runner-up under the draft layer, from the head logits
 // the step just wrote (row 0), on the host.  Slow; only for measuring what a second branch would have caught.
 void MtpDrafter::record_top2(int j) {
-    const int64_t nv = dhead_ != nullptr ? n_dvocab_ : n_vocab_;
+    const int64_t cap = mtp_vocab_cap_env();
+    const int64_t nv = dhead_ != nullptr ? n_dvocab_ : (cap > 0 && cap < n_vocab_ ? cap : n_vocab_);
     if ((int64_t) lg_host_.size() < nv) lg_host_.resize((size_t) nv);
     if ((int) top2_.size() < max_t_) top2_.assign((size_t) max_t_, -1);
     if (j < 0 || j >= max_t_) return;
@@ -1419,7 +1429,8 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
         g_mp.stamp(13, cs);
         if (!q8_head) native_quantize_q8_1(sample_, xq_, (int) N, T, cs);
         const bool sub = dhead_ != nullptr;
-        const int64_t nv = sub ? n_dvocab_ : n_vocab_;
+        const int64_t vcap = mtp_vocab_cap_env();
+        const int64_t nv = sub ? n_dvocab_ : (vcap > 0 && vcap < n_vocab_ ? vcap : n_vocab_);
         native_mmvq(sub ? dhead_type_ : head_->type(), sub ? dhead_ : head_->weights(), xq_, head_logits_, (int) N,
                     (int) nv, T, cs);
 #if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
