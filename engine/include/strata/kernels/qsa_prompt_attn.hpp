@@ -29,6 +29,10 @@ namespace strata::kernels {
 bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream);
 
+/// HIP only (qsa_prompt_attn_w32.cu): `qsa_prompt_attn_batch` for FP16 / NVFP4 KV on a wave32 device.
+bool qsa_prompt_attn_batch_w32(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                               int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream);
+
 /// HIP only (false in every other build and for every pool/device the matrix-core kernel does not take): the same attention
 /// with the layer's output gate applied in the epilogue - o16[t * ld16 + h * 256 + d] = half(attn * sigmoid(gate)) with
 /// gate = qf[t, h, 256 + d] (qf is [n_q, 24, 512], q | gate per head): the bits `qsa_prompt_attn_batch` followed by the
