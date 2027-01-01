@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="uStrata VRAM Expert Cache Growth and 55W Power Efficiency">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="col1" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <linearGradient id="col2" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="col3" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+    <linearGradient id="col4" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="380" rx="18" fill="url(#bg4)" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- LEFT: VRAM EXPERT SLOTS GROWTH -->
+  <rect x="28" y="28" width="564" height="324" rx="14" fill="#131c31" stroke="#1e293b"/>
+  <text x="48" y="60" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">2.62× More Hot Experts in the Same 4 GB VRAM</text>
+  <text x="48" y="82" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Every MiB freed from low-sensitivity layers becomes a VRAM expert slot</text>
+
+  <g transform="translate(58, 106)" font-family="system-ui, sans-serif">
+    <!-- Baseline 508 -->
+    <rect x="10" y="122" width="96" height="72" rx="8" fill="url(#col1)"/>
+    <text x="58" y="114" text-anchor="middle" font-size="15" font-weight="800" fill="#cbd5e1">508</text>
+    <text x="58" y="212" text-anchor="middle" font-size="12" font-weight="700" fill="#94a3b8">v1.0.0</text>
+    <text x="58" y="228" text-anchor="middle" font-size="11" fill="#64748b">Baseline</text>
+
+    <!-- v1.0.4 HC_REQ8 1039 -->
+    <rect x="136" y="48" width="96" height="146" rx="8" fill="url(#col2)"/>
+    <text x="184" y="40" text-anchor="middle" font-size="15" font-weight="800" fill="#38bdf8">1,039</text>
+    <text x="184" y="212" text-anchor="middle" font-size="12" font-weight="700" fill="#cbd5e1">v1.0.4</text>
+    <text x="184" y="228" text-anchor="middle" font-size="11" fill="#7dd3fc">+HC_REQ8</text>
+
+    <!-- v1.0.5 Host MTP 1315 -->
+    <rect x="262" y="10" width="96" height="184" rx="8" fill="url(#col3)"/>
+    <text x="310" y="2" text-anchor="middle" font-size="15" font-weight="800" fill="#c084fc">1,315</text>
+    <text x="310" y="212" text-anchor="middle" font-size="12" font-weight="700" fill="#cbd5e1">v1.0.5</text>
+    <text x="310" y="228" text-anchor="middle" font-size="11" fill="#d8b4fe">+Host MTP</text>
+
+    <!-- v1.0.6 HugePages + Fetch 1333 -->
+    <rect x="388" y="7" width="96" height="187" rx="8" fill="url(#col4)"/>
+    <text x="436" y="-1" text-anchor="middle" font-size="16" font-weight="800" fill="#34d399">1,333</text>
+    <text x="436" y="212" text-anchor="middle" font-size="12" font-weight="800" fill="#34d399">v1.0.6</text>
+    <text x="436" y="228" text-anchor="middle" font-size="11" fill="#6ee7b7">+hugetlb (2.62×)</text>
+  </g>
+
+  <!-- RIGHT: POWER & SILICON EFFICIENCY -->
+  <rect x="608" y="28" width="564" height="324" rx="14" fill="#131c31" stroke="#1e293b"/>
+  <text x="628" y="60" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">55.4 Watts Total Silicon Draw (0.51 tok/s per Watt)</text>
+  <text x="628" y="82" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Live Intel RAPL + AMDGPU PPT telemetry during 35B MoE decode</text>
+
+  <!-- Stacked Power Bar -->
+  <g transform="translate(628, 110)" font-family="system-ui, sans-serif">
+    <rect x="0" y="0" width="520" height="44" rx="10" fill="#0f172a" stroke="#334155"/>
+    <!-- CPU 33.4W / 90W scale = 193px -->
+    <rect x="2" y="2" width="193" height="40" rx="8" fill="#f59e0b"/>
+    <text x="98" y="27" text-anchor="middle" font-size="13" font-weight="800" fill="#0b1020">CPU: 33.4 W</text>
+    <!-- GPU 22.0W / 90W scale = 127px -->
+    <rect x="197" y="2" width="127" height="40" rx="8" fill="#10b981"/>
+    <text x="260" y="27" text-anchor="middle" font-size="13" font-weight="800" fill="#0b1020">GPU: 22.0 W</text>
+    <!-- Headroom -->
+    <text x="422" y="27" text-anchor="middle" font-size="12" font-weight="700" fill="#64748b">34.6 W under 90 W</text>
+  </g>
+
+  <!-- Hardware & Thermal Cards -->
+  <g transform="translate(628, 174)" font-family="system-ui, sans-serif">
+    <rect x="0" y="0" width="252" height="156" rx="10" fill="#0f172a" stroke="#f59e0b" stroke-opacity="0.45"/>
+    <text x="14" y="26" font-size="13" font-weight="700" fill="#fbbf24">CPU: Intel i7-4790 (2014)</text>
+    <text x="14" y="50" font-size="12" fill="#cbd5e1">• 4C / 8T Haswell (AVX2 + FMA)</text>
+    <text x="14" y="70" font-size="12" fill="#cbd5e1">• 16 GB DDR3-1600 Dual-Channel</text>
+    <text x="14" y="90" font-size="12" fill="#cbd5e1">• C2+ disabled (0 µs wake latency)</text>
+    <text x="14" y="110" font-size="12" fill="#cbd5e1">• Load Temp: <tspan fill="#34d399" font-weight="700">68–73 °C</tspan></text>
+    <text x="14" y="130" font-size="12" fill="#cbd5e1">• Draw: <tspan fill="#fbbf24" font-weight="700">33.4 W</tspan> (84 W TDP)</text>
+
+    <rect x="268" y="0" width="252" height="156" rx="10" fill="#0f172a" stroke="#10b981" stroke-opacity="0.45"/>
+    <text x="282" y="26" font-size="13" font-weight="700" fill="#34d399">GPU: AMD RX 6400 (Low-Profile)</text>
+    <text x="282" y="50" font-size="12" fill="#cbd5e1">• 4 GB GDDR6 (111 GB/s D2D)</text>
+    <text x="282" y="70" font-size="12" fill="#cbd5e1">• 12 CUs @ 2320 MHz • No 6-pin!</text>
+    <text x="282" y="90" font-size="12" fill="#cbd5e1">• PCIe 3.0 ×4 (3.14 GB/s H2D)</text>
+    <text x="282" y="110" font-size="12" fill="#cbd5e1">• Junction: <tspan fill="#34d399" font-weight="700">68–76 °C</tspan> (42% fan)</text>
+    <text x="282" y="130" font-size="12" fill="#cbd5e1">• Draw: <tspan fill="#34d399" font-weight="700">22–33 W</tspan> (43 W cap)</text>
+  </g>
+</svg>

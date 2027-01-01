@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540" role="img" aria-label="uStrata 3-Tier Memory and Compute Architecture for 4 GB VRAM">
+  <defs>
+    <linearGradient id="bg3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="540" rx="18" fill="url(#bg3)" stroke="#1e293b" stroke-width="1.5"/>
+
+  <text x="36" y="44" font-family="system-ui, -apple-system, sans-serif" font-size="24" font-weight="800" fill="#f8fafc">How a 13.4 GB 35B MoE Flies on 4 GB VRAM + 16 GB DDR3</text>
+  <text x="36" y="68" font-family="system-ui, sans-serif" font-size="14" fill="#94a3b8">Pin the 100%-hit dense core in GDDR6 • Lock cold experts in non-movable 2 MiB HugePages • Admit PCIe misses into VRAM for free</text>
+
+  <!-- TIER 1: 4 GB GDDR6 VRAM -->
+  <rect x="32" y="92" width="1136" height="148" rx="14" fill="#101d35" stroke="#22d3ee" stroke-width="1.6"/>
+  <rect x="32" y="92" width="1136" height="32" rx="14" fill="#0e2a47"/>
+  <text x="50" y="113" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#67e8f9">TIER 1 — 4 GB GDDR6 VRAM (AMD RX 6400 • 111 GB/s D2D • 12 CUs @ 2320 MHz • HIP Graphs)</text>
+
+  <!-- VRAM Blocks -->
+  <g transform="translate(50, 136)" font-family="system-ui, sans-serif">
+    <rect x="0" y="0" width="205" height="88" rx="10" fill="#1e293b" stroke="#38bdf8"/>
+    <text x="12" y="24" font-size="13" font-weight="700" fill="#38bdf8">Always-On Dense Core</text>
+    <text x="12" y="45" font-size="12" fill="#cbd5e1">• 40 Shared Experts (pinned)</text>
+    <text x="12" y="62" font-size="12" fill="#cbd5e1">• Attn/GDN + Q8 HC (-300 MiB)</text>
+    <text x="12" y="79" font-size="12" fill="#cbd5e1">• Q4_0 lm_head (-61 MiB)</text>
+
+    <rect x="218" y="0" width="185" height="88" rx="10" fill="#1e293b" stroke="#a78bfa"/>
+    <text x="230" y="24" font-size="13" font-weight="700" fill="#c084fc">20K Q4_0 KV Cache</text>
+    <text x="230" y="45" font-size="12" fill="#cbd5e1">• 10 Full-Attn QSA layers</text>
+    <text x="230" y="62" font-size="12" fill="#cbd5e1">• 30 GDN O(1) states</text>
+    <text x="230" y="79" font-size="12" fill="#cbd5e1">• 98.6–99.4% VRAM hit</text>
+
+    <rect x="416" y="0" width="522" height="88" rx="10" fill="#0d2b2a" stroke="#34d399" stroke-width="1.6"/>
+    <text x="432" y="24" font-size="14" font-weight="800" fill="#34d399">1,333-Slot Hot Routed Expert Cache (~1.43 GiB • 68–76% Hit Rate)</text>
+    <text x="432" y="46" font-size="12" fill="#d1fae5">• Proportional LFU Hysteresis (25%) — stops middle-layer thrashing</text>
+    <text x="432" y="64" font-size="12" fill="#d1fae5">• Cross-Session Survival Profile — 83% hot experts preloaded on turn 1</text>
+    <text x="432" y="81" font-size="12" fill="#6ee7b7">• STRATA_ADAPT_FETCH=2 (margin 0.25) — free admission on PCIe fetch!</text>
+
+    <rect x="950" y="0" width="150" height="88" rx="10" fill="#1e293b" stroke="#64748b"/>
+    <text x="962" y="24" font-size="13" font-weight="700" fill="#e2e8f0">MTP + Headroom</text>
+    <text x="962" y="45" font-size="12" fill="#cbd5e1">• MTP dense: 114 MiB</text>
+    <text x="962" y="62" font-size="12" fill="#cbd5e1">• MTP exp: 0 MiB!</text>
+    <text x="962" y="79" font-size="12" fill="#cbd5e1">• Free: 79 MiB safe</text>
+  </g>
+
+  <!-- ARROWS BETWEEN TIER 1 AND TIER 2 -->
+  <line x1="300" y1="296" x2="300" y2="246" stroke="#38bdf8" stroke-width="3" marker-end="url(#arrowCyan)"/>
+  <rect x="115" y="254" width="370" height="32" rx="8" fill="#0c263d" stroke="#38bdf8"/>
+  <text x="300" y="275" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#7dd3fc">25% Misses → PCIe 3.0 ×4 (3.14 GB/s) + Free VRAM Admit</text>
+
+  <line x1="870" y1="296" x2="870" y2="246" stroke="#fbbf24" stroke-width="3" marker-end="url(#arrowAmber)"/>
+  <rect x="655" y="254" width="430" height="32" rx="8" fill="#2d1f0a" stroke="#fbbf24"/>
+  <text x="870" y="275" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#fde68a">75% Misses → 4C/8T Haswell AVX2+FMA (C2+ off, 0 µs wake)</text>
+
+  <!-- TIER 2: 16 GB DDR3 + 2 MiB HUGEPAGES -->
+  <rect x="32" y="302" width="1136" height="132" rx="14" fill="#131b2e" stroke="#fbbf24" stroke-width="1.5"/>
+  <rect x="32" y="302" width="1136" height="30" rx="14" fill="#272116"/>
+  <text x="50" y="322" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#fde68a">TIER 2 — 16 GB DDR3-1600 HOST RAM (10.84 GiB Static 2 MiB HugePages • 0 ms KFD Stalls)</text>
+
+  <g transform="translate(50, 344)" font-family="system-ui, sans-serif">
+    <rect x="0" y="0" width="510" height="76" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-opacity="0.6"/>
+    <text x="14" y="24" font-size="13" font-weight="700" fill="#fbbf24">5,552 × 2 MiB Static HugePages (hugetlb Expert Arena)</text>
+    <text x="14" y="45" font-size="12" fill="#e2e8f0">• All 10,240 routed experts resident in RAM — 512× fewer TLB entries</text>
+    <text x="14" y="63" font-size="12" fill="#cbd5e1">• Non-movable &amp; non-swappable: kills Linux kswapd / KFD MMU pauses</text>
+
+    <rect x="526" y="0" width="286" height="76" rx="10" fill="#1e293b" stroke="#34d399" stroke-opacity="0.6"/>
+    <text x="540" y="24" font-size="13" font-weight="700" fill="#34d399">Zero-Copy Host-Mapped MTP</text>
+    <text x="540" y="45" font-size="12" fill="#e2e8f0">• 256 draft experts (216 MiB) in pinned RAM</text>
+    <text x="540" y="63" font-size="12" fill="#cbd5e1">• 0 MiB VRAM • +34% PP • ~78–90% accept</text>
+
+    <rect x="828" y="0" width="272" height="76" rx="10" fill="#1e293b" stroke="#94a3b8" stroke-opacity="0.5"/>
+    <text x="842" y="24" font-size="13" font-weight="700" fill="#e2e8f0">128K KV Spill + Vision + OS</text>
+    <text x="842" y="45" font-size="12" fill="#cbd5e1">• 108K host KV overflow (0.7 GiB)</text>
+    <text x="842" y="63" font-size="12" fill="#cbd5e1">• CPU vision sidecar (auto-unload 30s)</text>
+  </g>
+
+  <!-- TIER 3: SATA SSD -->
+  <rect x="32" y="452" width="1136" height="66" rx="12" fill="#111827" stroke="#475569"/>
+  <text x="50" y="478" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#94a3b8">TIER 3 — SATA SSD (O_DIRECT)</text>
+  <text x="50" y="502" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">N-gram PLE Table (O(1) direct lookups, shared across all 12 Qwen4 models)  •  Double-Buffered Async Conversation Spill (482 MB/s)  •  Cross-Session Expert History</text>
+</svg>

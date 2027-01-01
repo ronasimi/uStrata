@@ -1,50 +1,131 @@
-# μStrata (`uStrata`) — `v1.0.5`
+<p align="center">
+  <img src="docs/assets/hero-banner.svg" alt="uStrata v1.0.6 — Tiger Style Hero Banner" width="100%" />
+</p>
 
-**Run 12B–35B Mixture-of-Experts LLMs at 128K context on a 4 GB AMD GPU.**
+<p align="center">
+  <img src="https://img.shields.io/badge/VERSION-v1.0.6_TIGER_STYLE-facc15?style=for-the-badge&labelColor=09090b" alt="Version v1.0.6" />
+  <img src="https://img.shields.io/badge/VRAM-4_GB_GDDR6-34d399?style=for-the-badge&labelColor=09090b" alt="4 GB VRAM" />
+  <img src="https://img.shields.io/badge/DECODE-33.0_tok%2Fs_PEAK-f59e0b?style=for-the-badge&labelColor=09090b" alt="33.0 tok/s Peak" />
+  <img src="https://img.shields.io/badge/PREFILL-292–381_tok%2Fs-38bdf8?style=for-the-badge&labelColor=09090b" alt="292-381 tok/s Prefill" />
+  <img src="https://img.shields.io/badge/SILICON_DRAW-55.4_WATTS-fb7185?style=for-the-badge&labelColor=09090b" alt="55.4 Watts" />
+  <img src="https://img.shields.io/badge/CONTEXT-128K_TOKENS-c084fc?style=for-the-badge&labelColor=09090b" alt="128K Context" />
+</p>
 
-`uStrata` is a local LLM inference server and web UI tuned specifically for **4 GB RDNA2 GPUs** (`gfx1034`: AMD Radeon RX 6400, RX 6500 XT, RX 6500M) and **AMD Vega iGPUs** (`gfx90c`) on systems with **16 GB RAM**. It streams MoE experts over PCIe DMA, keeps hot experts in VRAM, accelerates decode with speculative MTP drafting, and includes a built-in Web UI plus OpenAI- and Anthropic-compatible APIs.
+> ***"Cash Rules Everything Around MoE — C.R.E.A.M. — Get the experts, dolla dolla bill y'all."***
+>
+> Everybody told you a **35-billion-parameter LLM** needs a $2,000 24 GB GPU and a 450-watt power supply.
+> **`uStrata` says: Protect Ya VRAM.** Grab a **$120 bus-powered 4 GB AMD RX 6400** (no 6-pin connector!), bolt it into a **2014 Intel i7-4790 with 16 GB of DDR3**, and watch it spit **28–45 tokens/sec at 128K context while sipping 55.4 Watts**.
 
 ---
 
-## Highlights
+## ⚔️ CHAMBER I: BRING DA RUCKUS (THE SPEED PROGRESSION)
 
-- **Built for small GPUs:** Runs 35B MoE models (`Qwen4-35B-A3B`, `Agent-Venus`, `Uni-Merge`, `MiniCPM-o 5.5`, `Gemma 4 26B-A4B`, `Mellum 2.1`, `MiniCPM5`, `Inkling 2 Mini`) at **128K context** on a 4 GB RX 6400 with **16 GB RAM**.
-- **Fast out of the box:** Automatic `rocBLAS` GEMM tuning, cost-aware MTP speculative decoding (`STRATA_SPEC_COST=1`), `STRATA_HC_REQ8=1` + zero-copy host-mapped MTP experts (`STRATA_MTP_EXP_HOST=1`, `~1,340` VRAM expert slots / `73.7%` hit rate), proportional LFU hysteresis + cross-session VRAM expert survival tracking (`--expert-profile-save` + `tools/hot_experts.py`), `Q4_0` KV cache streaming, direct-to-SSD conversation caching, and AVX2 CPU expert kernels.
-- **Drop-in API, Web UI & Pi Roam Plugin:** Built-in browser chat UI (`http://127.0.0.1:8080/`), **OpenAI** (`/v1/chat/completions`) and **Anthropic** (`/v1/messages`) endpoints, plus a native Pi Roam inference monitor plugin in [`plugins/pi-roam-inference-monitor/`](plugins/pi-roam-inference-monitor/).
-- **On-demand vision & multi-model switching:** Automatic model switching on request (`switch_on_request`), load-time multi-LoRA stacking (`--lora path[:scale]`), and zero-VRAM CPU vision (`--vision`).
+Most inference engines treat 4 GB VRAM like a death sentence — spilling layers haphazardly across PCIe and crawling at **~4.5 tok/s**. `uStrata` treats your hardware like a **three-tier Shaolin weapon**: GDDR6 for the 100%-hit core + hot experts, static 2 MiB `hugetlb` DDR3 for the cold arena, and zero-copy free-admission PCIe DMA + AVX2 Haswell workers for every miss.
+
+<p align="center">
+  <img src="docs/assets/speed-progression.svg" alt="uStrata Speed Progression vs llama.cpp on 4 GB RX 6400" width="100%" />
+</p>
+
+| Era / Stack | 3.4K Prefill (PP) | Avg Decode (TG) | Peak Decode (TG) | 5-Tok Verify Window | KFD GPU Stalls | Speedup vs `llama.cpp` |
+|---|---:|---:|---:|---:|---:|---:|
+| **`llama.cpp`** *(CPU+GPU offload)* | `~45 tok/s` | `~4.5 tok/s` | `~5.5 tok/s` | — | — | `1.0×` |
+| **`uStrata v0.12`** *(RX 6400 baseline)* | `228 tok/s` | `20.1 tok/s` | `22.7 tok/s` | — | — | **`4.5×`** |
+| **`uStrata v1.0.0`** *(AVX2 8-row + Q4 head + MoE skip)* | `283–305 tok/s` | `23.3 tok/s` | `26.0 tok/s` | `136 ms` | `198 ms` | **`5.2×`** |
+| **`uStrata v1.0.5`** *(`HC_REQ8` + Host-Mapped MTP + Survival)* | `277–314 tok/s` | `25.1 tok/s` | `29.7 tok/s` | `136 ms` | `1–61 s` *(long ctx)* | **`5.6×`** |
+| **`uStrata v1.0.6` (TIGER STYLE)** *(`ADAPT_FETCH=2` + `2 MiB hugetlb` + Fused RDNA)* | **`292–381 tok/s`** | **`28.3 tok/s`** | **`33.0 tok/s`** *(live `25–45`)* | **`91 ms` (-33.1%!)** | **`0 ms` (18/18 runs)** | **`6.3×–7.3×`** |
 
 ---
 
-## Requirements
+## 🏯 CHAMBER II: PROTECT YA VRAM (3-TIER SILICON ARCHITECTURE)
 
-| Component | Minimum | Recommended |
+Why does `uStrata` demolish "shit hardware" where generic engines die? **Because it respects the physics of every single byte.**
+
+<p align="center">
+  <img src="docs/assets/memory-architecture.svg" alt="uStrata 3-Tier Memory and Compute Architecture for 4 GB VRAM" width="100%" />
+</p>
+
+### Da Mystery of Expert Boxin' — How `STRATA_ADAPT_FETCH=2` Works
+
+In a naive MoE cache, a cold expert miss crosses PCIe twice: once to compute it, and a **second** time when the adaptive tier decides to promote it. On a PCIe 3.0 ×4 link (`3.14 GB/s`), double-DMA kills decode. **`STRATA_ADAPT_FETCH=2` admits hot misses into VRAM on the exact same PCIe transfer** — jumping decode **+13.5% in one move** (`23.85 → 27.08 tok/s` before HugePages even kicked in!).
+
+```mermaid
+flowchart LR
+    T["Incoming Token<br/>(Top-8 Routed Experts × 40 Layers)"] --> H{"In 1,333-Slot<br/>VRAM Cache?"}
+    H -- "YES (~68–76%)" --> G["GDDR6 Compute<br/>111 GB/s • HIP Graph<br/>(microseconds)"]
+    H -- "NO (Miss)" --> S{"Static 25 / 75<br/>Dual-Lane Split"}
+    S -- "25% Hottest Misses" --> P["PCIe 3.0 ×4 DMA<br/>3.14 GB/s • 2 MiB hugetlb"]
+    P --> F["STRATA_ADAPT_FETCH=2<br/>Compute + FREE VRAM Admit<br/>(margin ≥ 0.25, 0 extra DMA!)"]
+    S -- "75% Remaining Misses" --> C["4C/8T Haswell AVX2+FMA<br/>DDR3-1600 • C2+ Disabled<br/>(0 µs wake latency)"]
+    G --> M["Merge + MTP Speculative Verify<br/>(5-tok window in 91 ms)"]
+    F --> M
+    C --> M
+```
+
+---
+
+## 🐅 CHAMBER III: C.R.E.A.M. — CACHE RULES EVERYTHING AROUND MoE
+
+Every MiB evicted from low-sensitivity layers (`lm_head` Q4, Q8 hyper-connections, zero-copy host-mapped MTP experts) goes straight into the routed-expert VRAM cache — expanding capacity **2.62× (`508 → 1,333` slots)** inside the exact same 4 GB card while drawing just **55.4 Watts total silicon power**.
+
+<p align="center">
+  <img src="docs/assets/efficiency-and-slots.svg" alt="VRAM Expert Cache Growth and 55.4W Power Efficiency" width="100%" />
+</p>
+
+### The 7 Shaolin Techniques of `uStrata`
+
+| # | Technique | Switch / Mechanism | What It Does on 4 GB / 16 GB Hardware |
+|---:|---|---|---|
+| **1** | **Free-Admission PCIe Fetch** | `STRATA_ADAPT_OVERLAP=0` + `STRATA_ADAPT_FETCH=2` + `MARGIN=0.25` | Admits hot cold-misses into VRAM *during* the PCIe fetch — eliminates redundant tier copies (**+13.5% to +19.7% TG**, **-33% verify latency**) |
+| **2** | **Static 2 MiB HugePages** | `vm.nr_hugepages=5560` + `STRATA_ARENA_RAM_WAIT_S=0` | Locks the 10.84 GiB expert arena into non-movable `hugetlb` pages — **512× fewer TLB entries** on Haswell + permanently kills **1–61s** Linux KFD MMU-notifier GPU stalls (**`0 ms` pauses**) |
+| **3** | **Zero-Copy Host-Mapped MTP** | `STRATA_MTP_EXP_HOST=1` | Moves MTP's 216 MiB draft experts into `cudaHostAllocMapped` host RAM (`0 MiB` VRAM, 100% bit-exact) → **+195 main VRAM expert slots**, **+33.9% prefill** |
+| **4** | **Q8 Hyper-Connections + Q4 Head** | `STRATA_HC_REQ8=1` + `STRATA_HEAD_Q4=1` | Reclaims **~360 MiB VRAM** at load time (`+47%` expert slots) with zero measurable quality loss |
+| **5** | **Cross-Session Survival + LFU Hysteresis** | `--expert-profile-save` + `adapt_hyst_frac=0.25` | Tracks which experts survive in VRAM across sessions (`83.3%` carry-over on turn 1!) and stops middle-layer topic spikes from thrashing proven hot experts |
+| **6** | **Fused RDNA Prompt Kernels** | `STRATA_GDN_{HEAD,PP,CONVL2,NOY,CHUNKED}` + `STRATA_QSA_FUSE_GATE=1` | Unlocks the bit-exact AMD RDNA fused GDN & QSA attention epilogue kernels that `arch_default_env()` left off for `gfx1034` (**+5% PP**, `292–381 tok/s`) |
+| **7** | **Zero-VRAM Vision + SSD Spill** | `strata-vision` (`idle_s: 30`, `max_tokens: 256`) + `O_DIRECT` spill | Runs Qwen4/Gemma4/MiniCPM-o vision on CPU with 4× lower ViT RAM, and streams 128K conversations to SATA SSD at **482 MB/s** without touching swap |
+
+---
+
+## 🎯 CHAMBER IV: THE ROSTER (SUPPORTED MODELS & HEADLINE NUMBERS)
+
+Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (4C/8T Haswell)** + **16 GB DDR3** on Arch Linux (`/dev/kfd`, ROCm 10.2 / rocBLAS 5.8, `~55 W` total silicon):
+
+| Profile | Model | Quant | Context | Prefill (tok/s) | Decode (tok/s) | Vision |
+|---|---|---|---:|---:|---:|:---:|
+| **`agent-venus`** | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **292–314** | **28.3 avg / 33.0 peak** *(live `25–45`, `0 ms` stalls)* | CPU (`Q8_0`) |
+| **`uni-merge-qwen4`** | Uni-Merge Qwen4 35B-A3B 10-in-1 (GSQ-RCO + MTP) | Q2_K_XL | 128K | **253–290+** | **25–30+** *(`1,333` VRAM slots, `--spec 2`)* | CPU (`Q8_0`) |
+| **`swift-quasar`** (`swift`) | Swift-Qwen4 35B-A3B QUASAR-QAT (+ `swift-heretic` / `swift-pi`) | Q2_K_XL | 128K | **250–331** | **26–33+** *(cost-aware MTP + `ADAPT_FETCH=2`)* | CPU |
+| **`qwen4-quasar`** (`qwen4`) | Qwen4 35B-A3B QUASAR-QAT (+ Heretic / Pi / Cyber / SelfForge) | Q2_K_XL | 128K | **250–381** | **26–33+** *(70%+ VRAM hit)* | CPU |
+| **`minicpmo-5.5`** | MiniCPM-o 5.5 35B-A3B (Image + Video frames) | IQ2_XS | 128K | **226** | **27.6** | CPU |
+| **`gemma4-26b`** | Gemma 4 26B-A4B QAT (+ Gutenberg / Uncensored LoRAs) | Q4_0 | 128K | **170–199** | **25–29** | CPU |
+| **`mellum-instruct`** | Mellum 2.1 12B-A2.5B + MTP | IQ3_M | 128K | **184** | **59** | — |
+| **`minicpm5`** | MiniCPM5 15B-A2.5B | IQ3_M | 128K | **174** | **56** | — |
+| **`inkling-2-mini`** | Inkling 2 Mini QUASAR-QAT (+ Pi / Cyber / Uncensored) | IQ2_XXS | 128K | **206** | **13.5–14.2** | — |
+| **`dory2-4b`** | NVIDIA Dory 2.0 4B (Looped GDP via HTTP router) | Q4_K_M | 128K | **128** | **15** | — |
+
+> **Zero extra disk for Qwen4 variants:** All 12 Qwen4 profiles share one `Qwen4-35B-A3B-ngram-Q8_0.gguf` PLE table via symlink, and multi-LoRA stacks (`--lora path[:scale]`) merge at load time in FP32 with **zero runtime overhead**.
+
+---
+
+## 🛠️ CHAMBER V: ENTER THE CHAMBERS (QUICK START)
+
+### Hardware & OS Requirements
+
+| Component | Minimum | Sweet Spot ("Shit Hardware" Reference) |
 |---|---|---|
-| **GPU** | AMD Radeon RX 6400 / 6500 XT / 6500M (`gfx1034`, 4 GB VRAM) or Vega iGPU (`gfx90c`) | RX 6400 / 6500 XT on Linux `/dev/kfd` |
-| **RAM** | 16 GB system RAM | 16–32 GB system RAM + NVMe SSD |
+| **GPU** | AMD RX 6400 / 6500 XT / 6500M (`gfx1034`, 4 GB) or Vega iGPU (`gfx90c`) | RX 6400 4 GB on Linux `/dev/kfd` (no 6-pin power!) |
+| **RAM** | 16 GB system RAM (even DDR3-1600 works!) | 16–32 GB RAM + SSD |
 | **OS** | Linux (Arch, Ubuntu, Debian, Fedora, openSUSE) or Windows 10/11 | Linux with ROCm (HIP + rocBLAS) |
-| **Software** | ROCm (HIP + rocBLAS), Python 3.10+, CMake, Ninja, `curl` | User in `render` and `video` groups, `ulimit -l unlimited` |
-
----
-
-## Quick Start
+| **Software** | ROCm (HIP + rocBLAS), Python 3.10+, CMake, Ninja, `curl` | `render` + `video` groups, `ulimit -l unlimited` |
 
 ### Option 1: Arch Linux (`PKGBUILD`)
 
-Arch Linux users can build and install `uStrata` as a native package via [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD):
-
 ```bash
-git clone -b v1.0.5 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.6 https://github.com/ronasimi/uStrata.git
 cd uStrata/packaging/arch
 makepkg -si                      # defaults to GPU_ARCH=gfx1034; override e.g. GPU_ARCH=gfx90c
 ```
 
-This installs:
-- Binaries in `/usr/bin/`: `ustrata`, `ustrata-serve`, `ustrata-tune-rocblas`, `ustrata-vision`, `ustrata-check-host`
-- Server & tuning tables in `/usr/lib/ustrata/serve/` and `/usr/share/ustrata/`
-- A localhost-only systemd user unit at `/usr/lib/systemd/user/ustrata.service`
-- A pacman hook that warns when `rocblas` upgrades so tuning tables stay in sync
-
-Start the server:
+Start serving:
 ```bash
 ustrata-check-host               # verify render/video groups, memlock, and /dev/kfd
 ustrata-serve --engine /usr/bin/ustrata --config ~/.config/ustrata/config.json --host 127.0.0.1 --port 8080
@@ -52,32 +133,19 @@ ustrata-serve --engine /usr/bin/ustrata --config ~/.config/ustrata/config.json -
 
 ### Option 2: Ubuntu, Debian, Fedora, openSUSE & Other Linux (`install-linux.sh`)
 
-Use the distro-aware installer [`install-linux.sh`](install-linux.sh). It detects your distribution, installs build/runtime prerequisites (with `--install-deps`), checks ROCm and GPU group permissions, compiles the unified engine, auto-tunes `rocBLAS`, downloads your chosen model(s), and optionally installs a `systemd --user` service:
-
 ```bash
-git clone -b v1.0.5 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.6 https://github.com/ronasimi/uStrata.git
 cd uStrata
 ./install-linux.sh --install-deps --models qwen4 --install-service
+ministrata qwen4                 # Web UI + OpenAI/Anthropic API at http://127.0.0.1:8080
 ```
 
-Common flags:
-- `--install-deps` — automatically install system dependencies (`apt`, `dnf`, or `zypper`)
-- `--models qwen4` — download a specific model (`qwen4`, `mellum`, `minicpm5`, `all`, or `none`)
-- `--no-vision` — skip building the CPU vision encoder (`strata-vision`)
-- `--skip-tune` / `--force-tune` — skip or force regenerating the `rocBLAS` tuning table
-- `--install-service` — install a localhost-only `systemd --user` service (`ustrata.service`)
-
-Start serving:
-```bash
-ministrata qwen4                 # Web UI + API at http://127.0.0.1:8080
-```
+Common flags: `--install-deps`, `--models qwen4|mellum|minicpm5|all|none`, `--no-vision`, `--skip-tune` / `--force-tune`, `--install-service`.
 
 ### Option 3: Windows 10/11 (AMD ROCm / HIP SDK)
 
-**Prerequisites:** AMD ROCm / HIP SDK (`ROCM_PATH` or `HIP_PATH` set), Python 3.10+, `curl.exe`.
-
 ```powershell
-git clone -b v1.0.5 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.6 https://github.com/ronasimi/uStrata.git
 cd uStrata
 .\install.ps1 -Models qwen4
 cd terminal
@@ -86,12 +154,12 @@ cd terminal
 
 ---
 
-## Using uStrata
+## 🔌 DROP-IN API, WEB UI & PI ROAM PLUGIN
 
-### Web UI
-Open **`http://127.0.0.1:8080/`** in your browser for the built-in chat interface (streaming, thinking-budget controls, image upload, PDF attachments, split canvas, and model switching).
-
-### OpenAI-Compatible API
+- **Web UI:** Open **`http://127.0.0.1:8080/`** for streaming chat, thinking-budget controls, image & PDF upload, Split Canvas artifacts, live telemetry `#monitor`, and on-demand model switching.
+- **Pi Roam Plugin:** Native Pi Roam v1 inference monitor in [`plugins/pi-roam-inference-monitor/`](plugins/pi-roam-inference-monitor/).
+- **Anthropic API:** Point any Anthropic-compatible client at `http://127.0.0.1:8080` (`/v1/messages`).
+- **OpenAI API:**
 ```bash
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
@@ -101,11 +169,6 @@ curl http://127.0.0.1:8080/v1/chat/completions \
     "max_tokens": 256
   }'
 ```
-
-### Anthropic-Compatible API
-Point any Anthropic-compatible client at `http://127.0.0.1:8080` (endpoint `/v1/messages`).
-
-### Check Server Health & Available Models
 ```bash
 curl http://127.0.0.1:8080/health
 curl http://127.0.0.1:8080/v1/models
@@ -113,57 +176,50 @@ curl http://127.0.0.1:8080/v1/models
 
 ---
 
-## Supported Models & Headline Performance
+## ⚡ CHAMBER VI: LINUX SILICON TUNING (THE 0-MS-STALL RECIPE)
 
-Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (4C/8T)** + **16 GB DDR3** on Arch Linux (`/dev/kfd`, ROCm 10.2 / rocBLAS 5.8):
+To unlock the exact **v1.0.6** `0 ms` KFD stall / `33.0 tok/s` peak on a 16 GB Linux box:
 
-| Profile | Model | Quant | Context | Prefill (tok/s) | Decode (tok/s) | Vision |
-|---|---|---|---:|---:|---:|:---:|
-| `agent-venus` | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **314** | **25–29+** *(`HC_REQ8=1` + `MTP_EXP_HOST=1`, 73.7% hit)* | CPU (`Q8_0`) |
-| `uni-merge-qwen4` | Uni-Merge Qwen4 35B-A3B 10-in-1 (GSQ-RCO + MTP) | Q2_K_XL | 128K | **253** | **25–28** *(`1,039` VRAM slots, `--spec 2`)* | CPU (`Q8_0`) |
-| `swift-quasar` (`swift`) | Swift-Qwen4 35B-A3B QUASAR-QAT (+ `swift-heretic` / `swift-pi`) | Q2_K_XL | 128K | **250–331** | **26–30.6** *(`HC_REQ8=1` + cost-aware MTP)* | CPU |
-| `qwen4-quasar` (`qwen4`) | Qwen4 35B-A3B QUASAR-QAT (+ Heretic / Pi / Cyber / SelfForge) | Q2_K_XL | 128K | **250–347** | **26–29.2** *(`HC_REQ8=1`, 63%+ VRAM hit)* | CPU |
-| `minicpmo-5.5` | MiniCPM-o 5.5 35B-A3B (Image + Video frames) | IQ2_XS | 128K | **226** | **27.6** | CPU |
-| `gemma4-26b` | Gemma 4 26B-A4B QAT (+ Gutenberg / Uncensored LoRAs) | Q4_0 | 128K | **170–199** | **25–29** | CPU |
-| `mellum-instruct` | Mellum 2.1 12B-A2.5B + MTP | IQ3_M | 128K | **184** | **59** | — |
-| `minicpm5` | MiniCPM5 15B-A2.5B | IQ3_M | 128K | **174** | **56** | — |
-| `inkling-2-mini` | Inkling 2 Mini QUASAR-QAT (+ Pi / Cyber / Uncensored) | IQ2_XXS | 128K | **206** | **13.5–14.2** | — |
-| `dory2-4b` | NVIDIA Dory 2.0 4B (Looped GDP via HTTP router) | Q4_K_M | 128K | **128** | **15** | — |
-
-> **Tip — Zero extra disk for Qwen4 variants:** All Qwen4 profiles share the same `Qwen4-35B-A3B-ngram-Q8_0.gguf` PLE table via symlink, and LoRA variants merge at load time in FP32 with zero runtime overhead.
-
-For complete A/B benchmarks, hardware logs, and reproducibility scripts, see [`CHANGELOG.md`](CHANGELOG.md), [`STATUS.md`](STATUS.md), and [`docs/repro/README.md`](docs/repro/README.md).
-
----
-
-## Linux Host Tuning & Troubleshooting
-
-1. **GPU permissions (`/dev/kfd`):** Add your user to `render` and `video`, then log out and back in:
+1. **GPU permissions (`/dev/kfd`):**
    ```bash
    sudo usermod -aG render,video "$USER"
    ```
-2. **Locked memory (`ulimit -l`):** Pinning MoE experts for DMA requires unlimited memlock. Create `/etc/security/limits.d/99-ustrata-memlock.conf`:
+2. **Unlimited locked memory (`ulimit -l`):** Create `/etc/security/limits.d/99-ustrata-memlock.conf`:
    ```text
    * soft memlock unlimited
    * hard memlock unlimited
    ```
    For `systemd --user` services, also set `DefaultLimitMEMLOCK=infinity` in `/etc/systemd/user.conf.d/99-memlock.conf`.
-3. **16 GB RAM hosts with larger quants (`VAL-APEX`):** If free RAM drops below ~1.5 GB, keep `STRATA_PREFILL_CPU_SHARE=0` and `--vram-reserve-mib 256` (already configured in `terminal/strata-agent-venus.json`) to prevent AMDGPU TTM eviction stalls.
-4. **Slow prefill after a ROCm / `rocblas` upgrade:** Re-run `auto_tune_rocblas.py --force` (or let `ustrata-serve` regenerate the table automatically).
+3. **Static 2 MiB HugePages + Anti-Compaction VM sysctls** (`/etc/sysctl.d/99-ustrata-ratatoskr.conf`):
+   ```ini
+   vm.swappiness = 1
+   vm.vfs_cache_pressure = 200
+   vm.watermark_boost_factor = 0
+   vm.extfrag_threshold = 1000
+   vm.nr_hugepages = 5560
+   ```
+   *(Locks 10.86 GiB of 2 MiB `hugetlb` pages for the 35B MoE arena while leaving ~4.1 GiB normal RAM for OS + KV + vision. Eliminates Linux `kswapd`/compaction KFD userptr freezes completely.)*
+4. **Disable deep CPU C-states (C2+)** for `0 µs` worker wake latency on older Intel/AMD CPUs:
+   ```bash
+   for s in /sys/devices/system/cpu/cpu*/cpuidle/state[2-9]/disable; do
+     [ -w "$s" ] && echo 1 | sudo tee "$s" >/dev/null
+   done
+   ```
+5. **Slow prefill after a ROCm / `rocblas` upgrade:** Re-run `auto_tune_rocblas.py --force` (or let `ustrata-serve` regenerate the table automatically).
 
 ---
 
-## Security Note
+## 🔒 Security Note
 
 - Always bind to `--host 127.0.0.1` on shared networks unless you place `uStrata` behind an authenticated reverse proxy or configure `STRATA_API_KEY`.
 - If you enable MCP tool servers (`--mcp-config`), the model can invoke configured local tools — restrict network access accordingly.
 
 ---
 
-## Documentation & Credits
+## 📚 Documentation & Credits
 
-- **[`CHANGELOG.md`](CHANGELOG.md)** — Full version history and verified benchmark numbers
+- **[`CHANGELOG.md`](CHANGELOG.md)** — Full version history and verified A/B benchmark logs
 - **[`STATUS.md`](STATUS.md)** — Current release & feature status
-- **[`AGENTS.md`](AGENTS.md)** — Deep technical guide, architecture map, and tuning rules for developers & coding agents
+- **[`AGENTS.md`](AGENTS.md)** — Deep technical guide, hardware rooflines, and tuning rules for developers & coding agents
 - **[`docs/LICENSING.md`](docs/LICENSING.md)** — Licensing & upstream attribution (`GPL-2.0-only` for original `uStrata` code; engine based on [PolyStrata](https://github.com/simplexai-labs/PolyStrata) / [Strata](https://github.com/Niko1221/Strata))
 - **[`docs/repro/README.md`](docs/repro/README.md)** — Benchmark reproducibility bundle

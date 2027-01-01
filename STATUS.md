@@ -1,5 +1,9 @@
 # uStrata Uplift Status
 
+- **v1.0.6 (Silicon-Limit Hill-Climb — `STRATA_ADAPT_FETCH=2`, Static 2 MiB `hugetlb`, Fused RDNA Prompt & Tiger-Style README):** DONE.
+  - Enabled `STRATA_ADAPT_OVERLAP=0` + `STRATA_ADAPT_FETCH=2` + `STRATA_ADAPT_FETCH_MARGIN=0.25`, fused RDNA prompt kernels (`STRATA_GDN_{HEAD,PP,CONVL2,NOY,CHUNKED}`, `STRATA_CVEC_FUSE=1`, `STRATA_QSA_FUSE_GATE=1`), `STRATA_ARENA_RAM_WAIT_S=0`, and `vision.max_tokens=256` across all 12 Qwen4 configs (`4d6d190`), paired with static 2 MiB HugePages (`vm.nr_hugepages=5560`), anti-compaction VM sysctls, and C2+ disable on `ratatoskr`.
+  - **2-run validated A/B on `ratatoskr` (`agent-venus`, `~55.4 W` total CPU+GPU):** 3.4K PP **`277.2 → 291.0 tok/s` (`+5.0%`)**, avg TG **`23.85 → 28.27 tok/s` (`+18.5%`, best `28.55` / `+19.7%`)**, peak TG **`26.10 → 32.90 tok/s` (`+26.1%`, best `33.00`)**, 5-token verify window **`136 → 91 ms` (`-33.1%`)**, **`1,333` VRAM slots**, **`0 ms` KFD GPU pauses** (18/18 runs).
+  - Rebuilt `README.md` with 4 custom SVG infographics (`docs/assets/*.svg`) + Mermaid diagrams.
 - **v1.0.5 (Zero-Copy Host-Mapped MTP Experts — `STRATA_MTP_EXP_HOST=1`):** DONE.
   - Added `STRATA_MTP_EXP_HOST=1` in `engine/include/strata/core/mtp.hpp` & `engine/src/core/mtp.cpp` to place MTP's `216 MiB` experts in `cudaHostAllocMapped` pinned host RAM (`0 MiB` VRAM, 100% bit-exact) and enabled it across all 12 active Qwen4 configs with `--kv-resident 20480`.
   - **Verified A/B on `ratatoskr` (`agent-venus` QuantWise v4.1 Medium):** 2.2K PP **`+33.9%` (`234.2 → 313.6 tok/s`)**, decode cache hit rate **`68.2% – 73.7%`**, avg TG **`25.13 tok/s`** (`+1.2%` vs baseline `24.83`).

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="uStrata v1.0.6 Tiger Style Hero Banner">
+  <defs>
+    <linearGradient id="wuBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="50%" stop-color="#14110a"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+    <linearGradient id="wuGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="50%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#181510" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#0d0c0a" stop-opacity="0.98"/>
+    </linearGradient>
+    <pattern id="tigerStripes" width="60" height="60" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)">
+      <rect width="16" height="60" fill="#facc15" fill-opacity="0.045"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="360" rx="18" fill="url(#wuBg)" stroke="#facc15" stroke-width="2" stroke-opacity="0.55"/>
+  <rect width="1200" height="360" rx="18" fill="url(#tigerStripes)"/>
+  <rect x="0" y="0" width="1200" height="7" rx="3" fill="url(#wuGold)"/>
+  <rect x="0" y="353" width="1200" height="7" rx="3" fill="url(#wuGold)"/>
+
+  <!-- Stylized Geometric W / Mu Crest on Right -->
+  <g transform="translate(970, 32)" opacity="0.92">
+    <polygon points="90,8 172,56 150,152 90,180 30,152 8,56" fill="#181510" stroke="#facc15" stroke-width="3"/>
+    <path d="M 38 62 L 58 134 L 90 88 L 122 134 L 142 62 L 120 62 L 110 100 L 90 66 L 70 100 L 60 62 Z" fill="url(#wuGold)"/>
+    <text x="90" y="164" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="800" fill="#fde047" letter-spacing="2">4 GB CLAN</text>
+  </g>
+
+  <!-- Top Pills -->
+  <rect x="44" y="28" width="234" height="28" rx="14" fill="#1c1608" stroke="#facc15" stroke-width="1.3"/>
+  <text x="161" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="800" fill="#facc15">ENTER THE 4 GB CHAMBERS • v1.0.6</text>
+
+  <rect x="290" y="28" width="248" height="28" rx="14" fill="#0d2219" stroke="#34d399" stroke-width="1.2"/>
+  <text x="414" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#34d399">C.R.E.A.M. — CACHE RULES EVERYTHING</text>
+
+  <!-- Main Title -->
+  <text x="44" y="114" font-family="system-ui, -apple-system, Segoe UI, Impact, sans-serif" font-size="58" font-weight="900" fill="#facc15" letter-spacing="-1">μSTRATA <tspan fill="#f8fafc" font-size="40">TIGER STYLE</tspan></text>
+  <text x="46" y="150" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="20" font-weight="700" fill="#e2e8f0">35B MoE LLMs at <tspan fill="#facc15">28–45 tok/s</tspan> on a <tspan fill="#34d399">4 GB RX 6400</tspan> &amp; 2014 Haswell — <tspan fill="#fb923c">Under 60 Watts</tspan></text>
+  <text x="46" y="176" font-family="ui-monospace, monospace" font-size="13" fill="#a1a1aa">"If what you say is true, the Shaolin and the 4 GB VRAM could be dangerous..."</text>
+
+  <!-- 6 KPI Stat Cards -->
+  <g transform="translate(44, 206)">
+    <!-- Card 1 -->
+    <rect x="0" y="0" width="176" height="114" rx="12" fill="url(#cardBg)" stroke="#facc15" stroke-width="1.4"/>
+    <text x="14" y="25" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#facc15">PEAK DECODE (TG)</text>
+    <text x="14" y="65" font-family="system-ui, sans-serif" font-size="31" font-weight="900" fill="#f8fafc">33.0 <tspan font-size="13" fill="#facc15">tok/s</tspan></text>
+    <text x="14" y="94" font-family="system-ui, sans-serif" font-size="12" fill="#cbd5e1">28.3 avg • 25–45 live</text>
+
+    <!-- Card 2 -->
+    <rect x="188" y="0" width="176" height="114" rx="12" fill="url(#cardBg)" stroke="#f59e0b" stroke-opacity="0.7"/>
+    <text x="202" y="25" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#fbbf24">PREFILL (PP)</text>
+    <text x="202" y="65" font-family="system-ui, sans-serif" font-size="31" font-weight="900" fill="#f8fafc">292+ <tspan font-size="13" fill="#fbbf24">tok/s</tspan></text>
+    <text x="202" y="94" font-family="system-ui, sans-serif" font-size="12" fill="#cbd5e1">up to 381 tok/s 4K LM</text>
+
+    <!-- Card 3 -->
+    <rect x="376" y="0" width="176" height="114" rx="12" fill="url(#cardBg)" stroke="#34d399" stroke-opacity="0.7"/>
+    <text x="390" y="25" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#34d399">TOTAL SILICON</text>
+    <text x="390" y="65" font-family="system-ui, sans-serif" font-size="31" font-weight="900" fill="#f8fafc">55.4 <tspan font-size="13" fill="#34d399">Watts</tspan></text>
+    <text x="390" y="94" font-family="system-ui, sans-serif" font-size="12" fill="#cbd5e1">33W CPU + 22W GPU</text>
+
+    <!-- Card 4 -->
+    <rect x="564" y="0" width="176" height="114" rx="12" fill="url(#cardBg)" stroke="#38bdf8" stroke-opacity="0.7"/>
+    <text x="578" y="25" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#38bdf8">HOT VRAM SLOTS</text>
+    <text x="578" y="65" font-family="system-ui, sans-serif" font-size="31" font-weight="900" fill="#f8fafc">1,333 <tspan font-size="13" fill="#38bdf8">exp</tspan></text>
+    <text x="578" y="94" font-family="system-ui, sans-serif" font-size="12" fill="#cbd5e1">2.62× • 68–76% hit</text>
+
+    <!-- Card 5 -->
+    <rect x="752" y="0" width="176" height="114" rx="12" fill="url(#cardBg)" stroke="#c084fc" stroke-opacity="0.7"/>
+    <text x="766" y="25" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#c084fc">CONTEXT WINDOW</text>
+    <text x="766" y="65" font-family="system-ui, sans-serif" font-size="31" font-weight="900" fill="#f8fafc">128K <tspan font-size="13" fill="#c084fc">tok</tspan></text>
+    <text x="766" y="94" font-family="system-ui, sans-serif" font-size="12" fill="#cbd5e1">Q4_0 KV + SSD spill</text>
+
+    <!-- Card 6 -->
+    <rect x="940" y="0" width="172" height="114" rx="12" fill="url(#cardBg)" stroke="#4ade80" stroke-opacity="0.8"/>
+    <text x="954" y="25" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#4ade80">KFD GPU STALLS</text>
+    <text x="954" y="65" font-family="system-ui, sans-serif" font-size="31" font-weight="900" fill="#4ade80">0 <tspan font-size="13" fill="#4ade80">ms</tspan></text>
+    <text x="954" y="94" font-family="system-ui, sans-serif" font-size="12" fill="#cbd5e1">2 MiB hugetlb locked</text>
+  </g>
+</svg>

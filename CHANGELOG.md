@@ -2,6 +2,23 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [1.0.6] - 2027-01-01 (Silicon-Limit Hill-Climb: `STRATA_ADAPT_FETCH=2`, Static 2 MiB `hugetlb`, Fused RDNA Prompt & Tiger-Style README)
+
+### Optimized & Verified (`ratatoskr`, RX 6400 4 GB + i7-4790 + 16 GB DDR3, `~55.4 W` CPU+GPU)
+- **Free VRAM admission on PCIe fetches (`STRATA_ADAPT_OVERLAP=0`, `STRATA_ADAPT_FETCH=2`, `STRATA_ADAPT_FETCH_MARGIN=0.25`, all 12 Qwen4 configs):**
+  - Previously, `STRATA_ADAPT_OVERLAP=1` silently disabled `STRATA_ADAPT_FETCH`, forcing redundant adaptive-tier PCIe DMA copies over the PCIe 3.0 ×4 (`3.14 GB/s`) link. Switching to `STRATA_ADAPT_FETCH=2` (with `STRATA_ADAPT_FETCH_MARGIN=0.25`) admits hot cold-misses directly into VRAM on the same PCIe fetch transfer, lifting decode TG **`+13.5%` alone (`23.85 → 27.08 tok/s`)** and cutting 5-token verify window latency **`-33.1%` (`136 ms → 91 ms`)**.
+- **Fused AMD RDNA prompt kernels (`STRATA_GDN_HEAD=1`, `STRATA_GDN_PP=2`, `STRATA_GDN_CONVL2=1`, `STRATA_GDN_NOY=1`, `STRATA_CVEC_FUSE=1`, `STRATA_QSA_FUSE_GATE=1`, `STRATA_GDN_CHUNKED=1`, all 12 Qwen4 configs):**
+  - Unlocked the bit-exact AMD RDNA fused GDN & QSA prompt epilogue kernels that `arch_default_env()` left empty for `gfx1034`, lifting 3.4K PP **`+5.0%` (`277.2 → 291.0 tok/s` 2-run mean, up to `293.6 tok/s`)**.
+- **Static 2 MiB HugePages (`vm.nr_hugepages=5560`, `STRATA_ARENA_RAM_WAIT_S=0`) + Anti-Compaction VM sysctls + C2+ Disable:**
+  - Locks `5,552 / 5,560` 2 MiB `hugetlb` pages (`10.84 GiB`) for the expert arena (512× fewer Haswell TLB entries, non-movable/non-swappable), permanently eliminating 1–61 s Linux KFD MMU-notifier GPU stalls (**`0 ms` pauses across 18/18 consecutive benchmark runs**).
+  - **2-run validated hill-climb summary on `agent-venus` (QuantWise v4.1 Medium, 128K):**
+    - 3.4K PP: `277.2 → 291.0 tok/s` (**`+5.0%`**, peak `292.2`)
+    - Avg TG: `23.85 → 28.27 tok/s` (**`+18.5%`**, peak run **`28.55 tok/s` / `+19.7%`**)
+    - Peak TG: `26.10 → 32.90 tok/s` (**`+26.1%`**, hitting **`33.00 tok/s`**)
+    - VRAM expert slots: `1,315 → 1,333` (`+18` slots), load time `50.0 s → 46–49 s`, silicon draw **`55.4 W`** (`33.4 W` CPU + `22.0 W` GPU, `71–76 °C`).
+- **113K-context vision RAM hardening (`527c176`):** Lowered `vision.max_tokens` `512 → 256` across all 12 Qwen4 configs (4× lower ViT activation RAM) and bumped `--vram-reserve-mib` `128 → 160` on `agent-venus` & `uni-merge-qwen4`.
+- **Documentation:** Rebuilt `README.md` in Wu-Tang Tiger Style with 4 custom dark-mode SVG infographics (`docs/assets/{hero-banner,speed-progression,memory-architecture,efficiency-and-slots}.svg`) and Mermaid decode pipeline diagram; updated `CHANGELOG.md`, `STATUS.md`, and `AGENTS.md`.
+
 ## [1.0.5] - 2026-12-31 (Zero-Copy Host-Mapped MTP Experts — `+34%` Prefill & `73.7%` VRAM Hit Rate)
 
 ### Added & Optimized

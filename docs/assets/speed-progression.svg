@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" role="img" aria-label="uStrata Speed Progression vs llama.cpp on 4 GB RX 6400">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="barGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="barAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="barPurple" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="520" rx="18" fill="url(#bg2)" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="44" font-family="system-ui, -apple-system, sans-serif" font-size="24" font-weight="800" fill="#f8fafc">The Hill-Climb: From Unusable Offload to 33 tok/s on 4 GB VRAM</text>
+  <text x="36" y="68" font-family="system-ui, sans-serif" font-size="14" fill="#94a3b8">Measured on Qwen4 / Agent-Venus 35B-A3B • AMD RX 6400 4 GB (PCIe 3.0 ×4) + Intel i7-4790 (2014) + 16 GB DDR3</text>
+
+  <!-- LEFT PANEL: DECODE TG -->
+  <rect x="32" y="88" width="560" height="404" rx="14" fill="#131c31" stroke="#1e293b"/>
+  <text x="52" y="120" font-family="system-ui, sans-serif" font-size="17" font-weight="700" fill="#34d399">Decode Generation (TG — tok/s, higher is better)</text>
+
+  <!-- Bars Left (scale: max 35 tok/s = 340px) -->
+  <g transform="translate(52, 144)" font-family="system-ui, sans-serif">
+    <!-- Row 1: llama.cpp -->
+    <text x="0" y="16" font-size="13" font-weight="600" fill="#94a3b8">llama.cpp (CPU+GPU offload)</text>
+    <rect x="0" y="24" width="44" height="26" rx="6" fill="#475569"/>
+    <text x="54" y="42" font-size="14" font-weight="700" fill="#cbd5e1">~4.5 tok/s</text>
+
+    <!-- Row 2: uStrata v0.12 -->
+    <text x="0" y="78" font-size="13" font-weight="600" fill="#cbd5e1">uStrata v0.12 (baseline RX 6400)</text>
+    <rect x="0" y="86" width="195" height="26" rx="6" fill="#334155"/>
+    <text x="205" y="104" font-size="14" font-weight="700" fill="#e2e8f0">20.1 tok/s <tspan font-size="12" fill="#94a3b8">(4.5×)</tspan></text>
+
+    <!-- Row 3: v1.0.0 -->
+    <text x="0" y="140" font-size="13" font-weight="600" fill="#cbd5e1">v1.0.0 (AVX2 8-row + MoE skip + Q4 head)</text>
+    <rect x="0" y="148" width="226" height="26" rx="6" fill="url(#barCyan)"/>
+    <text x="236" y="166" font-size="14" font-weight="700" fill="#e2e8f0">23.3 tok/s <tspan font-size="12" fill="#7dd3fc">(5.2×)</tspan></text>
+
+    <!-- Row 4: v1.0.5 -->
+    <text x="0" y="202" font-size="13" font-weight="600" fill="#cbd5e1">v1.0.5 (HC_REQ8 + Host MTP + Survival)</text>
+    <rect x="0" y="210" width="244" height="26" rx="6" fill="url(#barPurple)"/>
+    <text x="254" y="228" font-size="14" font-weight="700" fill="#e2e8f0">25.1 avg / 29.7 peak</text>
+
+    <!-- Row 5: v1.0.6 Avg -->
+    <text x="0" y="264" font-size="13" font-weight="700" fill="#6ee7b7">v1.0.6 AVG (ADAPT_FETCH=2 + 2MiB HugePages)</text>
+    <rect x="0" y="272" width="275" height="28" rx="6" fill="url(#barGreen)"/>
+    <text x="285" y="291" font-size="15" font-weight="800" fill="#34d399">28.3 tok/s <tspan font-size="12" fill="#a7f3d0">(6.3×)</tspan></text>
+
+    <!-- Row 6: v1.0.6 Peak -->
+    <text x="0" y="324" font-size="13" font-weight="700" fill="#fde68a">v1.0.6 PEAK (deterministic / live 25–45)</text>
+    <rect x="0" y="332" width="321" height="28" rx="6" fill="url(#barAmber)"/>
+    <text x="331" y="351" font-size="15" font-weight="800" fill="#fbbf24">33.0 tok/s <tspan font-size="12" fill="#fde68a">(7.3×!)</tspan></text>
+  </g>
+
+  <!-- RIGHT PANEL: PREFILL PP + VERIFY LATENCY -->
+  <rect x="608" y="88" width="560" height="236" rx="14" fill="#131c31" stroke="#1e293b"/>
+  <text x="628" y="120" font-family="system-ui, sans-serif" font-size="17" font-weight="700" fill="#38bdf8">Prompt Prefill (PP — tok/s, 2K–4K prompts)</text>
+
+  <g transform="translate(628, 140)" font-family="system-ui, sans-serif">
+    <text x="0" y="14" font-size="12" fill="#94a3b8">llama.cpp (PCIe/CPU offload)</text>
+    <rect x="0" y="20" width="54" height="22" rx="5" fill="#475569"/>
+    <text x="64" y="36" font-size="13" font-weight="700" fill="#cbd5e1">~45 tok/s</text>
+
+    <text x="0" y="64" font-size="12" fill="#cbd5e1">uStrata v0.12 (chunked auto)</text>
+    <rect x="0" y="70" width="246" height="22" rx="5" fill="#334155"/>
+    <text x="256" y="86" font-size="13" font-weight="700" fill="#e2e8f0">228 tok/s</text>
+
+    <text x="0" y="114" font-size="12" fill="#cbd5e1">v1.0.5 (LM borrow + Host MTP)</text>
+    <rect x="0" y="120" width="300" height="22" rx="5" fill="url(#barPurple)"/>
+    <text x="310" y="136" font-size="13" font-weight="700" fill="#e2e8f0">277–314 tok/s</text>
+
+    <text x="0" y="164" font-size="12" font-weight="700" fill="#7dd3fc">v1.0.6 (Fused RDNA GDN/QSA + HugePages)</text>
+    <rect x="0" y="170" width="338" height="24" rx="5" fill="url(#barCyan)"/>
+    <text x="348" y="187" font-size="14" font-weight="800" fill="#38bdf8">292–381 tok/s <tspan font-size="12" fill="#bae6fd">(6.5–8.5×)</tspan></text>
+  </g>
+
+  <!-- BOTTOM RIGHT PANEL: 5-TOKEN VERIFY WINDOW LATENCY -->
+  <rect x="608" y="340" width="560" height="152" rx="14" fill="#131c31" stroke="#1e293b"/>
+  <text x="628" y="370" font-family="system-ui, sans-serif" font-size="16" font-weight="700" fill="#c084fc">5-Token Speculative Verify Window (lower is better)</text>
+
+  <g transform="translate(628, 390)" font-family="ui-monospace, monospace">
+    <text x="0" y="16" font-size="12" fill="#94a3b8">v1.0.5 Baseline (1:49 → 5:136 ms)</text>
+    <rect x="0" y="24" width="360" height="22" rx="5" fill="#475569"/>
+    <text x="370" y="40" font-size="13" font-weight="700" fill="#cbd5e1">136 ms</text>
+
+    <text x="0" y="68" font-size="12" font-weight="700" fill="#6ee7b7">v1.0.6 Tuned (1:49 → 5:91 ms)</text>
+    <rect x="0" y="76" width="241" height="22" rx="5" fill="url(#barGreen)"/>
+    <text x="251" y="92" font-size="13" font-weight="800" fill="#34d399">91 ms (-33.1% latency!)</text>
+  </g>
+</svg>
