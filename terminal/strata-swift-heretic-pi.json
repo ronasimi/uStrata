@@ -10,7 +10,7 @@
   "--max-context",
   "131072",
   "--kv",
-  "q4_0",
+  "nvfp4",
   "--spec",
   "3",
   "--spec-min-p",
@@ -101,7 +101,9 @@
   "STRATA_CVEC_FUSE": "1",
   "STRATA_QSA_FUSE_GATE": "1",
   "STRATA_GDN_CHUNKED": "1",
-  "STRATA_ARENA_RAM_WAIT_S": "0"
+  "STRATA_ARENA_RAM_WAIT_S": "0",
+  "STRATA_EXPDEC": "1",
+  "STRATA_RDNA2_SDOT4_KB": "128"
  },
  "reasoning_budget_tokens": 8192,
  "sampling": {
