@@ -5318,6 +5318,10 @@ const MoeSkipCfg& moe_skip_cfg() {
     return cfg;
 }
 }  // namespace
+int effective_tail_skip_rank() {
+    const int r = tail_skip_rank();
+    return r > 0 ? r : moe_skip_cfg().rank;
+}
 float moe_skip_weight_thresh() { return moe_skip_cfg().weight; }
 void set_dispatch_weights(const float* w) { g_dispatch_w = w; }
 const float* dispatch_weights() { return g_dispatch_w; }
