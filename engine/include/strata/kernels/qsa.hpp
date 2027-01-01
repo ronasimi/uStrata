@@ -90,6 +90,7 @@
 #include "strata/core/geometry.hpp"
 
 #include <cstdint>
+#include <cstdlib>
 
 namespace strata::kernels {
 
@@ -107,13 +108,25 @@ struct QsaShapes {
     int64_t page_size = 0;  ///< KV page granule in CELLS; 1 is a legal unpaged configuration
 };
 
+/// STRATA_QSA_TOPK=<N> (opt-in, changes the output): tighter QSA selection budget (cells, rounded to idx_block).
+inline int64_t qsa_topk_override(int64_t model_topk, int64_t block) {
+    static const int64_t env_k = [] {
+        const char* v = std::getenv("STRATA_QSA_TOPK");
+        return v && v[0] ? (int64_t) std::atoll(v) : 0;
+    }();
+    if (env_k <= 0 || env_k >= model_topk || block <= 0) return model_topk;
+    const int64_t k = (env_k / block) * block;
+    return k >= block ? k : block;
+}
+
 /// The real artifact's geometry, so no caller transcribes it by hand.
 inline QsaShapes qsa_real_shapes() {
     QsaShapes s;
     // the shape the engine is compiled for (core/geometry.hpp: 24 / 2 / 256 / 64, indexer 4 x 128, block 4, top-k 2048 for Flash-Next)
     const auto& g = strata::core::kCompiledGeometry;
     s.n_head = g.n_head; s.n_head_kv = g.n_head_kv; s.head_dim = g.head_dim; s.n_rot = g.n_rot;
-    s.idx_n_head = g.idx_q_heads; s.idx_dim = g.idx_key_dim; s.idx_block = g.idx_block; s.idx_top_k = g.idx_top_k;
+    s.idx_n_head = g.idx_q_heads; s.idx_dim = g.idx_key_dim; s.idx_block = g.idx_block;
+    s.idx_top_k = qsa_topk_override(g.idx_top_k, g.idx_block);
     // one page = one indexer block (4 cells): the granule KV streaming keeps resident (kv_stream.hpp). The readers
     // resolve a row per cell anyway, so the page size costs them nothing (measured: identical output and speed).
     s.page_size = 4;

@@ -35,7 +35,7 @@ inline strata::kernels::QsaShapes qsa_shapes(const ModelGeometry& g) {
     s.idx_n_head = g.idx_q_heads;
     s.idx_dim = g.idx_key_dim;
     s.idx_block = g.idx_block;
-    s.idx_top_k = g.idx_top_k;
+    s.idx_top_k = strata::kernels::qsa_topk_override(g.idx_top_k, g.idx_block);
     return s;
 }
 
