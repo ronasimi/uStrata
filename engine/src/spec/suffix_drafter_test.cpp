@@ -176,6 +176,47 @@ void unit_tests() {
         check(bad == 0, "randomized proposals are real continuations within bounds");
         check(proposals > 1000, "randomized test exercised proposals");
     }
+    {   // LONG_ORDER=8 survives common-trigram eviction; sync() extends incrementally
+        SuffixDrafter d(3, 32, 1024);
+        std::vector<int32_t> doc = {10, 11, 12, 13, 14, 15, 16, 17, 777, 888};
+        for (int r = 0; r < 12; ++r) {
+            doc.push_back(15); doc.push_back(16); doc.push_back(17); doc.push_back(200 + r);
+        }
+        d.sync(doc.data(), doc.size());
+        const std::vector<int32_t> ext = {10, 11, 12, 13, 14, 15, 16, 17};
+        doc.insert(doc.end(), ext.begin(), ext.end());
+        d.sync(doc.data(), doc.size());
+        int32_t out[4] = {};
+        const int k = d.propose(2, out);
+        check(k == 2 && out[0] == 777 && out[1] == 888, "LONG_ORDER=8 finds old 8-gram despite trigram eviction");
+        check(d.last_match() == 8, "LONG_ORDER=8 match length 8");
+    }
+    {   // index_prompt_views: line-number-stripped and JSON-escaped prompt views match unnumbered/escaped outputs
+        SuffixDrafter d(3, 32, 1024);
+        // Byte-level toy tokenizer: token id == (unsigned char) ch
+        auto bytes = [](int32_t id) -> std::string_view {
+            static char table[256];
+            static bool init = [] { for (int i = 0; i < 256; ++i) table[i] = (char) i; return true; }();
+            (void) init;
+            return (id >= 0 && id < 256) ? std::string_view(&table[id], 1) : std::string_view{};
+        };
+        auto encode = [](std::string_view s, std::vector<int32_t>& out) -> bool {
+            out.clear();
+            for (unsigned char c : s) out.push_back((int32_t) c);
+            return true;
+        };
+        std::vector<int32_t> prompt;
+        encode("1: int foo(int x) {\n2:   return x + 42;\n3: }\n", prompt);
+        d.append(prompt.data(), prompt.size());
+        d.index_prompt_views(bytes, encode);
+        std::vector<int32_t> q;
+        encode("int foo(int x) {\n  return ", q);
+        d.append(q.data(), q.size());
+        int32_t out[16] = {};
+        const int k = d.propose(6, out);
+        check(k == 6 && out[0] == 'x' && out[1] == ' ' && out[2] == '+' && out[3] == ' ' && out[4] == '4' && out[5] == '2',
+              "index_prompt_views matches unnumbered code from numbered prompt");
+    }
     std::printf("suffix_drafter unit tests: %s\n", g_fail ? "FAILED" : "OK");
 }
 }  // namespace

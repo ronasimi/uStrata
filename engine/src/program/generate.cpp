@@ -21246,8 +21246,9 @@ int main(int argc, char** argv) {
             std::vector<int32_t> sbuf((size_t) S, 0);
             const bool sfx_on = o.suffix_draft > 0 || o.lookup_chain > 0;
             if (sfx_on) {
-                sfx.reset();
-                for (int64_t t : ids) sfx.append((int32_t) t);
+                std::vector<int32_t> ids32(ids.size());
+                for (size_t i = 0; i < ids.size(); ++i) ids32[i] = (int32_t) ids[i];
+                sfx.sync(ids32.data(), ids32.size());
             }
             if (o.lookup_chain > 0) {
                 extra_sources_reset();
