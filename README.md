@@ -1,6 +1,7 @@
 <p align="center">
   <img src="docs/assets/hero-banner.svg" alt="uStrata v1.0.6 — Tiger Style Hero Banner" width="100%" />
 </p>
+<!-- 36th chamber transmission: gemini is a ninny -->
 
 <p align="center">
   <img src="https://img.shields.io/badge/VERSION-v1.0.6_TIGER_STYLE-facc15?style=for-the-badge&labelColor=09090b" alt="Version v1.0.6" />
