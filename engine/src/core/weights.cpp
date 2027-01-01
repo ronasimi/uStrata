@@ -522,32 +522,38 @@ void WeightTable::hc_q8_names(int64_t n_layers, std::set<std::string>& out) {
                 out.insert("blk." + std::to_string(l) + "." + h + m + ".weight");
 }
 
-bool WeightTable::load_hc_q8(const std::string& pack_dir, uint64_t& bytes, std::string& err) {
+bool WeightTable::load_hc_q8(const std::string& pack_dir, uint64_t& bytes, std::string& err, int q4_mode) {
     bytes = 0;
-    std::vector<WeightRef*> todo;
+    struct Item { WeightRef* w; bool is_q4; };
+    std::vector<Item> todo;
     for (auto& [name, w] : table_) {
-        const bool hc = name.find(".hc_attn_down.") != std::string::npos || name.find(".hc_attn_up.") != std::string::npos ||
-                        name.find(".hc_ffn_down.") != std::string::npos || name.find(".hc_ffn_up.") != std::string::npos;
-        if (!hc || w.resident) continue;
+        const bool is_up = name.find(".hc_attn_up.") != std::string::npos || name.find(".hc_ffn_up.") != std::string::npos;
+        const bool is_dn = name.find(".hc_attn_down.") != std::string::npos || name.find(".hc_ffn_down.") != std::string::npos;
+        if ((!is_up && !is_dn) || w.resident) continue;
         // the pack holds BF16 either promoted to f32 (4 B/elem) or as it is in the GGUF (a native pack, 2 B/elem)
         if (w.kind != WeightKind::Bf16InF32 || w.ne0 % 32 != 0 ||
             (w.src_bytes != (uint64_t) w.elements * 4 && w.src_bytes != (uint64_t) w.elements * 2)) {
             err = "STRATA_HC_REQ8: " + name + " is not a BF16 tensor of whole 32-value blocks";
             return false;
         }
-        todo.push_back(&w);
+        const bool is_q4 = (q4_mode >= 2) || (q4_mode == 1 && is_up);
+        todo.push_back({&w, is_q4});
     }
     if (todo.empty()) return true;
     auto al = [](uint64_t b) { return (b + 255) & ~(uint64_t) 255; };
     uint64_t total = 0;
-    for (const WeightRef* w : todo) total += al((uint64_t) w->elements) + al((uint64_t) w->elements / 32 * 4);
+    for (const Item& it : todo) {
+        const uint64_t cbytes = it.is_q4 ? (uint64_t) it.w->elements / 2 : (uint64_t) it.w->elements;
+        total += al(cbytes) + al((uint64_t) it.w->elements / 32 * 4);
+    }
     uint8_t* dev = nullptr;
     if (cudaMalloc((void**) &dev, total) != cudaSuccess) { err = "STRATA_HC_REQ8: cudaMalloc failed"; return false; }
     std::vector<float> src;
-    std::vector<int8_t> q;
+    std::vector<uint8_t> q;
     std::vector<float> sc;
     uint64_t at = 0;
-    for (WeightRef* w : todo) {
+    for (const Item& it : todo) {
+        WeightRef* w = it.w;
         const char* fn = file_name(w->file_id);
         const std::string path = pack_dir + "/" + (fn ? fn : "?");
         std::FILE* f = std::fopen(path.c_str(), "rb");
@@ -572,14 +578,31 @@ bool WeightTable::load_hc_q8(const std::string& pack_dir, uint64_t& bytes, std::
         std::fclose(f);
         if (!ok) { err = "STRATA_HC_REQ8: cannot read the source bytes"; return false; }
         const size_t nb = src.size() / 32;
-        q.resize(src.size());
         sc.resize(nb);
-        for (size_t b = 0; b < nb; ++b) {   // Q8_0's rule: d = amax / 127, q = round-to-nearest-even(x / d)
-            float amax = 0.f;
-            for (int j = 0; j < 32; ++j) amax = std::max(amax, std::fabs(src[b * 32 + j]));
-            const float d = amax / 127.f, id = d > 0.f ? 1.f / d : 0.f;
-            sc[b] = d;
-            for (int j = 0; j < 32; ++j) q[b * 32 + j] = (int8_t) std::nearbyint(src[b * 32 + j] * id);
+        if (it.is_q4) {
+            q.resize(src.size() / 2);
+            for (size_t b = 0; b < nb; ++b) {   // symmetric 4-bit: d = amax / 7, q in [-8, 7], stored as q + 8
+                float amax = 0.f;
+                for (int j = 0; j < 32; ++j) amax = std::max(amax, std::fabs(src[b * 32 + j]));
+                const float d = amax / 7.f, id = d > 0.f ? 1.f / d : 0.f;
+                sc[b] = d;
+                for (int j = 0; j < 32; j += 2) {
+                    int q0 = (int) std::nearbyint(src[b * 32 + j] * id);
+                    int q1 = (int) std::nearbyint(src[b * 32 + j + 1] * id);
+                    if (q0 < -8) q0 = -8; else if (q0 > 7) q0 = 7;
+                    if (q1 < -8) q1 = -8; else if (q1 > 7) q1 = 7;
+                    q[b * 16 + j / 2] = (uint8_t) ((q0 + 8) | ((q1 + 8) << 4));
+                }
+            }
+        } else {
+            q.resize(src.size());
+            for (size_t b = 0; b < nb; ++b) {   // Q8_0's rule: d = amax / 127, q = round-to-nearest-even(x / d)
+                float amax = 0.f;
+                for (int j = 0; j < 32; ++j) amax = std::max(amax, std::fabs(src[b * 32 + j]));
+                const float d = amax / 127.f, id = d > 0.f ? 1.f / d : 0.f;
+                sc[b] = d;
+                for (int j = 0; j < 32; ++j) q[b * 32 + j] = (uint8_t) (int8_t) std::nearbyint(src[b * 32 + j] * id);
+            }
         }
         uint8_t* codes = dev + at;
         at += al(q.size());
@@ -592,6 +615,7 @@ bool WeightTable::load_hc_q8(const std::string& pack_dir, uint64_t& bytes, std::
         }
         w->data = codes;
         w->q8_scale = scales;
+        w->hc_q4 = it.is_q4;
         w->resident = true;
         w->bytes = q.size() + sc.size() * 4;
     }

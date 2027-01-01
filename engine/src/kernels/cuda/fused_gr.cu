@@ -128,13 +128,22 @@ __device__ __forceinline__ float dot8q(const uint32_t a, const uint32_t b, const
     for (int i = 0; i < 4; ++i) acc = fmaf((float) (int8_t) (b >> (8 * i)), x[4 + i], acc);
     return acc;
 }
-/// STRATA_HC_REQ8: the chunk at element `e` (a multiple of 8) of a matrix - bf16 `wb`, or (Q8 and `sq` non-null)
-/// int8 codes with scales `sq`, packed into the same uint4 register as 8 int8 codes in .x/.y and the 32-value block's
-/// scale in .z.  Q8 is a template parameter: the BF16 instantiations compile exactly as before.
+__device__ __forceinline__ float dot8q4(const uint32_t p, const float* x) {
+    float acc = 0.0f;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) acc = fmaf((float) ((int) ((p >> (4 * i)) & 0xfu) - 8), x[i], acc);
+    return acc;
+}
+/// STRATA_HC_REQ8 / STRATA_HC_REQ4: the chunk at element `e` (a multiple of 8) of a matrix - bf16 `wb`, or (Q8 and
+/// `sq` non-null) int8 codes (or 4-bit nibbles when `q4`) with scales `sq`, packed into the same uint4 register.
 template <bool Q8>
-__device__ __forceinline__ uint4 ldw(const uint16_t* wb, const float* sq, size_t e) {
+__device__ __forceinline__ uint4 ldw(const uint16_t* wb, const float* sq, size_t e, bool q4 = false) {
     if constexpr (Q8) {
         if (sq != nullptr) {
+            if (q4) {
+                const uint32_t p = __ldg(reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(wb) + (e >> 1)));
+                return make_uint4(p, 0u, __float_as_uint(__ldg(sq + e / 32)), 1u);
+            }
             const uint2 v = __ldg(reinterpret_cast<const uint2*>(reinterpret_cast<const int8_t*>(wb) + e));
             return make_uint4(v.x, v.y, __float_as_uint(__ldg(sq + e / 32)), 0u);
         }
@@ -144,7 +153,7 @@ __device__ __forceinline__ uint4 ldw(const uint16_t* wb, const float* sq, size_t
 template <bool Q8>
 __device__ __forceinline__ float dotw(const bool q8, const uint4 w, const float* x) {
     if constexpr (Q8) {
-        if (q8) return __uint_as_float(w.z) * dot8q(w.x, w.y, x);
+        if (q8) return __uint_as_float(w.z) * (w.w ? dot8q4(w.x, x) : dot8q(w.x, w.y, x));
     }
     return dot8(w, x);
 }
@@ -201,9 +210,10 @@ __global__ void __launch_bounds__(THREADS) gr_down_kernel(FusedGrArgs a) {
     const uint16_t* wmat = inject_block ? a.w_inject : a.w_down;
     const float* sq = (Q8 && !inject_block) ? a.s_down : nullptr;   // the inject rows stay bf16
     const bool q8 = Q8 && !inject_block;
+    const bool q4 = q8 && a.q4_down;
     float acc = 0.0f;
 #pragma unroll 4
-    for (int j = lane; j < D / 8; j += 32) acc += dotw<Q8>(q8, ldw<Q8>(wmat, sq, (size_t) row * D + (size_t) j * 8), xn + j * 8);
+    for (int j = lane; j < D / 8; j += 32) acc += dotw<Q8>(q8, ldw<Q8>(wmat, sq, (size_t) row * D + (size_t) j * 8, q4), xn + j * 8);
     acc = warp_sum(acc);
     if (lane != 0) return;
     if (inject_block) {
@@ -226,9 +236,10 @@ __global__ void __launch_bounds__(THREADS) gr_up_kernel(FusedGrArgs a) {
     for (int r = warp; r < HC * UP_COLS; r += WARPS) {
         const int c = r / UP_COLS, dd = r - c * UP_COLS, i = c * N + d0 + dd;
         const bool q8 = Q8;
-        float acc = dotw<Q8>(q8, ldw<Q8>(a.w_up, a.s_up, (size_t) i * LR + (size_t) lane * 8), lo + lane * 8);
+        const bool q4 = q8 && a.q4_up;
+        float acc = dotw<Q8>(q8, ldw<Q8>(a.w_up, a.s_up, (size_t) i * LR + (size_t) lane * 8, q4), lo + lane * 8);
         if (lane < LR / 8 - 32)
-            acc += dotw<Q8>(q8, ldw<Q8>(a.w_up, a.s_up, (size_t) i * LR + (size_t) (32 + lane) * 8), lo + (32 + lane) * 8);
+            acc += dotw<Q8>(q8, ldw<Q8>(a.w_up, a.s_up, (size_t) i * LR + (size_t) (32 + lane) * 8, q4), lo + (32 + lane) * 8);
         acc = warp_sum(acc);
         if (lane == 0) {
             float rv = a.R[i];
@@ -357,6 +368,7 @@ __global__ void __launch_bounds__(THREADS) gr_down_multi_kernel(GrMulti m) {
     const uint16_t* wmat = inject_block ? m.a[0].w_inject : m.a[0].w_down;
     const float* sq = (Q8 && !inject_block) ? m.a[0].s_down : nullptr;   // the inject rows stay bf16
     const bool q8 = Q8 && !inject_block;
+    const bool q4 = q8 && m.a[0].q4_down;
     const size_t row0 = (size_t) (active ? row : 0) * D;
     float acc[MAX_T];
 #pragma unroll
@@ -365,7 +377,7 @@ __global__ void __launch_bounds__(THREADS) gr_down_multi_kernel(GrMulti m) {
         uint4 wv[TQ];
         if (active) {
 #pragma unroll
-            for (int q = 0; q < TQ; ++q) wv[q] = ldw<Q8>(wmat, sq, row0 + (size_t) base + (size_t) (lane + 32 * q) * 8);
+            for (int q = 0; q < TQ; ++q) wv[q] = ldw<Q8>(wmat, sq, row0 + (size_t) base + (size_t) (lane + 32 * q) * 8, q4);
         }
         __syncthreads();                                   // the previous tile is consumed
         const float4* src4 = reinterpret_cast<const float4*>(m.xn);
@@ -420,8 +432,9 @@ __global__ void __launch_bounds__(THREADS) gr_up_multi_kernel(GrMulti m) {
         uint4 qa = make_uint4(0, 0, 0, 0), qb = make_uint4(0, 0, 0, 0);
         Bf16x8 wa{}, wb{};
         if constexpr (Q8) {
-            qa = ldw<true>(m.a[0].w_up, m.a[0].s_up, (size_t) i * LR + (size_t) lane * 8);
-            if (lane < LR / 8 - 32) qb = ldw<true>(m.a[0].w_up, m.a[0].s_up, (size_t) i * LR + (size_t) (32 + lane) * 8);
+            const bool q4 = m.a[0].q4_up;
+            qa = ldw<true>(m.a[0].w_up, m.a[0].s_up, (size_t) i * LR + (size_t) lane * 8, q4);
+            if (lane < LR / 8 - 32) qb = ldw<true>(m.a[0].w_up, m.a[0].s_up, (size_t) i * LR + (size_t) (32 + lane) * 8, q4);
         } else {
             const uint4* w4 = reinterpret_cast<const uint4*>(m.a[0].w_up + (size_t) i * LR);
             wa = unpack8(__ldg(w4 + lane));
@@ -4073,10 +4086,25 @@ __global__ void hc_q8_bf16_kernel(const int8_t* __restrict__ q, const float* __r
     b += 0x7fffu + ((b >> 16) & 1u);                  // round to nearest even (the values are finite)
     out[i] = (uint16_t) (b >> 16);
 }
+__global__ void hc_q4_bf16_kernel(const uint8_t* __restrict__ q, const float* __restrict__ sc, uint16_t* __restrict__ out,
+                                  long long n) {
+    const long long i = (long long) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const uint8_t byte = q[i >> 1];
+    const int v4 = (int) ((i & 1) ? (byte >> 4) : (byte & 0xfu)) - 8;
+    const float v = sc[i / 32] * (float) v4;
+    uint32_t b = __float_as_uint(v);
+    b += 0x7fffu + ((b >> 16) & 1u);
+    out[i] = (uint16_t) (b >> 16);
+}
 }  // namespace
 
 void hc_q8_to_bf16(const void* codes, const float* scales, uint16_t* out, long long n, void* stream) {
     hc_q8_bf16_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>((const int8_t*) codes, scales, out, n);
+}
+
+void hc_q4_to_bf16(const void* codes, const float* scales, uint16_t* out, long long n, void* stream) {
+    hc_q4_bf16_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>((const uint8_t*) codes, scales, out, n);
 }
 
 // ================================== the read as ONE persistent kernel (opt-in STRATA_HC_PERSIST=1, CUDA + HIP) ==============
