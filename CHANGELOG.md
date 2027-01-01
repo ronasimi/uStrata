@@ -2,6 +2,23 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [1.0.8] - 2027-01-01 (Shifter-Inspired Algorithmic Uplift: 4-bit HC Projections, Trimmed MTP Vocab, Mass-Preserving MoE Tail Renorm & Tighter QSA Top-K — `1,479` VRAM Slots, `347 tok/s` 7.5K PP, `31.0 avg / 35.3–37.4 peak` TG)
+
+### Added & Regression-Gated (Inspired by `noguerol/shifter-gfx11`, Gated on Math + Dual-Needle Recall + Live A/B)
+- **4-bit Hyper-Connection Projections (`STRATA_HC_REQ4=1/2`, `e2f3e22`, `weights.{hpp,cpp}`, `fused_gr.{hpp,cu}`, `layer.cpp`, `verify.cpp`, `prefill.cpp`, `generate.cpp`):**
+  - Symmetric 4-bit nibble packing (`d = amax / 7`, `q ∈ [-8, 7]` per 32 values) for `blk.*.hc_{attn,ffn}_{down,up}.weight` (`=1` up-only, `=2` all down+up), with inline `dot8q4` in `fused_gr.cu` and `hc_q4_to_bf16` for prefill.
+  - Verified live A/B on `agent-venus` (`math=True, needle=True`): expanded resident VRAM experts **`1,326 → 1,477` (`+151` slots!)**, 3.1K PP **`322.7 → 330.3 tok/s` (`+2.4%`)**, peak TG **`31.0 → 32.7 tok/s` (`+5.5%`)**, draft acceptance **`71.3% → 74.9%`**, GPU pauses **`134 ms → 0 ms`**.
+- **Lossless Trimmed MTP Draft Head (`STRATA_MTP_VOCAB=65536`, `beb6b83`, `engine/src/core/mtp.cpp`):**
+  - Slices `output.weight` to the first `N` rows for MTP draft GEMV + argmax (`0` extra VRAM, 100% lossless under the full-vocab verifier).
+  - Verified live A/B on `agent-venus`: avg TG **`29.82 → 30.28 tok/s` (`+1.5%`)**, draft acceptance **`77.4% → 79.1%`**, warm-up `510 → 503 ms`.
+- **Mass-Preserving MoE Tail Renormalization (`effective_tail_skip_rank()`, `107374a`, `expert_source.{hpp,cpp}`, `verify.cpp`):**
+  - Wired `STRATA_ROUTE_TAIL_RENORM=1` to trigger for both `STRATA_ROUTE_TAIL_SKIP` and `STRATA_MOE_SKIP=light`.
+  - Verified live 3-way A/B (`math=True, needle=True`): renorm at rank 7 lifted avg TG **`29.72 → 30.58 tok/s` (`+2.9%`)**, peak **`34.50 tok/s` (`+8.8%`)**, draft accept **`75.7% → 77.7%`**; pushing to `STRATA_ROUTE_TAIL_SKIP=6` + `STRATA_ROUTE_TAIL_RENORM=1` reached **`30.98 avg` (`+4.2%`) / `35.30 peak` (`+11.4%`)**, **`496 ms`** warm-up, and **`87 ms`** 5-token verify.
+- **Tighter QSA Selection Width (`STRATA_QSA_TOPK`, `0b30f90`, `qsa.hpp`, `layout.hpp`):**
+  - Dynamic override of `idx_top_k` (rounded to `idx_block = 4`) propagated through `qsa_shapes()` / `qsa_real_shapes()` to all QSA buffers and selection kernels.
+  - Verified 4-way **7.5K-context dual-needle (`AMBER-4819` + `QUARTZ-9137`) + math** A/B: `STRATA_QSA_TOPK=1024` passed all gates, added **`+2` VRAM slots (`1,479`)**, lifted 7.5K PP **`340.8 → 346.8 tok/s` (`+1.8%`)**, 7.5K TG **`31.5 → 32.7 tok/s` (`+3.8%`)**, and draft acceptance **`74.0% → 75.2%`** (`512` hit `350.1 tok/s` PP / `31.8` TG; `256` rejected after draft acceptance dropped to `61.7%` / `26.4` TG).
+- **Config rollout (`0011a06`):** Enabled `STRATA_HC_REQ4=2`, `STRATA_MTP_VOCAB=65536`, `STRATA_ROUTE_TAIL_SKIP=6`, `STRATA_ROUTE_TAIL_RENORM=1`, and `STRATA_QSA_TOPK=1024` across all 12 active Qwen4 configs; live `ministrata.service` verified on `ratatoskr`.
+
 ## [1.0.7] - 2027-01-01 (NoTensorStrata RDNA2 Kernels: `EXPDEC` `down16`, Native `gfx1034` `sdot4` GEMM & `--kv nvfp4` — `320 tok/s` PP / `34.1 tok/s` Peak TG)
 
 ### Added & Optimized (Cherry-Picked from `fgroo/NoTensorStrata` MIT, Adapted for `gfx1034`)

@@ -1,5 +1,8 @@
 # uStrata Uplift Status
 
+- **v1.0.8 (Shifter-Inspired Algorithmic Uplift — `STRATA_HC_REQ4=2`, `STRATA_MTP_VOCAB=65536`, Mass-Preserving Tail-Skip=6 & `STRATA_QSA_TOPK=1024`):** DONE.
+  - Implemented and regression-gated 4 optimizations on `ratatoskr` (`agent-venus`, math + dual-needle recall + live A/B): `STRATA_MTP_VOCAB=65536` (`beb6b83`, lossless, `29.82 → 30.28` avg TG, `79.1%` draft acc), `STRATA_HC_REQ4=2` (`e2f3e22`, **`+151` VRAM slots `1,326 → 1,477`**, `+2.4%` PP, `+5.5%` peak TG, `0 ms` pauses), `effective_tail_skip_rank()` + `STRATA_ROUTE_TAIL_SKIP=6` + `STRATA_ROUTE_TAIL_RENORM=1` (`107374a`, **`30.98` avg / `35.30` peak TG**, `496 ms` warm-up, `87 ms` 5-tok verify), and `STRATA_QSA_TOPK=1024` (`0b30f90`, 7.5K dual-needle PASS, **`+2` slots `1,479`**, **`346.8 tok/s` 7.5K PP**, **`32.7 tok/s` 7.5K TG**, up to **`37.4 tok/s`** peak).
+  - Rolled out all 4 flags across all 12 Qwen4 configs (`0011a06`) and verified live `ministrata.service` on `ratatoskr`.
 - **v1.0.7 (NoTensorStrata RDNA2 Kernels — `EXPDEC` `down16`, Native `gfx1034` `sdot4` GEMM & `--kv nvfp4`):** DONE.
   - Ported RDNA2 `EXPDEC` `XB=64` + `down16` `HB=16` kernels (`57b847e`, `iq_multi_parity: 0 failures`, `+2.4%` TG), assembled 8 native `gfx1034` `rdna2_sdot4_dense` INT8 128×128 GEMM HSACOs (`e56f8ba`, `+10.5%` PP at `KB=128`), and ported `--kv nvfp4` + `qsa_prompt_attn_w32` + `kdec8_lean` (`5d936d5`, `+4.1%` PP / `+3.6%` TG while preserving `STRATA_QSA_DP4A=1`).
   - Enabled `STRATA_EXPDEC=1`, `STRATA_RDNA2_SDOT4_KB=128`, and `--kv nvfp4` across all 12 Qwen4 configs (`264c750`): stacked 3.1K PP **`278.7 → 319.8 tok/s` (`+14.7%`)**, avg TG **`28.83 tok/s`**, peak TG **`34.10 tok/s`**, 5-tok verify **`90 ms`**, `0 ms` GPU stalls.

@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="docs/assets/hero-banner.svg" alt="uStrata v1.0.6 — Tiger Style Hero Banner" width="100%" />
+  <img src="docs/assets/hero-banner.svg" alt="uStrata v1.0.8 — Tiger Style Hero Banner" width="100%" />
 </p>
 <!-- 36th chamber transmission: gemini is a ninny -->
 
 <p align="center">
-  <img src="https://img.shields.io/badge/VERSION-v1.0.7_TIGER_STYLE-facc15?style=for-the-badge&labelColor=09090b" alt="Version v1.0.7" />
+  <img src="https://img.shields.io/badge/VERSION-v1.0.8_TIGER_STYLE-facc15?style=for-the-badge&labelColor=09090b" alt="Version v1.0.8" />
   <img src="https://img.shields.io/badge/VRAM-4_GB_GDDR6-34d399?style=for-the-badge&labelColor=09090b" alt="4 GB VRAM" />
-  <img src="https://img.shields.io/badge/DECODE-34.1_tok%2Fs_PEAK-f59e0b?style=for-the-badge&labelColor=09090b" alt="34.1 tok/s Peak" />
-  <img src="https://img.shields.io/badge/PREFILL-320–381_tok%2Fs-38bdf8?style=for-the-badge&labelColor=09090b" alt="320-381 tok/s Prefill" />
+  <img src="https://img.shields.io/badge/DECODE-35.3–37.4_tok%2Fs_PEAK-f59e0b?style=for-the-badge&labelColor=09090b" alt="35.3-37.4 tok/s Peak" />
+  <img src="https://img.shields.io/badge/PREFILL-347–381_tok%2Fs-38bdf8?style=for-the-badge&labelColor=09090b" alt="347-381 tok/s Prefill" />
   <img src="https://img.shields.io/badge/SILICON_DRAW-55.4_WATTS-fb7185?style=for-the-badge&labelColor=09090b" alt="55.4 Watts" />
   <img src="https://img.shields.io/badge/CONTEXT-128K_TOKENS-c084fc?style=for-the-badge&labelColor=09090b" alt="128K Context" />
 </p>
@@ -34,7 +34,8 @@ Most inference engines treat 4 GB VRAM like a death sentence — spilling layers
 | **`uStrata v1.0.0`** *(AVX2 8-row + Q4 head + MoE skip)* | `283–305 tok/s` | `23.3 tok/s` | `26.0 tok/s` | `136 ms` | `198 ms` | **`5.2×`** |
 | **`uStrata v1.0.5`** *(`HC_REQ8` + Host-Mapped MTP + Survival)* | `277–314 tok/s` | `25.1 tok/s` | `29.7 tok/s` | `136 ms` | `1–61 s` *(long ctx)* | **`5.6×`** |
 | **`uStrata v1.0.6`** *(`ADAPT_FETCH=2` + `2 MiB hugetlb` + Fused RDNA)* | `292 tok/s` | `28.3 tok/s` | `33.0 tok/s` | `91 ms` (-33.1%) | `0 ms` | **`6.3×–7.3×`** |
-| **`uStrata v1.0.7` (TIGER STYLE)** *(`EXPDEC` `down16` + Native `gfx1034` `sdot4` + `--kv nvfp4`)* | **`320–381 tok/s`** | **`28.8 tok/s`** | **`34.1 tok/s`** *(live `25–45`)* | **`90 ms` (-33.8%!)** | **`0 ms`** | **`6.4×–7.6×`** |
+| **`uStrata v1.0.7`** *(`EXPDEC` `down16` + Native `gfx1034` `sdot4` + `--kv nvfp4`)* | `320 tok/s` | `28.8 tok/s` | `34.1 tok/s` | `90 ms` (-33.8%) | `0 ms` | **`6.4×–7.6×`** |
+| **`uStrata v1.0.8` (TIGER STYLE)** *(`HC_REQ4=2` + `MTP_VOCAB=65K` + Mass-Renorm@6 + `QSA_TOPK=1024`)* | **`347–381 tok/s`** | **`31.0 tok/s`** | **`35.3–37.4 tok/s`** *(live `25–45`)* | **`87 ms` (-36.0%!)** | **`0 ms`** | **`6.9×–8.3×`** |
 
 ---
 
@@ -52,13 +53,13 @@ In a naive MoE cache, a cold expert miss crosses PCIe twice: once to compute it,
 
 ```mermaid
 flowchart LR
-    T["Incoming Token<br/>(Top-8 Routed Experts × 40 Layers)"] --> H{"In 1,333-Slot<br/>VRAM Cache?"}
-    H -- "YES (~68–76%)" --> G["GDDR6 Compute<br/>111 GB/s • HIP Graph<br/>(microseconds)"]
+    T["Incoming Token<br/>(Top-10 Routed Experts × 40 Layers)"] --> H{"In 1,479-Slot<br/>VRAM Cache?"}
+    H -- "YES (~68–78%)" --> G["GDDR6 Compute<br/>111 GB/s • HIP Graph<br/>(microseconds)"]
     H -- "NO (Miss)" --> S{"Static 25 / 75<br/>Dual-Lane Split"}
     S -- "25% Hottest Misses" --> P["PCIe 3.0 ×4 DMA<br/>3.14 GB/s • 2 MiB hugetlb"]
     P --> F["STRATA_ADAPT_FETCH=2<br/>Compute + FREE VRAM Admit<br/>(margin ≥ 0.25, 0 extra DMA!)"]
     S -- "75% Remaining Misses" --> C["4C/8T Haswell AVX2+FMA<br/>DDR3-1600 • C2+ Disabled<br/>(0 µs wake latency)"]
-    G --> M["Merge + MTP Speculative Verify<br/>(5-tok window in 91 ms)"]
+    G --> M["Merge + Mass-Preserving Renorm<br/>+ MTP Verify (5-tok in 87 ms)"]
     F --> M
     C --> M
 ```
@@ -67,7 +68,7 @@ flowchart LR
 
 ## 🐅 CHAMBER III: C.R.E.A.M. — CACHE RULES EVERYTHING AROUND MoE
 
-Every MiB evicted from low-sensitivity layers (`lm_head` Q4, Q8 hyper-connections, zero-copy host-mapped MTP experts) goes straight into the routed-expert VRAM cache — expanding capacity **2.62× (`508 → 1,333` slots)** inside the exact same 4 GB card while drawing just **55.4 Watts total silicon power**.
+Every MiB evicted from low-sensitivity layers (`lm_head` Q4, 4-bit hyper-connections, zero-copy host-mapped MTP experts, tighter QSA selection buffers) goes straight into the routed-expert VRAM cache — expanding capacity **2.91× (`508 → 1,479` slots)** inside the exact same 4 GB card while drawing just **55.4 Watts total silicon power**.
 
 <p align="center">
   <img src="docs/assets/efficiency-and-slots.svg" alt="VRAM Expert Cache Growth and 55.4W Power Efficiency" width="100%" />
@@ -80,10 +81,10 @@ Every MiB evicted from low-sensitivity layers (`lm_head` Q4, Q8 hyper-connection
 | **1** | **Free-Admission PCIe Fetch** | `STRATA_ADAPT_OVERLAP=0` + `STRATA_ADAPT_FETCH=2` + `MARGIN=0.25` | Admits hot cold-misses into VRAM *during* the PCIe fetch — eliminates redundant tier copies (**+13.5% to +19.7% TG**, **-33% verify latency**) |
 | **2** | **Static 2 MiB HugePages** | `vm.nr_hugepages=5560` + `STRATA_ARENA_RAM_WAIT_S=0` | Locks the 10.84 GiB expert arena into non-movable `hugetlb` pages — **512× fewer TLB entries** on Haswell + permanently kills **1–61s** Linux KFD MMU-notifier GPU stalls (**`0 ms` pauses**) |
 | **3** | **Zero-Copy Host-Mapped MTP** | `STRATA_MTP_EXP_HOST=1` | Moves MTP's 216 MiB draft experts into `cudaHostAllocMapped` host RAM (`0 MiB` VRAM, 100% bit-exact) → **+195 main VRAM expert slots**, **+33.9% prefill** |
-| **4** | **Q8 Hyper-Connections + Q4 Head** | `STRATA_HC_REQ8=1` + `STRATA_HEAD_Q4=1` | Reclaims **~360 MiB VRAM** at load time (`+47%` expert slots) with zero measurable quality loss |
+| **4** | **4-bit Hyper-Connections + Q4 Head** | `STRATA_HC_REQ4=2` + `STRATA_HEAD_Q4=1` | Reclaims **~520 MiB VRAM** at load time (`+151` slots over `REQ8` → **`1,479` total**), **+2.4% PP**, **+5.5% peak TG**, `0 ms` stalls |
 | **5** | **Cross-Session Survival + LFU Hysteresis** | `--expert-profile-save` + `adapt_hyst_frac=0.25` | Tracks which experts survive in VRAM across sessions (`83.3%` carry-over on turn 1!) and stops middle-layer topic spikes from thrashing proven hot experts |
-| **6** | **Fused RDNA Prompt Kernels** | `STRATA_GDN_{HEAD,PP,CONVL2,NOY,CHUNKED}` + `STRATA_QSA_FUSE_GATE=1` | Unlocks the bit-exact AMD RDNA fused GDN & QSA attention epilogue kernels that `arch_default_env()` left off for `gfx1034` (**+5% PP**, `292–381 tok/s`) |
-| **7** | **Zero-VRAM Vision + SSD Spill** | `strata-vision` (`idle_s: 30`, `max_tokens: 256`) + `O_DIRECT` spill | Runs Qwen4/Gemma4/MiniCPM-o vision on CPU with 4× lower ViT RAM, and streams 128K conversations to SATA SSD at **482 MB/s** without touching swap |
+| **6** | **Fused RDNA Prompt + Tighter QSA Top-K** | `STRATA_GDN_*` + `STRATA_QSA_TOPK=1024` | Unlocks bit-exact AMD RDNA fused GDN/QSA prompt kernels + halves >1K QSA KV reads (**+1.8% 7.5K PP `347 tok/s`**, **+3.8% 7.5K TG**, 100% dual-needle recall) |
+| **7** | **Mass-Preserving Tail Renorm + Trimmed MTP** | `STRATA_ROUTE_TAIL_SKIP=6` + `TAIL_RENORM=1` + `MTP_VOCAB=65536` | Preserves probability mass when skipping cold tail misses + lossless 64K MTP draft head (**31.0 avg / 35.3–37.4 peak TG**, **87 ms** 5-tok verify, `496 ms` warm-up) |
 | **8** | **Native `gfx1034` `sdot4` INT8 GEMM** | `STRATA_RDNA2_SDOT4_KB=128` | Assembled 8 native `gfx1034` 128×128 / 128×64 `v_dot4_i32_i8` HSACOs (2× FP16 compute) — **+10.5% prefill** (`282 → 312 tok/s`) |
 | **9** | **RDNA2 `EXPDEC` + `--kv nvfp4` + W32 QSA** | `STRATA_EXPDEC=1` + `--kv nvfp4` | `XB=64` + `down16` low-VGPR decode kernels (bitwise equal) + unrotated NVFP4 KV (`144 B/head`) + Wave32 `fdot2` QSA attention + `kdec8_lean` (**320 tok/s PP**, **34.1 tok/s peak TG**) |
 
@@ -95,8 +96,8 @@ Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (
 
 | Profile | Model | Quant | Context | Prefill (tok/s) | Decode (tok/s) | Vision |
 |---|---|---|---:|---:|---:|:---:|
-| **`agent-venus`** | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **320+** | **28.8 avg / 34.1 peak** *(live `25–45`, `--kv nvfp4`, `0 ms` stalls)* | CPU (`Q8_0`) |
-| **`uni-merge-qwen4`** | Uni-Merge Qwen4 35B-A3B 10-in-1 (GSQ-RCO + MTP) | Q2_K_XL | 128K | **253–290+** | **25–30+** *(`1,333` VRAM slots, `--spec 2`)* | CPU (`Q8_0`) |
+| **`agent-venus`** | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **330–350** | **31.0 avg / 35.3–37.4 peak** *(`1,479` VRAM slots, `--kv nvfp4`, `0 ms` stalls)* | CPU (`Q8_0`) |
+| **`uni-merge-qwen4`** | Uni-Merge Qwen4 35B-A3B 10-in-1 (GSQ-RCO + MTP) | Q2_K_XL | 128K | **290–330+** | **28–34+** *(`1,479` VRAM slots, `--spec 2`)* | CPU (`Q8_0`) |
 | **`swift-quasar`** (`swift`) | Swift-Qwen4 35B-A3B QUASAR-QAT (+ `swift-heretic` / `swift-pi`) | Q2_K_XL | 128K | **250–331** | **26–33+** *(cost-aware MTP + `ADAPT_FETCH=2`)* | CPU |
 | **`qwen4-quasar`** (`qwen4`) | Qwen4 35B-A3B QUASAR-QAT (+ Heretic / Pi / Cyber / SelfForge) | Q2_K_XL | 128K | **250–381** | **26–33+** *(70%+ VRAM hit)* | CPU |
 | **`minicpmo-5.5`** | MiniCPM-o 5.5 35B-A3B (Image + Video frames) | IQ2_XS | 128K | **226** | **27.6** | CPU |
@@ -124,7 +125,7 @@ Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (
 ### Option 1: Arch Linux (`PKGBUILD`)
 
 ```bash
-git clone -b v1.0.7 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.8 https://github.com/ronasimi/uStrata.git
 cd uStrata/packaging/arch
 makepkg -si                      # defaults to GPU_ARCH=gfx1034; override e.g. GPU_ARCH=gfx90c
 ```
@@ -138,7 +139,7 @@ ustrata-serve --engine /usr/bin/ustrata --config ~/.config/ustrata/config.json -
 ### Option 2: Ubuntu, Debian, Fedora, openSUSE & Other Linux (`install-linux.sh`)
 
 ```bash
-git clone -b v1.0.7 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.8 https://github.com/ronasimi/uStrata.git
 cd uStrata
 ./install-linux.sh --install-deps --models qwen4 --install-service
 ministrata qwen4                 # Web UI + OpenAI/Anthropic API at http://127.0.0.1:8080
@@ -149,7 +150,7 @@ Common flags: `--install-deps`, `--models qwen4|mellum|minicpm5|all|none`, `--no
 ### Option 3: Windows 10/11 (AMD ROCm / HIP SDK)
 
 ```powershell
-git clone -b v1.0.7 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.8 https://github.com/ronasimi/uStrata.git
 cd uStrata
 .\install.ps1 -Models qwen4
 cd terminal

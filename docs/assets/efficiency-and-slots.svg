@@ -26,7 +26,7 @@
 
   <!-- LEFT: VRAM EXPERT SLOTS GROWTH -->
   <rect x="28" y="28" width="564" height="324" rx="14" fill="#131c31" stroke="#1e293b"/>
-  <text x="48" y="60" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">2.62× More Hot Experts in the Same 4 GB VRAM</text>
+  <text x="48" y="60" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">2.91× More Hot Experts in the Same 4 GB VRAM</text>
   <text x="48" y="82" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Every MiB freed from low-sensitivity layers becomes a VRAM expert slot</text>
 
   <g transform="translate(58, 106)" font-family="system-ui, sans-serif">
@@ -48,16 +48,16 @@
     <text x="310" y="212" text-anchor="middle" font-size="12" font-weight="700" fill="#cbd5e1">v1.0.5</text>
     <text x="310" y="228" text-anchor="middle" font-size="11" fill="#d8b4fe">+Host MTP</text>
 
-    <!-- v1.0.6 HugePages + Fetch 1333 -->
-    <rect x="388" y="7" width="96" height="187" rx="8" fill="url(#col4)"/>
-    <text x="436" y="-1" text-anchor="middle" font-size="16" font-weight="800" fill="#34d399">1,333</text>
-    <text x="436" y="212" text-anchor="middle" font-size="12" font-weight="800" fill="#34d399">v1.0.6</text>
-    <text x="436" y="228" text-anchor="middle" font-size="11" fill="#6ee7b7">+hugetlb (2.62×)</text>
+    <!-- v1.0.8 HC_REQ4=2 + QSA_TOPK 1479 -->
+    <rect x="388" y="0" width="96" height="194" rx="8" fill="url(#col4)"/>
+    <text x="436" y="-8" text-anchor="middle" font-size="16" font-weight="800" fill="#34d399">1,479</text>
+    <text x="436" y="212" text-anchor="middle" font-size="12" font-weight="800" fill="#34d399">v1.0.8</text>
+    <text x="436" y="228" text-anchor="middle" font-size="11" fill="#6ee7b7">+HC_REQ4 (2.91×)</text>
   </g>
 
   <!-- RIGHT: POWER & SILICON EFFICIENCY -->
   <rect x="608" y="28" width="564" height="324" rx="14" fill="#131c31" stroke="#1e293b"/>
-  <text x="628" y="60" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">55.4 Watts Total Silicon Draw (0.51 tok/s per Watt)</text>
+  <text x="628" y="60" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">55.4 Watts Total Silicon Draw (0.56 tok/s per Watt)</text>
   <text x="628" y="82" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Live Intel RAPL + AMDGPU PPT telemetry during 35B MoE decode</text>
 
   <!-- Stacked Power Bar -->
