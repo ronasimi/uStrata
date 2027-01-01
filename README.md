@@ -4,10 +4,10 @@
 <!-- 36th chamber transmission: gemini is a ninny -->
 
 <p align="center">
-  <img src="https://img.shields.io/badge/VERSION-v1.0.6_TIGER_STYLE-facc15?style=for-the-badge&labelColor=09090b" alt="Version v1.0.6" />
+  <img src="https://img.shields.io/badge/VERSION-v1.0.7_TIGER_STYLE-facc15?style=for-the-badge&labelColor=09090b" alt="Version v1.0.7" />
   <img src="https://img.shields.io/badge/VRAM-4_GB_GDDR6-34d399?style=for-the-badge&labelColor=09090b" alt="4 GB VRAM" />
-  <img src="https://img.shields.io/badge/DECODE-33.0_tok%2Fs_PEAK-f59e0b?style=for-the-badge&labelColor=09090b" alt="33.0 tok/s Peak" />
-  <img src="https://img.shields.io/badge/PREFILL-292–381_tok%2Fs-38bdf8?style=for-the-badge&labelColor=09090b" alt="292-381 tok/s Prefill" />
+  <img src="https://img.shields.io/badge/DECODE-34.1_tok%2Fs_PEAK-f59e0b?style=for-the-badge&labelColor=09090b" alt="34.1 tok/s Peak" />
+  <img src="https://img.shields.io/badge/PREFILL-320–381_tok%2Fs-38bdf8?style=for-the-badge&labelColor=09090b" alt="320-381 tok/s Prefill" />
   <img src="https://img.shields.io/badge/SILICON_DRAW-55.4_WATTS-fb7185?style=for-the-badge&labelColor=09090b" alt="55.4 Watts" />
   <img src="https://img.shields.io/badge/CONTEXT-128K_TOKENS-c084fc?style=for-the-badge&labelColor=09090b" alt="128K Context" />
 </p>
@@ -33,7 +33,8 @@ Most inference engines treat 4 GB VRAM like a death sentence — spilling layers
 | **`uStrata v0.12`** *(RX 6400 baseline)* | `228 tok/s` | `20.1 tok/s` | `22.7 tok/s` | — | — | **`4.5×`** |
 | **`uStrata v1.0.0`** *(AVX2 8-row + Q4 head + MoE skip)* | `283–305 tok/s` | `23.3 tok/s` | `26.0 tok/s` | `136 ms` | `198 ms` | **`5.2×`** |
 | **`uStrata v1.0.5`** *(`HC_REQ8` + Host-Mapped MTP + Survival)* | `277–314 tok/s` | `25.1 tok/s` | `29.7 tok/s` | `136 ms` | `1–61 s` *(long ctx)* | **`5.6×`** |
-| **`uStrata v1.0.6` (TIGER STYLE)** *(`ADAPT_FETCH=2` + `2 MiB hugetlb` + Fused RDNA)* | **`292–381 tok/s`** | **`28.3 tok/s`** | **`33.0 tok/s`** *(live `25–45`)* | **`91 ms` (-33.1%!)** | **`0 ms` (18/18 runs)** | **`6.3×–7.3×`** |
+| **`uStrata v1.0.6`** *(`ADAPT_FETCH=2` + `2 MiB hugetlb` + Fused RDNA)* | `292 tok/s` | `28.3 tok/s` | `33.0 tok/s` | `91 ms` (-33.1%) | `0 ms` | **`6.3×–7.3×`** |
+| **`uStrata v1.0.7` (TIGER STYLE)** *(`EXPDEC` `down16` + Native `gfx1034` `sdot4` + `--kv nvfp4`)* | **`320–381 tok/s`** | **`28.8 tok/s`** | **`34.1 tok/s`** *(live `25–45`)* | **`90 ms` (-33.8%!)** | **`0 ms`** | **`6.4×–7.6×`** |
 
 ---
 
@@ -72,7 +73,7 @@ Every MiB evicted from low-sensitivity layers (`lm_head` Q4, Q8 hyper-connection
   <img src="docs/assets/efficiency-and-slots.svg" alt="VRAM Expert Cache Growth and 55.4W Power Efficiency" width="100%" />
 </p>
 
-### The 7 Shaolin Techniques of `uStrata`
+### The 9 Shaolin Techniques of `uStrata`
 
 | # | Technique | Switch / Mechanism | What It Does on 4 GB / 16 GB Hardware |
 |---:|---|---|---|
@@ -83,6 +84,8 @@ Every MiB evicted from low-sensitivity layers (`lm_head` Q4, Q8 hyper-connection
 | **5** | **Cross-Session Survival + LFU Hysteresis** | `--expert-profile-save` + `adapt_hyst_frac=0.25` | Tracks which experts survive in VRAM across sessions (`83.3%` carry-over on turn 1!) and stops middle-layer topic spikes from thrashing proven hot experts |
 | **6** | **Fused RDNA Prompt Kernels** | `STRATA_GDN_{HEAD,PP,CONVL2,NOY,CHUNKED}` + `STRATA_QSA_FUSE_GATE=1` | Unlocks the bit-exact AMD RDNA fused GDN & QSA attention epilogue kernels that `arch_default_env()` left off for `gfx1034` (**+5% PP**, `292–381 tok/s`) |
 | **7** | **Zero-VRAM Vision + SSD Spill** | `strata-vision` (`idle_s: 30`, `max_tokens: 256`) + `O_DIRECT` spill | Runs Qwen4/Gemma4/MiniCPM-o vision on CPU with 4× lower ViT RAM, and streams 128K conversations to SATA SSD at **482 MB/s** without touching swap |
+| **8** | **Native `gfx1034` `sdot4` INT8 GEMM** | `STRATA_RDNA2_SDOT4_KB=128` | Assembled 8 native `gfx1034` 128×128 / 128×64 `v_dot4_i32_i8` HSACOs (2× FP16 compute) — **+10.5% prefill** (`282 → 312 tok/s`) |
+| **9** | **RDNA2 `EXPDEC` + `--kv nvfp4` + W32 QSA** | `STRATA_EXPDEC=1` + `--kv nvfp4` | `XB=64` + `down16` low-VGPR decode kernels (bitwise equal) + unrotated NVFP4 KV (`144 B/head`) + Wave32 `fdot2` QSA attention + `kdec8_lean` (**320 tok/s PP**, **34.1 tok/s peak TG**) |
 
 ---
 
@@ -92,7 +95,7 @@ Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (
 
 | Profile | Model | Quant | Context | Prefill (tok/s) | Decode (tok/s) | Vision |
 |---|---|---|---:|---:|---:|:---:|
-| **`agent-venus`** | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **292–314** | **28.3 avg / 33.0 peak** *(live `25–45`, `0 ms` stalls)* | CPU (`Q8_0`) |
+| **`agent-venus`** | Agent-Venus 35B-A3B (QuantWise v4.1 Medium + MTP) | QuantWise M | 128K | **320+** | **28.8 avg / 34.1 peak** *(live `25–45`, `--kv nvfp4`, `0 ms` stalls)* | CPU (`Q8_0`) |
 | **`uni-merge-qwen4`** | Uni-Merge Qwen4 35B-A3B 10-in-1 (GSQ-RCO + MTP) | Q2_K_XL | 128K | **253–290+** | **25–30+** *(`1,333` VRAM slots, `--spec 2`)* | CPU (`Q8_0`) |
 | **`swift-quasar`** (`swift`) | Swift-Qwen4 35B-A3B QUASAR-QAT (+ `swift-heretic` / `swift-pi`) | Q2_K_XL | 128K | **250–331** | **26–33+** *(cost-aware MTP + `ADAPT_FETCH=2`)* | CPU |
 | **`qwen4-quasar`** (`qwen4`) | Qwen4 35B-A3B QUASAR-QAT (+ Heretic / Pi / Cyber / SelfForge) | Q2_K_XL | 128K | **250–381** | **26–33+** *(70%+ VRAM hit)* | CPU |
@@ -121,7 +124,7 @@ Measured on **AMD Radeon RX 6400 (4 GB VRAM, PCIe 3.0 ×4)** + **Intel i7-4790 (
 ### Option 1: Arch Linux (`PKGBUILD`)
 
 ```bash
-git clone -b v1.0.6 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.7 https://github.com/ronasimi/uStrata.git
 cd uStrata/packaging/arch
 makepkg -si                      # defaults to GPU_ARCH=gfx1034; override e.g. GPU_ARCH=gfx90c
 ```
@@ -135,7 +138,7 @@ ustrata-serve --engine /usr/bin/ustrata --config ~/.config/ustrata/config.json -
 ### Option 2: Ubuntu, Debian, Fedora, openSUSE & Other Linux (`install-linux.sh`)
 
 ```bash
-git clone -b v1.0.6 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.7 https://github.com/ronasimi/uStrata.git
 cd uStrata
 ./install-linux.sh --install-deps --models qwen4 --install-service
 ministrata qwen4                 # Web UI + OpenAI/Anthropic API at http://127.0.0.1:8080
@@ -146,7 +149,7 @@ Common flags: `--install-deps`, `--models qwen4|mellum|minicpm5|all|none`, `--no
 ### Option 3: Windows 10/11 (AMD ROCm / HIP SDK)
 
 ```powershell
-git clone -b v1.0.6 https://github.com/ronasimi/uStrata.git
+git clone -b v1.0.7 https://github.com/ronasimi/uStrata.git
 cd uStrata
 .\install.ps1 -Models qwen4
 cd terminal

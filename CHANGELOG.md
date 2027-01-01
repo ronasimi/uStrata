@@ -2,6 +2,20 @@
 
 All notable changes across Rounds 1–9 and beyond on `gfx1034` (AMD Radeon RX 6400 4 GB GDDR6, PCIe 3.0 ×4, Intel i7-4790 4C/8T Haswell, 16 GB DDR3, Arch Linux `/dev/kfd`, ROCm 10.2 / rocBLAS 5.8.0) are documented here.
 
+## [1.0.7] - 2027-01-01 (NoTensorStrata RDNA2 Kernels: `EXPDEC` `down16`, Native `gfx1034` `sdot4` GEMM & `--kv nvfp4` — `320 tok/s` PP / `34.1 tok/s` Peak TG)
+
+### Added & Optimized (Cherry-Picked from `fgroo/NoTensorStrata` MIT, Adapted for `gfx1034`)
+- **RDNA2 `EXPDEC` `XB=64` + `down16` `HB=16` expert decode kernels (`57b847e`, `engine/src/kernels/cuda/iq_kernels.cu`):**
+  - Previously, `uStrata` hardcoded `ED_XB=80` / `ED_HB=20`, silently skipping every Qwen4 (`2048×512`) layer under `STRATA_EXPDEC=1`. Added `XB=64` gate/up + RDNA2 low-VGPR `expdec_down16_kernel` (`HB=16`, ~44 VGPR, 0 spills, `gfx1034` enabled) + `Split<23>::apply_u` (`IQ4_XS`).
+  - Verified **`iq_multi_parity: 0 failures`** (bitwise equal) and live A/B on `agent-venus`: **`+2.4%` avg TG (`28.35 → 29.02 tok/s`)**, **`+2.4%` peak (`32.90 → 33.70 tok/s`)**, faster warm-up at every window width (`1:50..5:93 → 1:49..5:91`).
+- **Native `gfx1034` `rdna2_sdot4_dense` 128×128 / 128×64 INT8 prefill GEMM (`e56f8ba`, `quant/kernels/arch/gfx1034/w8_sdot4_hsaco.hpp`, `primitives/gemm/rdna2_w8_sdot4/w8_sdot4_launch.hpp`, `engine/src/kernels/cuda/rdna2_sdot4_dense.cu`, `engine/src/prefill/gemm.cu`):**
+  - Assembled all 8 native `gfx1034` Wave32 `v_dot4_i32_i8` HSACOs from RDNA2 assembly and wired `STRATA_RDNA2_SDOT4_KB` into `Gemm`.
+  - Verified live A/B on `agent-venus` (3.1K prompt): **`282.1 → 302.7 tok/s` (`KB=64`, `+7.3%`) → `311.7 tok/s` (`KB=128`, `+10.5%`)**, 5-token verify window `90 ms`, `0 ms` pauses.
+- **Unrotated `--kv nvfp4` + Wave32 `fdot2` QSA prompt attention + RDNA2 `kdec8_lean` decode attention (`5d936d5`, `engine/src/kernels/cuda/{kv_nvfp4.cu,qsa_prompt_attn_w32.cu,qsa_decode_attn.cu}`, `quant/codecs/e2m1_rdna2.cuh`, `engine/src/core/{layer,verify,mtp,conversation_snapshot}.cpp`, `engine/src/prefill/prefill.cpp`, `engine/src/program/generate.cpp`):**
+  - Added full `--kv nvfp4` (E2M1 + group-16 UE4M3FN, `144 B/head` — same VRAM footprint as `q4_0` with better FP4 dynamic range and no Hadamard rotation), Wave32 `fdot2` prompt attention, and RDNA2 `kdec8_lean` decode attention while preserving `STRATA_QSA_DP4A=1`.
+  - Verified live A/B stacked on Ports 1 & 2 (`--kv q4_0` vs `--kv nvfp4`): 3.1K PP **`307.1 → 319.8 tok/s` (`+4.1%`, `+14.7%` total over v1.0.6)**, avg TG **`27.83 → 28.83 tok/s` (`+3.6%`)**, peak TG **`30.90 → 34.10 tok/s` (`+10.4%`)**, `0 ms` pauses.
+- **Config rollout (`264c750`):** Enabled `STRATA_EXPDEC=1`, `STRATA_RDNA2_SDOT4_KB=128`, and `--kv nvfp4` across all 12 active Qwen4 configs; live sanity verified (`17 * 23 = 391`, `33.0 tok/s`, `72.4%` VRAM hit, `0 ms` stalls).
+
 ## [1.0.6] - 2027-01-01 (Silicon-Limit Hill-Climb: `STRATA_ADAPT_FETCH=2`, Static 2 MiB `hugetlb`, Fused RDNA Prompt & Tiger-Style README)
 
 ### Optimized & Verified (`ratatoskr`, RX 6400 4 GB + i7-4790 + 16 GB DDR3, `~55.4 W` CPU+GPU)

@@ -1,5 +1,8 @@
 # uStrata Uplift Status
 
+- **v1.0.7 (NoTensorStrata RDNA2 Kernels — `EXPDEC` `down16`, Native `gfx1034` `sdot4` GEMM & `--kv nvfp4`):** DONE.
+  - Ported RDNA2 `EXPDEC` `XB=64` + `down16` `HB=16` kernels (`57b847e`, `iq_multi_parity: 0 failures`, `+2.4%` TG), assembled 8 native `gfx1034` `rdna2_sdot4_dense` INT8 128×128 GEMM HSACOs (`e56f8ba`, `+10.5%` PP at `KB=128`), and ported `--kv nvfp4` + `qsa_prompt_attn_w32` + `kdec8_lean` (`5d936d5`, `+4.1%` PP / `+3.6%` TG while preserving `STRATA_QSA_DP4A=1`).
+  - Enabled `STRATA_EXPDEC=1`, `STRATA_RDNA2_SDOT4_KB=128`, and `--kv nvfp4` across all 12 Qwen4 configs (`264c750`): stacked 3.1K PP **`278.7 → 319.8 tok/s` (`+14.7%`)**, avg TG **`28.83 tok/s`**, peak TG **`34.10 tok/s`**, 5-tok verify **`90 ms`**, `0 ms` GPU stalls.
 - **v1.0.6 (Silicon-Limit Hill-Climb — `STRATA_ADAPT_FETCH=2`, Static 2 MiB `hugetlb`, Fused RDNA Prompt & Tiger-Style README):** DONE.
   - Enabled `STRATA_ADAPT_OVERLAP=0` + `STRATA_ADAPT_FETCH=2` + `STRATA_ADAPT_FETCH_MARGIN=0.25`, fused RDNA prompt kernels (`STRATA_GDN_{HEAD,PP,CONVL2,NOY,CHUNKED}`, `STRATA_CVEC_FUSE=1`, `STRATA_QSA_FUSE_GATE=1`), `STRATA_ARENA_RAM_WAIT_S=0`, and `vision.max_tokens=256` across all 12 Qwen4 configs (`4d6d190`), paired with static 2 MiB HugePages (`vm.nr_hugepages=5560`), anti-compaction VM sysctls, and C2+ disable on `ratatoskr`.
   - **2-run validated A/B on `ratatoskr` (`agent-venus`, `~55.4 W` total CPU+GPU):** 3.4K PP **`277.2 → 291.0 tok/s` (`+5.0%`)**, avg TG **`23.85 → 28.27 tok/s` (`+18.5%`, best `28.55` / `+19.7%`)**, peak TG **`26.10 → 32.90 tok/s` (`+26.1%`, best `33.00`)**, 5-token verify window **`136 → 91 ms` (`-33.1%`)**, **`1,333` VRAM slots**, **`0 ms` KFD GPU pauses** (18/18 runs).
