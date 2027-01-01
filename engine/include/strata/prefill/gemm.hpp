@@ -101,6 +101,8 @@ private:
     void* side_ready_[2] = {};
     void* side_free_[2] = {};
     int side_cur_ = 0;
+    void* sdot4_xq_ = nullptr;
+    size_t sdot4_xq_bytes_ = 0;
     // STRATA_PF_W16_CACHE_MIB=N (CUDA, opt-in): native() keeps the FP16 dequantization of up to N MiB of weights, so a
     // repeat product skips the dequant kernel; the FP16 values and the product are the uncached form's, bit for bit.
     // A weight is keyed by its device pointer and shape (the engine's dense weights never move).
